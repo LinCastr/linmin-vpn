@@ -623,6 +623,78 @@ fn show_toast(ui: &AppWindow, text: String, error: bool) {
     });
 }
 
+/// Translates a Radmin service reply error (`0310`) or transport failure into a
+/// user-facing message for network dialogs.
+fn format_command_error(err: &pipe::CommandError) -> String {
+    match err {
+        pipe::CommandError::Service(1001) => tr!("ID banned", "ID banido"),
+        pipe::CommandError::Service(1002) => tr!(
+            "Invalid network name or password",
+            "Nome de rede ou senha inválidos"
+        ),
+        pipe::CommandError::Service(1004) => tr!(
+            "Cannot connect to Radmin server",
+            "Não foi possível conectar ao servidor do Radmin"
+        ),
+        pipe::CommandError::Service(1007) => tr!("Canceled", "Cancelado"),
+        pipe::CommandError::Service(1008) => tr!("Timed out", "Tempo esgotado"),
+        pipe::CommandError::Service(1009) => tr!(
+            "This network name has already been taken",
+            "Este nome de rede já está em uso"
+        ),
+        pipe::CommandError::Service(1012) => tr!(
+            "You cannot join this network without a password",
+            "Não é possível entrar nesta rede sem senha"
+        ),
+        pipe::CommandError::Service(1013) => tr!("Connection prohibited", "Conexão proibida"),
+        pipe::CommandError::Service(1014) => tr!(
+            "Service connection lost",
+            "Conexão com o serviço perdida"
+        ),
+        pipe::CommandError::Service(1015) => tr!(
+            "Password is too short",
+            "A senha é muito curta"
+        ),
+        pipe::CommandError::Service(1016) => tr!("Access denied", "Acesso negado"),
+        pipe::CommandError::Service(1017) => tr!(
+            "Invalid network name",
+            "Nome de rede inválido"
+        ),
+        pipe::CommandError::Service(1019) => tr!(
+            "Last administrator cannot leave the network",
+            "O último administrador não pode sair da rede"
+        ),
+        pipe::CommandError::Service(1020) => tr!(
+            "Network is closed to new members",
+            "A rede está fechada para novos membros"
+        ),
+        pipe::CommandError::Service(1021) => tr!(
+            "Network name collision",
+            "Conflito no nome da rede"
+        ),
+        pipe::CommandError::Service(1024) => tr!(
+            "Virtual network limit has been reached",
+            "Limite de redes virtuais atingido"
+        ),
+        pipe::CommandError::Service(code) => tr!(
+            "Service returned error {code}",
+            "O serviço retornou o erro {code}"
+        ),
+        pipe::CommandError::Timeout => tr!(
+            "Timed out waiting for the service",
+            "Tempo esgotado aguardando o serviço"
+        ),
+        pipe::CommandError::Disconnected => tr!(
+            "Lost connection to the service",
+            "Conexão com o serviço perdida"
+        ),
+        pipe::CommandError::Io(e) => tr!(
+            "Could not reach the service: {e}",
+            "Não foi possível falar com o serviço: {e}"
+        ),
+    }
+}
+
 fn helper_error(ui: &AppWindow, e: &anyhow::Error) {
     if e.to_string() == setup::CANCELLED {
         toast(ui, tr!("Cancelled", "Cancelado"));
@@ -986,9 +1058,8 @@ fn main() {
             let ui = weak.unwrap();
             let fail = |msg: String| {
                 ui.set_dialog_error(msg.into());
-                false
             };
-            let name = name.trim();
+            let name = name.trim().to_string();
             if name.is_empty() {
                 return fail(tr!("Network name is required", "Nome da rede é obrigatório"));
             }
@@ -1007,13 +1078,29 @@ fn main() {
             let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
                 return fail(tr!("Not connected", "Sem conexão"));
             };
-            match client.create_network(name, &password, allow_without_password) {
-                Ok(()) => true,
-                Err(e) => fail(tr!(
-                    "Could not create network: {e}",
-                    "Não foi possível criar rede: {e}"
-                )),
-            }
+            ui.set_dialog_error("".into());
+            ui.set_dialog_busy(true);
+            let password = password.to_string();
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let res = client.create_network(&name, &password, allow_without_password);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    if !ui.get_show_create_dialog() {
+                        return;
+                    }
+                    ui.set_dialog_busy(false);
+                    match res {
+                        Ok(()) => {
+                            ui.set_show_create_dialog(false);
+                            ui.set_dialog_error("".into());
+                        }
+                        Err(e) => {
+                            ui.set_dialog_error(format_command_error(&e).into());
+                        }
+                    }
+                });
+            });
         });
     }
     {
@@ -1023,22 +1110,37 @@ fn main() {
             let ui = weak.unwrap();
             let fail = |msg: String| {
                 ui.set_dialog_error(msg.into());
-                false
             };
-            let name = name.trim();
+            let name = name.trim().to_string();
             if name.is_empty() {
                 return fail(tr!("Network name is required", "Nome da rede é obrigatório"));
             }
             let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
                 return fail(tr!("Not connected", "Sem conexão"));
             };
-            match client.join_network(name, &password) {
-                Ok(()) => true,
-                Err(e) => fail(tr!(
-                    "Could not join network: {e}",
-                    "Não foi possível entrar na rede: {e}"
-                )),
-            }
+            ui.set_dialog_error("".into());
+            ui.set_dialog_busy(true);
+            let password = password.to_string();
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let res = client.join_network(&name, &password);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    if !ui.get_show_join_dialog() {
+                        return;
+                    }
+                    ui.set_dialog_busy(false);
+                    match res {
+                        Ok(()) => {
+                            ui.set_show_join_dialog(false);
+                            ui.set_dialog_error("".into());
+                        }
+                        Err(e) => {
+                            ui.set_dialog_error(format_command_error(&e).into());
+                        }
+                    }
+                });
+            });
         });
     }
     {

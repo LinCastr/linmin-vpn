@@ -174,8 +174,14 @@ msgstr "As senhas não coincidem"
 msgid "Create"
 msgstr "Criar"
 
+msgid "Creating..."
+msgstr "Criando..."
+
 msgid "Join"
 msgstr "Entrar"
+
+msgid "Joining..."
+msgstr "Entrando..."
 
 msgid "No networks yet. Create or join one below."
 msgstr "Nenhuma rede ainda. Crie ou entre em uma rede abaixo."

@@ -13,11 +13,13 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,10 +27,42 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 
 use crate::msg;
-use crate::proto::{decode_body, encode_frame, Attr, FrameReader};
+use crate::proto::{decode_body, encode_frame, Attr, FrameReader, Value};
 use crate::setup;
 use crate::state::State;
 use crate::vpn;
+
+const TAG_REQ_ID: u16 = 0x034a;
+const TAG_RESULT: u16 = 0x0310;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Result of a command that waits for the service's reply (`034a` + `0310`).
+#[derive(Debug)]
+pub enum CommandError {
+    /// The service returned a non-zero error code in attribute `0310`.
+    Service(u32),
+    /// No reply arrived before the timeout elapsed.
+    Timeout,
+    /// The relay pipe closed before a reply arrived.
+    Disconnected,
+    /// Failed to write the command to the relay.
+    Io(anyhow::Error),
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CommandError::Service(code) => write!(f, "service error {code}"),
+            CommandError::Timeout => write!(f, "timed out waiting for service reply"),
+            CommandError::Disconnected => write!(f, "service connection closed"),
+            CommandError::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+type PendingReplies = Arc<Mutex<HashMap<u32, mpsc::Sender<u32>>>>;
 
 /// A live connection to the service through the relay. Dropping it stops the
 /// relay and the reader/heartbeat threads.
@@ -36,6 +70,7 @@ pub struct Client {
     child: Child,
     stdin: Mutex<ChildStdin>,
     state: Arc<Mutex<State>>,
+    pending: PendingReplies,
     next_id: AtomicU32,
     alive: Arc<AtomicBool>,
     born: Instant,
@@ -62,19 +97,22 @@ impl Client {
         let stdin = child.stdin.take().context("relay stdin")?;
         let stdout = child.stdout.take().context("relay stdout")?;
         let state = Arc::new(Mutex::new(State::default()));
+        let pending: PendingReplies = Arc::new(Mutex::new(HashMap::new()));
         let alive = Arc::new(AtomicBool::new(true));
 
-        // Reader: relay stdout -> frames -> state.
+        // Reader: relay stdout -> frames -> pending replies & state.
         {
             let state = Arc::clone(&state);
+            let pending = Arc::clone(&pending);
             let alive = Arc::clone(&alive);
-            thread::spawn(move || read_loop(stdout, state, alive));
+            thread::spawn(move || read_loop(stdout, state, pending, alive));
         }
 
         let client = Client {
             child,
             stdin: Mutex::new(stdin),
             state,
+            pending,
             next_id: AtomicU32::new(1),
             alive,
             born: Instant::now(),
@@ -118,6 +156,30 @@ impl Client {
         Ok(())
     }
 
+    fn send_and_wait(
+        &self,
+        req_id: u32,
+        attrs: &[Attr],
+        timeout: Duration,
+    ) -> std::result::Result<(), CommandError> {
+        let (tx, rx) = mpsc::channel();
+        self.pending.lock().unwrap().insert(req_id, tx);
+        if let Err(e) = self.send(attrs) {
+            self.pending.lock().unwrap().remove(&req_id);
+            return Err(CommandError::Io(e));
+        }
+        match rx.recv_timeout(timeout) {
+            // 0 = OK; 1029 (0x405) shares the empty/OK handler in RvRvpnGui.exe.
+            Ok(0 | 1029) => Ok(()),
+            Ok(code) => Err(CommandError::Service(code)),
+            Err(RecvTimeoutError::Timeout) => {
+                self.pending.lock().unwrap().remove(&req_id);
+                Err(CommandError::Timeout)
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(CommandError::Disconnected),
+        }
+    }
+
     // -- mapped commands -----------------------------------------------------
 
     pub fn create_network(
@@ -125,17 +187,20 @@ impl Client {
         name: &str,
         password: &str,
         allow_without_password: bool,
-    ) -> Result<()> {
-        self.send(&msg::create_network(
-            self.next_id(),
-            name,
-            password,
-            allow_without_password,
-        ))
+    ) -> std::result::Result<(), CommandError> {
+        let id = self.next_id();
+        let attrs = msg::create_network(id, name, password, allow_without_password);
+        self.send_and_wait(id, &attrs, COMMAND_TIMEOUT)
     }
 
-    pub fn join_network(&self, name: &str, password: &str) -> Result<()> {
-        self.send(&msg::join_network(self.next_id(), name, password))
+    pub fn join_network(
+        &self,
+        name: &str,
+        password: &str,
+    ) -> std::result::Result<(), CommandError> {
+        let id = self.next_id();
+        let attrs = msg::join_network(id, name, password);
+        self.send_and_wait(id, &attrs, COMMAND_TIMEOUT)
     }
 
     pub fn switch_power(&self, on: bool) -> Result<()> {
@@ -207,8 +272,30 @@ impl Drop for Client {
     }
 }
 
-/// Reads relay stdout until it closes, folding each frame into the state.
-fn read_loop(mut stdout: impl Read, state: Arc<Mutex<State>>, alive: Arc<AtomicBool>) {
+/// Extracts `(req_id, result_code)` from a command reply frame (`034a` + `0310`).
+fn parse_reply(attrs: &[Attr]) -> Option<(u32, u32)> {
+    let mut req_id = None;
+    let mut result = None;
+    for a in attrs {
+        if let Value::U32(v) = a.value {
+            if a.tag == TAG_REQ_ID {
+                req_id = Some(v);
+            } else if a.tag == TAG_RESULT {
+                result = Some(v);
+            }
+        }
+    }
+    Some((req_id?, result?))
+}
+
+/// Reads relay stdout until it closes, dispatching command replies and folding
+/// events into the state.
+fn read_loop(
+    mut stdout: impl Read,
+    state: Arc<Mutex<State>>,
+    pending: PendingReplies,
+    alive: Arc<AtomicBool>,
+) {
     let mut reader = FrameReader::new();
     let mut buf = [0u8; 4096];
     loop {
@@ -222,10 +309,16 @@ fn read_loop(mut stdout: impl Read, state: Arc<Mutex<State>>, alive: Arc<AtomicB
                 if std::env::var_os("LINMIN_PIPE_RAW").is_some() {
                     eprintln!("--- frame ({} bytes) ---\n{attrs:#x?}", body.len());
                 }
+                if let Some((req_id, result)) = parse_reply(&attrs) {
+                    if let Some(tx) = pending.lock().unwrap().remove(&req_id) {
+                        let _ = tx.send(result);
+                    }
+                }
                 state.lock().unwrap().apply(&attrs);
             }
         }
     }
+    pending.lock().unwrap().clear();
     alive.store(false, Ordering::Relaxed);
 }
 
@@ -243,4 +336,45 @@ pub fn spawn_heartbeat(client: Arc<Client>) {
             thread::sleep(Duration::from_secs(3));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_loop_dispatches_service_error_reply() {
+        let frame = encode_frame(&[
+            Attr::u32(0x0300, msg::cmd::JOIN_NETWORK),
+            Attr::u32(TAG_RESULT, 1002),
+            Attr::u32(TAG_REQ_ID, 42),
+        ]);
+        let state = Arc::new(Mutex::new(State::default()));
+        let pending: PendingReplies = Arc::new(Mutex::new(HashMap::new()));
+        let alive = Arc::new(AtomicBool::new(true));
+        let (tx, rx) = mpsc::channel();
+        pending.lock().unwrap().insert(42, tx);
+
+        read_loop(Cursor::new(frame), state, Arc::clone(&pending), Arc::clone(&alive));
+
+        assert_eq!(rx.recv_timeout(Duration::from_millis(50)), Ok(1002));
+        assert!(!alive.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn read_loop_unblocks_pending_waiters_on_eof() {
+        let state = Arc::new(Mutex::new(State::default()));
+        let pending: PendingReplies = Arc::new(Mutex::new(HashMap::new()));
+        let alive = Arc::new(AtomicBool::new(true));
+        let (tx, rx) = mpsc::channel();
+        pending.lock().unwrap().insert(99, tx);
+
+        read_loop(Cursor::new(Vec::<u8>::new()), state, Arc::clone(&pending), alive);
+
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(50)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
 }
