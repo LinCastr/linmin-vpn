@@ -549,6 +549,11 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
                     }
                     continue;
                 }
+                // "hover:x,y" only moves the pointer, to check hover states.
+                let (hover_only, click) = match click.strip_prefix("hover:") {
+                    Some(c) => (true, c),
+                    None => (false, click),
+                };
                 let parts: Vec<&str> = click.split(',').collect();
                 let (Some(Ok(x)), Some(Ok(y))) = (parts.first().map(|s| s.parse::<f32>()), parts.get(1).map(|s| s.parse::<f32>())) else {
                     continue;
@@ -561,6 +566,9 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
                 let position = slint::LogicalPosition::new(x, y);
                 let w = ui.window();
                 w.dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+                if hover_only {
+                    continue;
+                }
                 w.dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
                 w.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
             }
