@@ -1,0 +1,56 @@
+# Reproducible Linux x86_64 release build targeting glibc 2.35 (Ubuntu 22.04).
+#
+# Usage with Docker or Podman:
+#   docker build -f Dockerfile.release --output type=local,dest=dist .
+#   podman build -f Dockerfile.release --output type=local,dest=dist .
+
+FROM ubuntu:22.04 AS builder
+
+ARG ZIG_VERSION=0.17.1
+ARG MAX_GLIBC=2.35
+ENV DEBIAN_FRONTEND=noninteractive
+ENV CARGO_TERM_COLOR=always
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    binutils \
+    build-essential \
+    ca-certificates \
+    curl \
+    libfontconfig1-dev \
+    libgl1-mesa-dev \
+    libxkbcommon-dev \
+    pkg-config \
+    xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --default-toolchain stable
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+RUN curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
+    | tar xJ -C /opt \
+    && ln -sf "/opt/zig-x86_64-linux-${ZIG_VERSION}/zig" /usr/local/bin/zig
+
+WORKDIR /src
+COPY . .
+
+RUN cargo build --release --locked
+
+RUN max=$(objdump -T target/release/linmin-vpn \
+      | grep -oE 'GLIBC_[0-9.]+' \
+      | sed 's/^GLIBC_//' \
+      | sort -uV \
+      | tail -1) \
+    && echo "Max required GLIBC symbol version: ${max:-none}" \
+    && if [ -n "$max" ] && [ "$(printf '%s\n%s\n' "$max" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then \
+         echo "ERROR: binary requires GLIBC_${max}, exceeding ${MAX_GLIBC}" >&2; \
+         exit 1; \
+       fi
+
+RUN mkdir -p /out \
+    && cp target/release/linmin-vpn /out/linmin-vpn-x86_64-linux \
+    && (cd /out && sha256sum linmin-vpn-x86_64-linux > linmin-vpn-x86_64-linux.sha256)
+
+FROM scratch AS export
+COPY --from=builder /out/linmin-vpn-x86_64-linux /linmin-vpn-x86_64-linux
+COPY --from=builder /out/linmin-vpn-x86_64-linux.sha256 /linmin-vpn-x86_64-linux.sha256
