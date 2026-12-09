@@ -61,7 +61,7 @@ args="$*"
 case "$cmd" in
     modprobe)
         [ "$args" = "tun" ] || deny "modprobe $args"
-        exec /usr/bin/modprobe tun
+        exec modprobe tun
         ;;
     nmcli)
         [ "$args" = "device set $DEV managed no" ] || deny "nmcli $args"
@@ -71,7 +71,7 @@ case "$cmd" in
     sysctl)
         case "$args" in
             "-w net.ipv4.conf.$DEV.rp_filter=0" | "-w net.ipv4.conf.$DEV.accept_local=1")
-                exec /usr/bin/sysctl "$@" ;;
+                exec sysctl "$@" ;;
             *) deny "sysctl $args" ;;
         esac
         ;;

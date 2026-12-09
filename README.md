@@ -30,8 +30,11 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 ## Prerequisites
 
 - **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch)
-- **FUSE 2:** AppImages require `fuse2` (`libfuse2` on Ubuntu/Debian, `fuse2` on Arch/Fedora) to mount properly.
+- **FUSE:** `fusermount3` or `fusermount` (package `fuse3` or `fuse`), to mount the runtime AppImage.
+- **python3**, plus **wl-clipboard** (Wayland) or **xclip** (X11) for copying addresses. Wine is bundled.
 - **Polkit Agent:** A graphical Polkit agent (standard on KDE, GNOME, XFCE, or daemons like `polkit-kde-authentication-agent-1` on window managers like Hyprland/Sway).
+- **Tray:** stock GNOME has none (install the AppIndicator extension); without it, closing the window quits and turns the VPN off.
+- **Firewall:** if friends cannot reach a game you host, allow the VPN interface, e.g. `sudo ufw allow in on radminvpn0` or `sudo firewall-cmd --zone=trusted --change-interface=radminvpn0`. This trusts everyone in your networks.
 
 ---
 

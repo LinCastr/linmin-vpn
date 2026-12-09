@@ -67,6 +67,8 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 /// one GUI client on the pipe, so the native pipe client stands down until the
 /// VPN is toggled off again.
 static WINE_GUI: AtomicBool = AtomicBool::new(false);
+/// False while no tray host exists (stock GNOME, or a bar not up yet).
+static TRAY_ONLINE: AtomicBool = AtomicBool::new(true);
 
 // Tray -------------------------------------------------------------------------
 
@@ -109,6 +111,13 @@ fn load_tray_icon() -> Option<ksni::Icon> {
 }
 
 impl ksni::Tray for Tray {
+    fn watcher_online(&self) {
+        TRAY_ONLINE.store(true, Ordering::Relaxed);
+    }
+    fn watcher_offline(&self, _: ksni::OfflineReason) -> bool {
+        TRAY_ONLINE.store(false, Ordering::Relaxed);
+        true // keep waiting for a host
+    }
     fn id(&self) -> String {
         "linmin-vpn".into()
     }
@@ -164,7 +173,9 @@ impl ksni::Tray for Tray {
             items.push(
                 StandardItem {
                     label: tr!("Copy address", "Copiar endereço"),
-                    activate: Box::new(move |_: &mut Self| copy_text(&ip)),
+                    activate: Box::new(move |_: &mut Self| {
+                        copy_text(&ip);
+                    }),
                     ..Default::default()
                 }
                 .into(),
@@ -440,7 +451,8 @@ fn parse_guid(s: &str) -> Option<[u8; 16]> {
 
 // Helpers ----------------------------------------------------------------------
 
-fn copy_text(text: &str) {
+/// False when neither clipboard tool is installed.
+fn copy_text(text: &str) -> bool {
     let wayland = ("wl-copy", &[][..]);
     let x11 = ("xclip", &["-selection", "clipboard"][..]);
     // wl-copy spawns fine on X11 and then fails, so pick by session type.
@@ -453,9 +465,10 @@ fn copy_text(text: &str) {
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
-            return;
+            return true;
         }
     }
+    false
 }
 
 fn color(c: theme::Rgb) -> slint::Color {
@@ -610,6 +623,15 @@ fn show_toast(ui: &AppWindow, text: String, error: bool) {
     });
 }
 
+fn helper_error(ui: &AppWindow, e: &anyhow::Error) {
+    if e.to_string() == setup::CANCELLED {
+        toast(ui, tr!("Cancelled", "Cancelado"));
+    } else {
+        eprintln!("linmin-vpn: helper: {e:#}");
+        toast_error(ui, tr!("Helper setup failed: {e}", "Falha ao instalar o helper: {e}"));
+    }
+}
+
 fn start_vpn(ui: &AppWindow) {
     vpn::clear_failure();
     let cfg = setup::load();
@@ -627,18 +649,18 @@ fn start_vpn(ui: &AppWindow) {
         ui.set_busy(true);
         let weak = ui.as_weak();
         std::thread::spawn(move || {
-            let ok = setup::set_helper(true).is_ok();
+            let result = setup::set_helper(true);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_busy(false);
                     refresh_setup(&ui);
-                    if ok {
+                    if let Err(e) = result {
+                        helper_error(&ui, &e);
+                    } else {
                         let helper = setup::helper_state() == setup::HelperState::Ok;
                         if let Err(e) = vpn::start(&app, helper) {
                             toast_error(&ui, tr!("Could not start: {e}", "Não foi possível ligar: {e}"));
                         }
-                    } else {
-                        toast(&ui, tr!("Cancelled", "Cancelado"));
                     }
                 }
             });
@@ -898,7 +920,7 @@ fn main() {
     // Without a tray to come back from, closing the window has to quit.
     let has_tray = tray.is_some();
     ui.window().on_close_requested(move || {
-        if !has_tray {
+        if !has_tray || !TRAY_ONLINE.load(Ordering::Relaxed) {
             QUITTING.store(true, Ordering::Relaxed);
             vpn::stop();
         }
@@ -1194,8 +1216,12 @@ fn main() {
     {
         let weak = ui.as_weak();
         ui.on_copy(move |text| {
-            copy_text(&text);
-            toast(&weak.unwrap(), tr!("Copied {text}", "{text} copiado"));
+            let ui = weak.unwrap();
+            if copy_text(&text) {
+                toast(&ui, tr!("Copied {text}", "{text} copiado"));
+            } else {
+                toast_error(&ui, tr!("Install wl-clipboard or xclip to copy", "Instale wl-clipboard ou xclip para copiar"));
+            }
         });
     }
     {
@@ -1251,8 +1277,8 @@ fn main() {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_busy(false);
-                        if result.is_err() {
-                            toast(&ui, tr!("Cancelled", "Cancelado"));
+                        if let Err(e) = result {
+                            helper_error(&ui, &e);
                         }
                         refresh_setup(&ui);
                     }

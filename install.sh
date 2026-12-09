@@ -58,10 +58,11 @@ command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "${icon_
 
 # Runtime dependencies are only reported, never installed behind your back.
 missing=()
-command -v wine >/dev/null   || missing+=("wine")
+command -v python3 >/dev/null || missing+=("python3")
 command -v pkexec >/dev/null || missing+=("polkit")
 command -v ip >/dev/null     || missing+=("iproute2")
-if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then missing+=("fuse2 (libfuse2)"); fi
+command -v fusermount3 >/dev/null || command -v fusermount >/dev/null || missing+=("fuse (fusermount)")
+command -v wl-copy >/dev/null || command -v xclip >/dev/null || missing+=("wl-clipboard or xclip")
 if [ "${#missing[@]}" -gt 0 ]; then
   warn "missing runtime dependencies: ${missing[*]}"
 fi
