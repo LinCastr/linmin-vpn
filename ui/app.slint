@@ -486,8 +486,8 @@ export component AppWindow inherits Window {
 
     callback toggle-vpn;
     callback open-radmin;
-    callback create-network(string, string, bool) -> bool;
-    callback join-network(string, string) -> bool;
+    callback create-network(string, string, bool);
+    callback join-network(string, string);
     callback update-network(string, string, bool, bool, string) -> bool;
     callback leave-network(string);
     callback delete-network(string);
@@ -511,6 +511,8 @@ export component AppWindow inherits Window {
 
     // Error shown inside the open dialog (set by Rust when it rejects the input).
     in-out property <string> dialog-error;
+    // True while waiting for the service reply to a dialog action (join/create).
+    in-out property <bool> dialog-busy: false;
 
     // Same rules the Rust side enforces, so a dialog never closes on bad input.
     property <bool> create-valid: root.create-net-name != "" &&
@@ -531,6 +533,7 @@ export component AppWindow inherits Window {
         root.show-props-dialog = false;
         root.show-update-dialog = false;
         root.dialog-error = "";
+        root.dialog-busy = false;
     }
     function open-create-dialog() {
         root.create-net-name = "";
@@ -555,13 +558,13 @@ export component AppWindow inherits Window {
         root.show-props-dialog = true;
     }
     function submit-create() {
-        if root.create-valid && root.create-network(root.create-net-name, root.create-net-pw, root.create-allow-without-password) {
-            root.close-dialogs();
+        if root.create-valid && !root.dialog-busy {
+            root.create-network(root.create-net-name, root.create-net-pw, root.create-allow-without-password);
         }
     }
     function submit-join() {
-        if root.join-valid && root.join-network(root.join-net-name, root.join-net-pw) {
-            root.close-dialogs();
+        if root.join-valid && !root.dialog-busy {
+            root.join-network(root.join-net-name, root.join-net-pw);
         }
     }
     function submit-rename() {
@@ -1329,8 +1332,8 @@ export component AppWindow inherits Window {
     if root.show-create-dialog: Dialog {
         title: @tr("Create network");
         error: root.dialog-error;
-        accept-text: @tr("Create");
-        accept-enabled: root.create-valid;
+        accept-text: root.dialog-busy ? @tr("Creating...") : @tr("Create");
+        accept-enabled: root.create-valid && !root.dialog-busy;
         cancelled => { root.close-dialogs(); }
         accepted => { root.submit-create(); }
         Field {
@@ -1385,8 +1388,8 @@ export component AppWindow inherits Window {
     if root.show-join-dialog: Dialog {
         title: @tr("Join network");
         error: root.dialog-error;
-        accept-text: @tr("Join");
-        accept-enabled: root.join-valid;
+        accept-text: root.dialog-busy ? @tr("Joining...") : @tr("Join");
+        accept-enabled: root.join-valid && !root.dialog-busy;
         cancelled => { root.close-dialogs(); }
         accepted => { root.submit-join(); }
         Field {
