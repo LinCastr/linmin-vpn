@@ -29,7 +29,7 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 
 ## Prerequisites
 
-- **Linux x86_64** (Wayland or X11)
+- **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch)
 - **FUSE 2:** AppImages require `fuse2` (`libfuse2` on Ubuntu/Debian, `fuse2` on Arch/Fedora) to mount properly.
 - **Polkit Agent:** A graphical Polkit agent (standard on KDE, GNOME, XFCE, or daemons like `polkit-kde-authentication-agent-1` on window managers like Hyprland/Sway).
 
