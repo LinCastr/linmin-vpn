@@ -194,6 +194,8 @@ component Button inherits Rectangle {
 component Switch inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
+    /// Inside a clickable Row: the row takes the clicks and the hover.
+    in property <bool> passive: false;
     callback toggled;
     width: 38px;
     height: 20px;
@@ -213,7 +215,7 @@ component Switch inherits Rectangle {
         animate x { duration: 120ms; easing: ease-out; }
     }
     sw-ta := TouchArea {
-        enabled: root.enabled;
+        enabled: root.enabled && !root.passive;
         mouse-cursor: pointer;
         clicked => { root.toggled(); }
     }
@@ -261,9 +263,21 @@ component SectionLabel inherits Text {
 component Row inherits Rectangle {
     in property <string> title;
     in property <string> hint;
+    /// A row with a switch: clicking anywhere on it toggles.
+    in property <bool> clickable: false;
+    callback clicked;
     min-height: 42px;
     vertical-stretch: 0;
+    border-radius: 6px;
+    background: root.clickable && row-ta.has-hover ? Theme.surface : transparent;
+    animate background { duration: 100ms; easing: ease-out; }
+    row-ta := TouchArea {
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => { if root.clickable { root.clicked(); } }
+    }
     HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
         spacing: 12px;
         alignment: space-between;
         VerticalLayout {
@@ -1098,16 +1112,22 @@ export component AppWindow inherits Window {
                 Divider { }
                 SectionLabel { text: @tr("STARTUP"); }
                 Row {
+                    clickable: true;
+                    clicked => { root.set-autostart(!root.autostart); }
                     title: @tr("Start with the session");
                     hint: @tr("Stays in the tray, window closed.");
                     Switch {
+                        passive: true;
                         checked: root.autostart;
                         toggled => { root.set-autostart(!root.autostart); }
                     }
                 }
                 Row {
+                    clickable: root.autostart;
+                    clicked => { root.set-connect-on-login(!root.connect-on-login); }
                     title: @tr("Turn the VPN on at startup");
                     Switch {
+                        passive: true;
                         checked: root.connect-on-login;
                         enabled: root.autostart;
                         toggled => { root.set-connect-on-login(!root.connect-on-login); }
