@@ -13,7 +13,18 @@ use sha2::{Digest, Sha256};
 use crate::vpn::data_dir;
 
 pub const HELPER_PATH: &str = "/usr/local/libexec/linmin-vpn/radmin-net";
-pub const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.lincastr.linmin-vpn.policy";
+const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.lincastr.linmin-vpn.policy";
+const POLICY_PATH_LOCAL: &str = "/usr/local/share/polkit-1/actions/io.github.lincastr.linmin-vpn.policy";
+/// `set_helper` error when the user closes the password dialog.
+pub const CANCELLED: &str = "cancelled";
+
+/// Image-based distros mount /usr read-only; polkit also reads /usr/local/share.
+fn policy_path() -> &'static str {
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    let read_only = unsafe { libc::statvfs(c"/usr/share".as_ptr(), &mut s) } == 0
+        && s.f_flag & libc::ST_RDONLY != 0;
+    if read_only { POLICY_PATH_LOCAL } else { POLICY_PATH }
+}
 const HELPER: &str = include_str!("../data/radmin-net");
 const POLICY: &str = include_str!("../data/io.github.lincastr.linmin-vpn.policy");
 const SHIM: &str = include_str!("../data/sudo-shim");
@@ -131,7 +142,7 @@ pub enum HelperState {
 }
 
 pub fn helper_state() -> HelperState {
-    match (fs::read_to_string(HELPER_PATH), fs::read_to_string(POLICY_PATH)) {
+    match (fs::read_to_string(HELPER_PATH), fs::read_to_string(policy_path())) {
         (Ok(h), Ok(p)) if h == HELPER && p == POLICY => HelperState::Ok,
         (Ok(_), _) | (_, Ok(_)) => HelperState::Outdated,
         _ => HelperState::Missing,
@@ -237,17 +248,17 @@ pub fn set_helper(install: bool) -> Result<()> {
             if let Some(parent) = Path::new(HELPER_PATH).parent() {
                 fs::create_dir_all(parent)?;
             }
-            if let Some(parent) = Path::new(POLICY_PATH).parent() {
+            if let Some(parent) = Path::new(policy_path()).parent() {
                 fs::create_dir_all(parent)?;
             }
             fs::write(HELPER_PATH, HELPER)?;
             fs::set_permissions(HELPER_PATH, fs::Permissions::from_mode(0o755))?;
-            fs::write(POLICY_PATH, POLICY)?;
-            fs::set_permissions(POLICY_PATH, fs::Permissions::from_mode(0o644))?;
+            fs::write(policy_path(), POLICY)?;
+            fs::set_permissions(policy_path(), fs::Permissions::from_mode(0o644))?;
             let _ = ensure_shim();
         } else {
             let _ = fs::remove_file(HELPER_PATH);
-            let _ = fs::remove_file(POLICY_PATH);
+            let _ = fs::remove_file(policy_path());
             if let Some(parent) = Path::new(HELPER_PATH).parent() {
                 let _ = fs::remove_dir(parent);
             }
@@ -273,10 +284,10 @@ pub fn set_helper(install: bool) -> Result<()> {
                 "sh",
             ])
             .args([&h, &p])
-            .args([HELPER_PATH, POLICY_PATH]);
+            .args([HELPER_PATH, policy_path()]);
         } else {
             cmd.args(["/bin/sh", "-c", r#"rm -f "$1" "$2"; rmdir "$(dirname "$1")" 2>/dev/null; true"#, "sh"])
-                .args([HELPER_PATH, POLICY_PATH]);
+                .args([HELPER_PATH, policy_path()]);
         }
         cmd.output().context("pkexec")
     };
@@ -296,6 +307,10 @@ pub fn set_helper(install: bool) -> Result<()> {
         let _ = ensure_shim();
     }
     let out = out?;
+    // pkexec: 126 means the user dismissed the dialog.
+    if out.status.code() == Some(126) {
+        bail!(CANCELLED);
+    }
     if !out.status.success() {
         bail!("pkexec exited with {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -309,11 +324,11 @@ pub fn relay_path() -> PathBuf {
     data_dir().join("rvrelay.exe")
 }
 
-/// Installs the embedded relay to `relay_path()` if missing or a different size,
-/// and returns its path. Cheap to call repeatedly (size check only).
+/// Installs the embedded relay to `relay_path()` if missing or different,
+/// and returns its path.
 pub fn ensure_relay() -> Result<PathBuf> {
     let path = relay_path();
-    let up_to_date = fs::metadata(&path).map(|m| m.len() == RELAY.len() as u64).unwrap_or(false);
+    let up_to_date = fs::read(&path).is_ok_and(|b| b == RELAY);
     if !up_to_date {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -434,7 +449,6 @@ fn is_hyprland() -> bool {
         || std::env::var("XDG_CURRENT_DESKTOP")
             .map(|d| d.to_ascii_lowercase().contains("hyprland"))
             .unwrap_or(false)
-        || crate::home().join(".config/hypr").is_dir()
 }
 
 /// The running binary, also right after a self-update replaced it on disk
@@ -451,7 +465,8 @@ fn exe_path() -> Result<PathBuf> {
 /// Hyprland does not run XDG autostart entries by itself, so the entry also
 /// goes into its config. Only files that already exist are edited.
 fn set_hyprland_autostart(on: bool) -> Result<()> {
-    if !is_hyprland() {
+    // Turning it off always cleans up, whatever session we are in now.
+    if on && !is_hyprland() {
         return Ok(());
     }
     // Absolute path: a session started by the display manager often lacks
