@@ -107,9 +107,11 @@ component PowerButton inherits Rectangle {
     width: 50px;
     height: 50px;
     border-radius: 25px;
-    background: root.checked ? Theme.accent.darker(70%) : Theme.surface;
+    background: pw-ta.pressed ? Theme.hover : root.checked ? (pw-ta.has-hover ? Theme.accent.darker(60%) : Theme.accent.darker(70%)) : (pw-ta.has-hover ? Theme.raised : Theme.surface);
     border-width: 2px;
-    border-color: root.connecting ? Theme.warn : root.checked ? Theme.accent : Theme.line;
+    border-color: root.connecting ? Theme.warn : root.checked ? Theme.accent : (pw-ta.has-hover && root.enabled ? Theme.dim : Theme.line);
+    animate background { duration: 100ms; easing: ease-out; }
+    animate border-color { duration: 100ms; easing: ease-out; }
 
     VerticalLayout {
         alignment: center;
@@ -151,7 +153,7 @@ component PowerButton inherits Rectangle {
         }
     }
 
-    TouchArea {
+    pw-ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
@@ -168,11 +170,13 @@ component Button inherits Rectangle {
     min-width: label.preferred-width + 20px;
     border-radius: 5px;
     background: !root.enabled ? Theme.surface
-        : root.danger ? (ta.has-hover ? Theme.error.darker(20%) : Theme.error)
-        : root.primary ? (ta.has-hover ? Theme.accent.brighter(10%) : Theme.accent)
-        : (ta.has-hover ? Theme.hover : Theme.raised);
+        : root.danger ? (ta.pressed ? Theme.error.darker(35%) : ta.has-hover ? Theme.error.darker(20%) : Theme.error)
+        : root.primary ? (ta.pressed ? Theme.accent.darker(15%) : ta.has-hover ? Theme.accent.brighter(10%) : Theme.accent)
+        : (ta.pressed ? Theme.line : ta.has-hover ? Theme.hover : Theme.raised);
     border-width: root.primary || root.danger ? 0 : 1px;
-    border-color: Theme.line;
+    border-color: ta.has-hover && root.enabled && !root.primary && !root.danger ? Theme.dim : Theme.line;
+    animate background { duration: 100ms; easing: ease-out; }
+    animate border-color { duration: 100ms; easing: ease-out; }
     label := Text {
         text: root.text;
         color: !root.enabled ? Theme.faint : (root.primary || root.danger) ? Theme.on-accent : Theme.text;
@@ -194,10 +198,11 @@ component Switch inherits Rectangle {
     width: 38px;
     height: 20px;
     border-radius: 10px;
-    background: root.checked ? Theme.accent : Theme.raised;
+    background: root.checked ? (sw-ta.has-hover ? Theme.accent.brighter(10%) : Theme.accent) : (sw-ta.has-hover ? Theme.hover : Theme.raised);
     border-width: root.checked ? 0 : 1px;
     border-color: Theme.line;
     opacity: root.enabled ? 1 : 0.5;
+    animate background { duration: 100ms; easing: ease-out; }
     Rectangle {
         width: 14px;
         height: 14px;
@@ -207,7 +212,7 @@ component Switch inherits Rectangle {
         background: root.checked ? Theme.on-accent : Theme.dim;
         animate x { duration: 120ms; easing: ease-out; }
     }
-    TouchArea {
+    sw-ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.toggled(); }
@@ -228,15 +233,16 @@ component Segmented inherits Rectangle {
         spacing: 2px;
         for opt[i] in root.options: Rectangle {
             border-radius: 4px;
-            background: i == root.current ? Theme.raised : transparent;
+            background: i == root.current ? Theme.raised : seg-ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: 100ms; easing: ease-out; }
             opt-label := Text {
                 text: opt;
                 font-size: 12px;
-                color: i == root.current ? Theme.text : Theme.dim;
+                color: i == root.current || seg-ta.has-hover ? Theme.text : Theme.dim;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            TouchArea {
+            seg-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.picked(i); }
             }
@@ -299,6 +305,7 @@ component MenuItem inherits Rectangle {
     height: 28px;
     border-radius: 4px;
     background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; easing: ease-out; }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
@@ -801,6 +808,7 @@ export component AppWindow inherits Window {
                             Rectangle {
                                 border-radius: 3px;
                                 background: cta.has-hover && root.ip != "" ? Theme.hover : transparent;
+                                animate background { duration: 100ms; easing: ease-out; }
                                 HorizontalLayout {
                                     padding-left: 2px;
                                     padding-right: 2px;
@@ -881,12 +889,12 @@ export component AppWindow inherits Window {
                                     padding-right: 8px;
                                     Text {
                                         text: @tr("Create network");
-                                        color: Theme.accent;
+                                        color: open-create-dialog-ta.has-hover ? Theme.accent.brighter(25%) : Theme.accent;
                                         font-size: 12px;
                                         vertical-alignment: center;
                                     }
                                 }
-                                TouchArea {
+                                open-create-dialog-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => {
                                         root.open-create-dialog();
@@ -900,12 +908,12 @@ export component AppWindow inherits Window {
                                     padding-right: 8px;
                                     Text {
                                         text: @tr("Join network");
-                                        color: Theme.accent;
+                                        color: open-join-dialog-ta.has-hover ? Theme.accent.brighter(25%) : Theme.accent;
                                         font-size: 12px;
                                         vertical-alignment: center;
                                     }
                                 }
-                                TouchArea {
+                                open-join-dialog-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => {
                                         root.open-join-dialog();
@@ -927,6 +935,7 @@ export component AppWindow inherits Window {
                                     height: 26px;
                                     border-radius: 4px;
                                     background: nta.has-hover ? Theme.hover : Theme.raised;
+                                    animate background { duration: 100ms; easing: ease-out; }
                                     border-width: 1px;
                                     border-color: Theme.line;
 
@@ -984,6 +993,7 @@ export component AppWindow inherits Window {
                                         height: 26px;
                                         border-radius: 4px;
                                         background: pta.has-hover ? Theme.hover : transparent;
+                                        animate background { duration: 100ms; easing: ease-out; }
 
                                         HorizontalLayout {
                                             padding-left: 12px;
