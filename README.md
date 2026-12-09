@@ -94,6 +94,13 @@ cargo build --release
 
 The resulting binary will be located at `target/release/linmin-vpn`.
 
+To build a portable release binary targeting glibc 2.35 locally with Docker or Podman:
+
+```bash
+docker build -f Dockerfile.release --output type=local,dest=dist .
+# or: podman build -f Dockerfile.release --output type=local,dest=dist .
+```
+
 ---
 
 ## Acknowledgments & Credits
