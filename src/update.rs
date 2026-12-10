@@ -10,10 +10,23 @@ use serde::Deserialize;
 
 pub const CURRENT_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub const GITHUB_REPO: &str = "LinCastr/linmin-vpn";
+const ASSET_NAME: &str = "linmin-vpn-x86_64-linux";
+const CHECKSUM_NAME: &str = "linmin-vpn-x86_64-linux.sha256";
+
+#[derive(Deserialize, Debug)]
+struct ReleaseAsset {
+    name: String,
+}
 
 #[derive(Deserialize, Debug)]
 struct ReleaseInfo {
     tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
 }
 
 /// Parses "v0.1.2" or "0.1.2" into (major, minor, patch).
@@ -33,32 +46,71 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
     }
 }
 
-/// Checks the latest GitHub release. Returns Some(latest_tag) if newer than current.
-pub fn check_for_update() -> Result<Option<String>> {
-    let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
-    let resp = ureq::get(&url)
-        .set("User-Agent", &format!("linmin-vpn/{}", env!("CARGO_PKG_VERSION")))
+/// Picks the highest semver published release that includes both the Linux
+/// binary and its `.sha256` checksum.
+fn pick_latest_release(releases: &[ReleaseInfo]) -> Option<String> {
+    releases
+        .iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .filter(|r| {
+            r.assets.iter().any(|a| a.name == ASSET_NAME)
+                && r.assets.iter().any(|a| a.name == CHECKSUM_NAME)
+        })
+        .filter_map(|r| Some((parse_version(&r.tag_name)?, r.tag_name.as_str())))
+        .max_by_key(|(ver, _)| *ver)
+        .map(|(_, tag)| tag.to_string())
+}
+
+/// Resolves the highest available published release tag on GitHub.
+pub fn latest_release_tag() -> Result<Option<String>> {
+    let ua = format!("linmin-vpn/{}", env!("CARGO_PKG_VERSION"));
+    let list_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30");
+    let resp = ureq::get(&list_url)
+        .set("User-Agent", &ua)
+        .timeout(std::time::Duration::from_secs(5))
+        .call();
+    if let Ok(resp) = resp {
+        if let Ok(releases) = serde_json::from_reader::<_, Vec<ReleaseInfo>>(resp.into_reader()) {
+            if let Some(best) = pick_latest_release(&releases) {
+                return Ok(Some(best));
+            }
+        }
+    }
+
+    // Fallback to /releases/latest if the list endpoint was unavailable.
+    let latest_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+    let resp = ureq::get(&latest_url)
+        .set("User-Agent", &ua)
         .timeout(std::time::Duration::from_secs(5))
         .call()?;
     let info: ReleaseInfo = serde_json::from_reader(resp.into_reader())?;
+    Ok(Some(info.tag_name))
+}
 
-    if is_newer(&info.tag_name, CURRENT_VERSION) {
-        Ok(Some(info.tag_name))
+/// Checks the latest GitHub release. Returns Some(latest_tag) if newer than current.
+pub fn check_for_update() -> Result<Option<String>> {
+    let Some(latest) = latest_release_tag()? else {
+        return Ok(None);
+    };
+    if is_newer(&latest, CURRENT_VERSION) {
+        Ok(Some(latest))
     } else {
         Ok(None)
     }
 }
 
-/// Downloads the target release binary and atomically replaces the current executable.
-pub fn apply_update(target_version: &str, progress: impl Fn(f32)) -> Result<String> {
+/// Downloads the latest available release binary and atomically replaces the current executable.
+pub fn apply_update(progress: impl Fn(f32)) -> Result<String> {
     use sha2::{Digest, Sha256};
 
-    let release_url = if target_version.is_empty() || target_version == "latest" {
-        format!("https://github.com/{GITHUB_REPO}/releases/latest/download/linmin-vpn-x86_64-linux")
-    } else {
-        format!(
-            "https://github.com/{GITHUB_REPO}/releases/download/{target_version}/linmin-vpn-x86_64-linux"
-        )
+    // Always resolve the highest available release at update time so the app
+    // jumps straight to the latest version instead of stepping version-by-version.
+    let resolved_tag = latest_release_tag().ok().flatten();
+    let release_url = match resolved_tag.as_deref() {
+        Some(tag) if !tag.is_empty() => {
+            format!("https://github.com/{GITHUB_REPO}/releases/download/{tag}/{ASSET_NAME}")
+        }
+        _ => format!("https://github.com/{GITHUB_REPO}/releases/latest/download/{ASSET_NAME}"),
     };
 
     let agent = crate::setup::http_agent();
@@ -83,7 +135,7 @@ pub fn apply_update(target_version: &str, progress: impl Fn(f32)) -> Result<Stri
     let total = resp.header("Content-Length").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     let mut reader = resp.into_reader();
 
-    let exe = std::env::current_exe()?;
+    let exe = crate::setup::exe_path()?;
     let dir = exe.parent().unwrap_or_else(|| Path::new("."));
     let tmp = dir.join(format!(".linmin-vpn-update.{}", std::process::id()));
 
@@ -137,11 +189,7 @@ pub fn apply_update(target_version: &str, progress: impl Fn(f32)) -> Result<Stri
         let _ = fs::copy(&exe, &user_bin);
     }
 
-    let final_ver = if !target_version.is_empty() && target_version != "latest" {
-        target_version.to_string()
-    } else {
-        CURRENT_VERSION.to_string()
-    };
+    let final_ver = resolved_tag.unwrap_or_else(|| CURRENT_VERSION.to_string());
 
     Ok(final_ver)
 }
@@ -157,5 +205,31 @@ mod tests {
         assert!(is_newer("v1.0.0", "v0.9.9"));
         assert!(!is_newer("v0.1.0", "v0.1.1"));
         assert!(!is_newer("v0.1.1", "v0.1.1"));
+    }
+
+    #[test]
+    fn picks_highest_published_release_with_assets() {
+        let mk = |tag: &str, draft: bool, pre: bool, ok_assets: bool| ReleaseInfo {
+            tag_name: tag.into(),
+            draft,
+            prerelease: pre,
+            assets: if ok_assets {
+                vec![
+                    ReleaseAsset { name: ASSET_NAME.into() },
+                    ReleaseAsset { name: CHECKSUM_NAME.into() },
+                ]
+            } else {
+                vec![ReleaseAsset { name: ASSET_NAME.into() }]
+            },
+        };
+        let list = vec![
+            mk("v0.1.2", false, false, true),
+            mk("v0.1.5", false, false, true),
+            mk("v0.1.3", false, false, true),
+            mk("v0.2.0", true, false, true),  // draft ignored
+            mk("v0.2.1", false, true, true),  // prerelease ignored
+            mk("v0.1.9", false, false, false), // missing checksum ignored
+        ];
+        assert_eq!(pick_latest_release(&list).as_deref(), Some("v0.1.5"));
     }
 }

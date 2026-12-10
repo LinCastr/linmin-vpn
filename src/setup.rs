@@ -453,7 +453,7 @@ fn is_hyprland() -> bool {
 
 /// The running binary, also right after a self-update replaced it on disk
 /// (Linux then reports "<path> (deleted)").
-fn exe_path() -> Result<PathBuf> {
+pub fn exe_path() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let s = exe.to_string_lossy();
     Ok(match s.strip_suffix(" (deleted)") {
