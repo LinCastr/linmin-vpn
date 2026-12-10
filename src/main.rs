@@ -1502,11 +1502,10 @@ fn main() {
             let ui = weak.unwrap();
             ui.set_updating(true);
             ui.set_update_progress(0.0);
-            let target_ver = ui.get_available_version().to_string();
             let weak = ui.as_weak();
             std::thread::spawn(move || {
                 let w = weak.clone();
-                let result = update::apply_update(&target_ver, move |progress| {
+                let result = update::apply_update(move |progress| {
                     let w = w.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = w.upgrade() {

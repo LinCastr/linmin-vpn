@@ -24,11 +24,22 @@ fn build_relay() {
         .arg("bridge/rvrelay.c")
         .status();
     match status {
-        Ok(s) if s.success() => {}
+        Ok(s) if s.success() => return,
         Ok(s) => panic!("zig failed to build rvrelay.exe ({s})"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("could not run zig to build rvrelay.exe: {e}"),
+    }
+    let mingw = Command::new("i686-w64-mingw32-gcc")
+        .args(["-O2", "-o"])
+        .arg(&exe)
+        .arg("bridge/rvrelay.c")
+        .status();
+    match mingw {
+        Ok(s) if s.success() => {}
+        Ok(s) => panic!("i686-w64-mingw32-gcc failed to build rvrelay.exe ({s})"),
         Err(e) => panic!(
-            "could not run zig to build rvrelay.exe: {e}. Install zig (the relay \
-             is cross-compiled with `zig cc -target x86-windows-gnu`)."
+            "could not run zig or i686-w64-mingw32-gcc to build rvrelay.exe: {e}. \
+             Install zig or mingw-w64-gcc."
         ),
     }
 }
