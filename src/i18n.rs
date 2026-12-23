@@ -18,20 +18,20 @@ pub fn system_is_pt() -> bool {
         .is_some_and(|v| v.to_lowercase().starts_with("pt"))
 }
 
-/// `choice`: "auto", "en" or "pt". Must run after the first window exists (Slint).
-pub fn apply(choice: &str) {
+/// `choice`: "auto", "en" or "pt". For [`tr!`] only, so it works without a window.
+pub fn apply_text(choice: &str) {
     let pt = match choice {
         "pt" => true,
         "en" => false,
         _ => system_is_pt(),
     };
     PT.store(pt, Ordering::Relaxed);
-    let _ = slint::select_bundled_translation(if pt { "pt_BR" } else { "en" });
 }
 
-/// For the command line, where there is no window to load translations into.
-pub fn apply_lang(choice: &str) {
-    PT.store(choice == "pt" || (choice != "en" && system_is_pt()), Ordering::Relaxed);
+/// The same for the whole interface. Must run after the first window exists (Slint).
+pub fn apply(choice: &str) {
+    apply_text(choice);
+    let _ = slint::select_bundled_translation(if is_pt() { "pt_BR" } else { "en" });
 }
 
 /// `tr!("Installed: {name}", "Instalado: {name}")`: picks the text for the current

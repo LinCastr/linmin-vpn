@@ -1,0 +1,80 @@
+# Built from a source archive with the crates inside, so it needs no network:
+#   packaging/rpm/build.sh
+Name:           linmin-vpn
+Version:        0.2.0
+Release:        1%{?dist}
+Summary:        Native window and tray icon for Radmin VPN
+License:        GPL-3.0-or-later
+URL:            https://github.com/LinCastr/linmin-vpn
+Source0:        %{name}-%{version}.tar.gz
+Source1:        %{name}-%{version}-vendor.tar.gz
+ExclusiveArch:  x86_64
+
+BuildRequires:  cargo
+BuildRequires:  gcc
+BuildRequires:  mingw32-gcc
+BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(xkbcommon)
+BuildRequires:  systemd-rpm-macros
+Requires:       bubblewrap
+Requires:       dbus-common
+Requires:       iproute
+Requires:       polkit
+Requires:       hicolor-icon-theme
+Recommends:     wl-clipboard
+
+# Cargo strips the release build.
+%global debug_package %{nil}
+
+%description
+Create and join Radmin VPN networks to play LAN games with friends on Windows.
+The official service runs under Wine in a sandbox. The Wine runtime (about
+200 MB) is downloaded and verified on first use.
+
+%prep
+%autosetup -a 1
+mkdir -p .cargo
+cat > .cargo/config.toml <<EOF
+[source.crates-io]
+replace-with = "vendored-sources"
+[source.vendored-sources]
+directory = "vendor"
+EOF
+
+%build
+packaging/build.sh --offline
+
+%install
+packaging/install-tree.sh %{buildroot}
+rm -r %{buildroot}%{_datadir}/licenses
+
+%post
+# A copy installed from inside the app would shadow this one.
+%{_prefix}/lib/linmin-vpn/linmin-vpnd uninstall 2>/dev/null || :
+%systemd_post linmin-vpnd.service
+
+%preun
+%systemd_preun linmin-vpnd.service
+
+%postun
+%systemd_postun linmin-vpnd.service
+
+%files
+%license LICENSE
+%doc README.md SECURITY.md ARCHITECTURE.md
+%{_bindir}/linmin-vpn
+%{_prefix}/lib/linmin-vpn/
+%{_unitdir}/linmin-vpnd.service
+%{_userunitdir}/linmin-vpn-supervisor.service
+%{_datadir}/dbus-1/system-services/io.github.lincastr.LinminVpn1.service
+%{_datadir}/dbus-1/system.d/io.github.lincastr.LinminVpn1.conf
+%{_datadir}/polkit-1/actions/io.github.lincastr.linmin-vpn.policy
+%{_datadir}/polkit-1/rules.d/50-linmin-vpn.rules
+%{_prefix}/lib/NetworkManager/conf.d/90-linmin-vpn.conf
+%{_datadir}/applications/linmin-vpn.desktop
+%{_datadir}/icons/hicolor/256x256/apps/linmin-vpn.png
+%{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
+
+%changelog
+* Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.2.0-1
+- First package

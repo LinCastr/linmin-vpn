@@ -1,0 +1,43 @@
+# See README.md in this directory: this does not work on its own, because the
+# network service has to be installed on the host.
+id: io.github.lincastr.linmin-vpn
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.mingw-w64
+command: linmin-vpn
+finish-args:
+  - --share=network
+  # Slint draws in software; X11 is also what Radmin's own window needs.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # /dev/net/tun has no switch of its own. The interface it attaches to was
+  # created by the network service and belongs to the user.
+  - --device=all
+  - --system-talk-name=io.github.lincastr.LinminVpn1
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/mingw-w64/bin
+modules:
+  - name: linmin-vpn
+    buildsystem: simple
+    build-commands:
+      - CARGO_HOME=/run/build/linmin-vpn/cargo packaging/build.sh --offline
+      - install -Dm755 target/release/linmin-vpn /app/bin/linmin-vpn
+      - install -Dm755 target/release/linmin-supervisor /app/lib/linmin-vpn/linmin-supervisor
+      - install -Dm644 data/linmin-vpn.desktop /app/share/applications/io.github.lincastr.linmin-vpn.desktop
+      - install -Dm644 data/linmin-vpn.png /app/share/icons/hicolor/256x256/apps/io.github.lincastr.linmin-vpn.png
+      - install -Dm644 data/io.github.lincastr.linmin-vpn.metainfo.xml -t /app/share/metainfo
+      - desktop-file-edit --set-icon=io.github.lincastr.linmin-vpn /app/share/applications/io.github.lincastr.linmin-vpn.desktop
+      - sed -i 's/>linmin-vpn.desktop</>io.github.lincastr.linmin-vpn.desktop</' /app/share/metainfo/io.github.lincastr.linmin-vpn.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+      - cargo-sources.json

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Packs a finished build as a .deb: packaging/deb/build.sh  (needs dpkg-dev)
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
+root="$(mktemp -d)"
+trap 'rm -rf "$root"' EXIT
+chmod 755 "$root"
+umask 022
+
+packaging/install-tree.sh "$root"
+# polkit 0.105 (Debian 11, Ubuntu 22.04) does not read .rules files.
+install -D -m 644 data/polkit/linmin-vpn.pkla "$root/var/lib/polkit-1/localauthority/10-vendor.d/linmin-vpn.pkla"
+# Debian keeps licenses here.
+mkdir -p "$root/usr/share/doc/linmin-vpn"
+rm -r "$root/usr/share/licenses"
+cat > "$root/usr/share/doc/linmin-vpn/copyright" <<EOF
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Linmin VPN
+Source: https://github.com/LinCastr/linmin-vpn
+
+Files: *
+Copyright: The Linmin VPN contributors
+License: GPL-3+
+ On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
+EOF
+
+mkdir "$root/DEBIAN"
+cat > "$root/DEBIAN/control" <<EOF
+Package: linmin-vpn
+Version: $version
+Architecture: amd64
+Maintainer: LinCastr <lincastr@users.noreply.github.com>
+Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
+Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxkbcommon0, dbus, polkitd | policykit-1, iproute2, bubblewrap
+Recommends: iptables | nftables, wl-clipboard | xclip
+Section: net
+Priority: optional
+Homepage: https://github.com/LinCastr/linmin-vpn
+Description: Native window and tray icon for Radmin VPN
+ Create and join Radmin VPN networks to play LAN games with friends on Windows.
+ The official service runs under Wine in a sandbox. The Wine runtime (about
+ 200 MB) is downloaded and verified on first use.
+EOF
+cat > "$root/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    # A copy installed from inside the app would shadow this one.
+    /usr/lib/linmin-vpn/linmin-vpnd uninstall 2>/dev/null || true
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+    fi
+fi
+EOF
+cat > "$root/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl stop linmin-vpnd.service || true
+fi
+EOF
+chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
+(cd "$root" && find usr var -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+
+mkdir -p dist
+dpkg-deb --root-owner-group -Zxz --build "$root" "dist/linmin-vpn_${version}_amd64.deb"

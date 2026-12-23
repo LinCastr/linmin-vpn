@@ -1,0 +1,14 @@
+// Desktop administrators may turn Linmin VPN on and off without a password, from
+// a local session they are sitting at. Copy this file to /etc/polkit-1/rules.d
+// to change it; the file there wins.
+polkit.addRule(function (action, subject) {
+    var ours = action.id === "io.github.lincastr.linmin-vpn.network" ||
+        action.id === "io.github.lincastr.linmin-vpn.firewall";
+    var trusted = ["wheel", "sudo", "netdev"].some(function (group) {
+        return subject.isInGroup(group);
+    });
+    if (ours && trusted && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

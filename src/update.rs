@@ -1,17 +1,26 @@
-//! In-app update checker and self-updater via GitHub Releases.
+//! In-app update checker and self-updater via GitHub Releases, for copies that
+//! no package manager looks after.
+//!
+//! A release has the three programs in one archive. Versions up to 0.1.5 were a
+//! single file and update themselves with that file alone;
+//! [`complete_install`] then fetches the other two.
 
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use sha2::{Digest, Sha256};
 use serde::Deserialize;
 
 pub const CURRENT_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub const GITHUB_REPO: &str = "LinCastr/linmin-vpn";
-const ASSET_NAME: &str = "linmin-vpn-x86_64-linux";
-const CHECKSUM_NAME: &str = "linmin-vpn-x86_64-linux.sha256";
+/// Unpacks to `linmin-vpn/bin/linmin-vpn` and `linmin-vpn/lib/linmin-vpn/…`.
+const ASSET_NAME: &str = "linmin-vpn-x86_64.tar.gz";
+const CHECKSUM_NAME: &str = "linmin-vpn-x86_64.tar.gz.sha256";
+const COMPANIONS: [&str; 2] = ["linmin-supervisor", "linmin-vpnd"];
 
 #[derive(Deserialize, Debug)]
 struct ReleaseAsset {
@@ -47,7 +56,7 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
 }
 
 /// Picks the highest semver published release that includes both the Linux
-/// binary and its `.sha256` checksum.
+/// archive and its `.sha256` checksum.
 fn pick_latest_release(releases: &[ReleaseInfo]) -> Option<String> {
     releases
         .iter()
@@ -87,111 +96,151 @@ pub fn latest_release_tag() -> Result<Option<String>> {
     Ok(Some(info.tag_name))
 }
 
-/// Checks the latest GitHub release. Returns Some(latest_tag) if newer than current.
-pub fn check_for_update() -> Result<Option<String>> {
-    let Some(latest) = latest_release_tag()? else {
-        return Ok(None);
+/// Whether this copy may replace itself. One that a package installed may not.
+pub fn supported() -> bool {
+    let Ok(exe) = crate::setup::exe_path() else { return false };
+    let Some(dir) = exe.parent().and_then(|d| std::ffi::CString::new(d.as_os_str().as_encoded_bytes()).ok()) else {
+        return false;
     };
-    if is_newer(&latest, CURRENT_VERSION) {
-        Ok(Some(latest))
-    } else {
-        Ok(None)
-    }
+    unsafe { libc::access(dir.as_ptr(), libc::W_OK) == 0 }
 }
 
-/// Downloads the latest available release binary and atomically replaces the current executable.
-pub fn apply_update(progress: impl Fn(f32)) -> Result<String> {
-    use sha2::{Digest, Sha256};
+/// Checks the latest GitHub release. Returns Some(latest_tag) if newer than current.
+pub fn check_for_update() -> Result<Option<String>> {
+    if !supported() {
+        return Ok(None);
+    }
+    Ok(latest_release_tag()?.filter(|latest| is_newer(latest, CURRENT_VERSION)))
+}
 
+/// Downloads the latest release and replaces this copy with it.
+pub fn apply_update(progress: impl Fn(f32)) -> Result<String> {
     // Always resolve the highest available release at update time so the app
     // jumps straight to the latest version instead of stepping version-by-version.
-    let resolved_tag = latest_release_tag().ok().flatten();
-    let release_url = match resolved_tag.as_deref() {
-        Some(tag) if !tag.is_empty() => {
-            format!("https://github.com/{GITHUB_REPO}/releases/download/{tag}/{ASSET_NAME}")
-        }
-        _ => format!("https://github.com/{GITHUB_REPO}/releases/latest/download/{ASSET_NAME}"),
-    };
-
-    let agent = crate::setup::http_agent();
-    let ua = format!("linmin-vpn/{}", env!("CARGO_PKG_VERSION"));
-
-    // The checksum is required: never install a binary we could not verify.
-    let mut expected = String::new();
-    agent
-        .get(&format!("{release_url}.sha256"))
-        .set("User-Agent", &ua)
-        .call()
-        .context("download checksum")?
-        .into_reader()
-        .take(4096)
-        .read_to_string(&mut expected)?;
-    let expected_hash = expected.split_whitespace().next().unwrap_or("").to_lowercase();
-    if expected_hash.len() != 64 {
-        anyhow::bail!("invalid checksum file");
-    }
-
-    let resp = agent.get(&release_url).set("User-Agent", &ua).call()?;
-    let total = resp.header("Content-Length").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let mut reader = resp.into_reader();
-
+    let tag = latest_release_tag()?.context("no release found")?;
     let exe = crate::setup::exe_path()?;
-    let dir = exe.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = dir.join(format!(".linmin-vpn-update.{}", std::process::id()));
-
-    let mut download = || -> Result<String> {
-        let mut out = fs::File::create(&tmp)?;
-        let mut buf = vec![0u8; 64 * 1024];
-        let mut done = 0u64;
-        let mut hasher = Sha256::new();
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n])?;
-            hasher.update(&buf[..n]);
-            done += n as u64;
-            if total > 0 {
-                progress(done as f32 / total as f32);
-            }
-        }
-        out.flush()?;
-        if total > 0 && done != total {
-            anyhow::bail!("download interrupted ({done} of {total} bytes)");
-        }
-        Ok(format!("{:x}", hasher.finalize()))
-    };
-    let downloaded_hash = match download() {
-        Ok(h) => h,
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
-        }
-    };
-    if downloaded_hash != expected_hash {
-        let _ = fs::remove_file(&tmp);
-        anyhow::bail!("Checksum mismatch: expected {expected_hash}, got {downloaded_hash}");
-    }
-
-    // Make executable, then atomically replace the running binary.
-    let replaced = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))
-        .and_then(|_| fs::rename(&tmp, &exe))
-        .with_context(|| format!("replacing {}", exe.display()));
-    if replaced.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    replaced?;
-
+    install(&tag, &exe, true, &progress)?;
     // Also update ~/.local/bin/linmin-vpn if it exists and differs from exe
     let user_bin = crate::home().join(".local/bin/linmin-vpn");
     if user_bin.exists() && user_bin != exe && !user_bin.is_symlink() {
-        let _ = fs::copy(&exe, &user_bin);
+        install(&tag, &user_bin, true, &|_| {})?;
+    }
+    Ok(tag)
+}
+
+/// Fetches this version's other programs when only this one is here.
+pub fn complete_install() -> Result<()> {
+    if COMPANIONS.iter().all(|name| linmin_ipc::find_component(name).is_some()) || !supported() {
+        return Ok(());
+    }
+    install(CURRENT_VERSION, &crate::setup::exe_path()?, false, &|_| {})
+}
+
+/// Where the companions of `exe` go: the places `find_component` looks in.
+fn companions_dir(exe: &Path) -> PathBuf {
+    let dir = exe.parent().unwrap_or_else(|| Path::new("."));
+    match dir.parent() {
+        Some(prefix) if dir.ends_with("bin") => prefix.join("lib/linmin-vpn"),
+        _ => dir.to_path_buf(),
+    }
+}
+
+fn install(tag: &str, exe: &Path, with_app: bool, progress: &impl Fn(f32)) -> Result<()> {
+    let lib = companions_dir(exe);
+    fs::create_dir_all(&lib).with_context(|| lib.display().to_string())?;
+    // On the same file system as the targets, so that moving is atomic.
+    let work = lib.join(format!(".update.{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir(&work).with_context(|| work.display().to_string())?;
+    let result = download(tag, &work, progress).and_then(|archive| place(&archive, &work, exe, &lib, with_app));
+    let _ = fs::remove_dir_all(&work);
+    result
+}
+
+/// Unpacks the archive and moves its programs into place, this one last: it is
+/// what the user sees as "updated".
+fn place(archive: &Path, work: &Path, exe: &Path, lib: &Path, with_app: bool) -> Result<()> {
+    let out = Command::new("tar")
+        .args(["--extract", "--gzip", "--no-same-owner", "--strip-components=1", "--file"])
+        .arg(archive)
+        .arg("--directory")
+        .arg(work)
+        .args(["linmin-vpn/bin", "linmin-vpn/lib"])
+        .stdin(Stdio::null())
+        .output()
+        .context("tar")?;
+    if !out.status.success() {
+        bail!("unpack the release: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let mut moves: Vec<(PathBuf, PathBuf)> =
+        COMPANIONS.iter().map(|name| (work.join("lib/linmin-vpn").join(name), lib.join(name))).collect();
+    if with_app {
+        moves.push((work.join("bin/linmin-vpn"), exe.to_path_buf()));
+    }
+    // All or nothing, as far as a missing file goes.
+    for (from, _) in &moves {
+        fs::set_permissions(from, fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("the release lacks {}", from.display()))?;
+    }
+    for (from, to) in &moves {
+        fs::rename(from, to)
+            .or_else(|_| {
+                // `bin` may be on another file system than `lib`.
+                let near = to.with_extension("new");
+                fs::copy(from, &near).and_then(|_| fs::rename(&near, to))
+            })
+            .with_context(|| format!("replace {}", to.display()))?;
+    }
+    Ok(())
+}
+
+fn download(tag: &str, work: &Path, progress: &impl Fn(f32)) -> Result<PathBuf> {
+    let url = format!("https://github.com/{GITHUB_REPO}/releases/download/{tag}/{ASSET_NAME}");
+    // No overall deadline, but a stalled connection fails instead of hanging.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(30))
+        .user_agent(concat!("linmin-vpn/", env!("CARGO_PKG_VERSION")))
+        .build();
+
+    // The checksum is required: never install a binary we could not verify.
+    let mut expected = String::new();
+    let answer = agent.get(&format!("{url}.sha256")).call().context("download checksum")?;
+    answer.into_reader().take(4096).read_to_string(&mut expected)?;
+    let expected = expected.split_whitespace().next().unwrap_or("").to_lowercase();
+    if expected.len() != 64 {
+        bail!("invalid checksum file");
     }
 
-    let final_ver = resolved_tag.unwrap_or_else(|| CURRENT_VERSION.to_string());
-
-    Ok(final_ver)
+    let resp = agent.get(&url).call()?;
+    let total = resp.header("Content-Length").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let mut reader = resp.into_reader();
+    let archive = work.join(ASSET_NAME);
+    let mut out = fs::File::create(&archive)?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut done = 0u64;
+    let mut hasher = Sha256::new();
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])?;
+        hasher.update(&buf[..n]);
+        done += n as u64;
+        if total > 0 {
+            progress(done as f32 / total as f32);
+        }
+    }
+    out.flush()?;
+    if total > 0 && done != total {
+        bail!("download interrupted ({done} of {total} bytes)");
+    }
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != expected {
+        bail!("checksum mismatch: expected {expected}, got {actual}");
+    }
+    Ok(archive)
 }
 
 #[cfg(test)]
@@ -231,5 +280,39 @@ mod tests {
             mk("v0.1.9", false, false, false), // missing checksum ignored
         ];
         assert_eq!(pick_latest_release(&list).as_deref(), Some("v0.1.5"));
+    }
+
+    #[test]
+    fn a_release_lands_next_to_the_app_in_either_layout() {
+        let root = std::env::temp_dir().join(format!("linmin-update-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let tree = root.join("tree/linmin-vpn");
+        for (path, text) in [
+            ("bin/linmin-vpn", "app"),
+            ("lib/linmin-vpn/linmin-supervisor", "supervisor"),
+            ("lib/linmin-vpn/linmin-vpnd", "vpnd"),
+        ] {
+            fs::create_dir_all(tree.join(path).parent().unwrap()).unwrap();
+            fs::write(tree.join(path), text).unwrap();
+        }
+        let archive = root.join("release.tar.gz");
+        let packed = Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(root.join("tree")).arg("linmin-vpn").status();
+        assert!(packed.unwrap().success());
+
+        for (exe, lib) in [("a/bin/linmin-vpn", "a/lib/linmin-vpn"), ("b/linmin-vpn", "b")] {
+            let (exe, lib) = (root.join(exe), root.join(lib));
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::write(&exe, "old").unwrap();
+            assert_eq!(companions_dir(&exe), lib);
+            let work = lib.join("work");
+            fs::create_dir_all(&work).unwrap();
+            place(&archive, &work, &exe, &lib, false).unwrap();
+            assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
+            place(&archive, &work, &exe, &lib, true).unwrap();
+            assert_eq!(fs::read_to_string(&exe).unwrap(), "app");
+            assert_eq!(fs::read_to_string(lib.join("linmin-vpnd")).unwrap(), "vpnd");
+            assert_eq!(fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -1,56 +1,48 @@
-# Reproducible Linux x86_64 release build targeting glibc 2.35 (Ubuntu 22.04).
+# The release build: the archive, the single file older versions update to, and
+# the .deb. Everything that decides the bytes is pinned here or in the source,
+# except the Ubuntu packages, which only follow 22.04's own updates.
 #
-# Usage with Docker or Podman:
-#   docker build -f Dockerfile.release --output type=local,dest=dist .
-#   podman build -f Dockerfile.release --output type=local,dest=dist .
+#   docker build -f Dockerfile.release --output dist \
+#     --build-arg SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) .
+#
+# Podman takes the same arguments. Ubuntu 22.04 sets the glibc floor, 2.35.
 
-FROM ubuntu:22.04 AS builder
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS builder
 
-ARG ZIG_VERSION=0.17.1
+ARG SOURCE_DATE_EPOCH
+ARG RUSTUP_VERSION=1.29.4
+ARG RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 ARG MAX_GLIBC=2.35
 ENV DEBIAN_FRONTEND=noninteractive
-ENV CARGO_TERM_COLOR=always
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    binutils \
     build-essential \
     ca-certificates \
     curl \
+    gcc-mingw-w64-i686-win32 \
     libfontconfig1-dev \
-    libgl1-mesa-dev \
     libxkbcommon-dev \
     pkg-config \
     xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-    | sh -s -- -y --profile minimal --default-toolchain stable
+RUN curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+    && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
 ENV PATH="/root/.cargo/bin:${PATH}"
 
-RUN curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
-    | tar xJ -C /opt \
-    && ln -sf "/opt/zig-x86_64-linux-${ZIG_VERSION}/zig" /usr/local/bin/zig
+WORKDIR /build
+# On its own, so that changing the source does not download the compiler again.
+COPY rust-toolchain.toml .
+RUN rustup toolchain install
 
-WORKDIR /src
 COPY . .
+RUN test -n "$SOURCE_DATE_EPOCH" || { echo "pass --build-arg SOURCE_DATE_EPOCH=…" >&2; exit 1; }
+RUN LINMIN_RELAY_CC=i686-w64-mingw32-gcc-win32 packaging/build.sh
+RUN packaging/check-glibc.sh "$MAX_GLIBC"
+RUN packaging/bundle.sh && packaging/deb/build.sh
 
-RUN cargo build --release --locked
-
-RUN max=$(objdump -T target/release/linmin-vpn \
-      | grep -oE 'GLIBC_[0-9.]+' \
-      | sed 's/^GLIBC_//' \
-      | sort -uV \
-      | tail -1) \
-    && echo "Max required GLIBC symbol version: ${max:-none}" \
-    && if [ -n "$max" ] && [ "$(printf '%s\n%s\n' "$max" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then \
-         echo "ERROR: binary requires GLIBC_${max}, exceeding ${MAX_GLIBC}" >&2; \
-         exit 1; \
-       fi
-
-RUN mkdir -p /out \
-    && cp target/release/linmin-vpn /out/linmin-vpn-x86_64-linux \
-    && (cd /out && sha256sum linmin-vpn-x86_64-linux > linmin-vpn-x86_64-linux.sha256)
-
-FROM scratch AS export
-COPY --from=builder /out/linmin-vpn-x86_64-linux /linmin-vpn-x86_64-linux
-COPY --from=builder /out/linmin-vpn-x86_64-linux.sha256 /linmin-vpn-x86_64-linux.sha256
+FROM scratch
+COPY --from=builder /build/dist/ /

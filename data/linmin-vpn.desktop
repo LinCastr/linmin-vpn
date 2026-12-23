@@ -2,9 +2,12 @@
 Type=Application
 Name=Linmin VPN
 GenericName=VPN Client
-Comment=Cliente nativo para o Radmin VPN
+GenericName[pt_BR]=Cliente de VPN
+Comment=Play LAN games with friends on Radmin VPN networks
+Comment[pt_BR]=Jogue em LAN com amigos nas redes do Radmin VPN
+Keywords=radmin;vpn;lan;multiplayer;
 Exec=linmin-vpn
 Icon=linmin-vpn
 Terminal=false
-Categories=Network;VPN;Utility;Game;
+Categories=Network;
 StartupWMClass=linmin-vpn

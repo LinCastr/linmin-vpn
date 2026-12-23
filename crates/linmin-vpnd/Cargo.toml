@@ -1,0 +1,16 @@
+[package]
+name = "linmin-vpnd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Privileged half of Linmin VPN: the radminvpn0 interface and its firewall rules, nothing else"
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
