@@ -50,7 +50,7 @@ try_newest() {
     newest
     get --output "$dir/upstream.AppImage" "$appimage"
     get --output "$dir/${installer##*/}" "$installer"
-    cargo build --locked --workspace --examples
+    cargo build --locked --workspace --bins --examples
     pins=$(target/debug/linmin-supervisor runtime pin "$dir/upstream.AppImage" "$dir/runtime")
     line() { echo "$1 $(sha256sum "$2" | cut -d' ' -f1) $(stat -c %s "$2") $3"; }
     {
@@ -62,7 +62,7 @@ try_newest() {
     } >"$dir/runtime.lock"
     cp "$dir/runtime.lock" "$lock"
     git --no-pager diff --stat -- "$lock"
-    cargo build --locked --workspace --examples
+    cargo build --locked --workspace --bins --examples
     LINMIN_E2E_RUNTIME=$dir/runtime LINMIN_E2E_INSTALLER=$dir/${installer##*/} \
         cargo test --locked -p linmin-supervisor --test wine -- --ignored --nocapture
 }
