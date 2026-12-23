@@ -36,14 +36,16 @@ still comes from Famatech.
 
 1. Set the version in `Cargo.toml`, `packaging/arch/PKGBUILD`,
    `packaging/rpm/linmin-vpn.spec`, `packaging/nix/package.nix` and the metainfo file;
-   `packaging/check-versions.sh` compares them. Run `cargo check` to update `Cargo.lock`.
+   `packaging/check-versions.sh` compares them. Run `cargo check` to update `Cargo.lock`,
+   and `makepkg --printsrcinfo > .SRCINFO` in `packaging/arch/`.
 2. Try it on a real network with a Windows peer. No automated test does that.
 3. Run the Release workflow on the branch (`gh workflow run release.yml --ref BRANCH`).
    Without a tag it builds and compares everything and publishes nothing.
 4. Push the tag `v<version>`; the workflow publishes the files. Then merge, with a merge
    commit, so that the tag stays in `main`.
-5. AUR: copy `packaging/arch/` to the AUR repository, run
-   `makepkg --printsrcinfo > .SRCINFO` and push.
+5. AUR: copy `PKGBUILD`, `.SRCINFO` and `linmin-vpn.install` from `packaging/arch/` to
+   the AUR repository (`ssh://aur@aur.archlinux.org/linmin-vpn.git`), run `makepkg` there
+   to try it against the new tag, and push.
 
 ## Another runtime version
 
