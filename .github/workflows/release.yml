@@ -31,6 +31,9 @@ jobs:
 
   rpm:
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        attempt: [1, 2]
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
       - name: Install dependencies
@@ -43,7 +46,7 @@ jobs:
           packaging/rpm/build.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: rpm
+          name: rpm-${{ matrix.attempt }}
           path: dist/*.rpm
 
   publish:
@@ -58,8 +61,9 @@ jobs:
       - name: The two builds are identical
         run: |
           diff -r build-1 build-2
+          diff -r rpm-1 rpm-2
           mkdir release
-          mv build-1/* rpm/* release/
+          mv build-1/* rpm-1/* release/
           cd release
           sha256sum -- * > ../SHA256SUMS
           mv ../SHA256SUMS .

@@ -13,6 +13,7 @@ expect() {
   fi
 }
 expect PKGBUILD "$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)"
+expect .SRCINFO "$(sed -n 's/^\tpkgver = //p' packaging/arch/.SRCINFO)"
 expect "RPM spec" "$(sed -n 's/^Version: *//p' packaging/rpm/linmin-vpn.spec)"
 expect package.nix "$(sed -n 's/^  version = "\(.*\)";/\1/p' packaging/nix/package.nix)"
 expect metainfo "$(sed -n 's/.*<release version="\([^"]*\)".*/\1/p' data/io.github.lincastr.linmin-vpn.metainfo.xml | head -1)"

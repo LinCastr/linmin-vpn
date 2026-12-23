@@ -1,7 +1,7 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later
@@ -25,6 +25,9 @@ Recommends:     wl-clipboard
 
 # Cargo strips the release build.
 %global debug_package %{nil}
+# The programs are built as in every other release file. Fedora's flags for Rust
+# would keep all symbols, and take three times as long.
+%undefine _auto_set_build_flags
 
 %description
 Create and join Radmin VPN networks to play LAN games with friends on Windows.
@@ -76,5 +79,9 @@ rm -r %{buildroot}%{_datadir}/licenses
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.3.0-1
+- LAN searches reach the VPN and the local network
+- The connection check names programs that friends cannot reach
+
 * Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.2.0-1
 - First package

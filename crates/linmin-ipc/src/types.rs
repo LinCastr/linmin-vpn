@@ -57,7 +57,7 @@ pub struct Options {
     pub firewall: bool,
     /// Ask the router (UPnP) to forward Radmin's port, for direct connections.
     pub port_mapping: bool,
-    /// Send LAN broadcasts to the VPN, for games that search the LAN that way.
+    /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,
 }
 
