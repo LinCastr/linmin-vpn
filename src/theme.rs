@@ -121,17 +121,17 @@ pub struct Colors {
 pub fn default_colors() -> Colors {
     let hex = |s| parse_hex(s).unwrap();
     Colors {
-        bg: hex("#121418"),
-        sidebar: hex("#0d0f12"),
-        surface: hex("#181b20"),
-        raised: hex("#1d2026"),
-        hover: hex("#2a303a"),
-        line: hex("#24282f"),
-        text: hex("#e4e6ea"),
-        dim: hex("#8a919b"),
-        faint: hex("#5c636d"),
-        accent: hex("#4d8eff"),
-        on_accent: hex("#ffffff"),
+        bg: hex("#35373b"),
+        sidebar: hex("#2a2c30"),
+        surface: hex("#404349"),
+        raised: hex("#4a4e56"),
+        hover: hex("#555a63"),
+        line: hex("#565a62"),
+        text: hex("#f2f3f5"),
+        dim: hex("#cbcfd6"),
+        faint: hex("#b2b8c1"),
+        accent: hex("#80b4ff"),
+        on_accent: hex("#10151d"),
     }
 }
 
@@ -148,25 +148,59 @@ fn pick_accent(p: &Palette) -> Option<(f32, f32)> {
 pub fn wallust_colors(p: &Palette) -> Colors {
     let Some((h, s)) = pick_accent(p) else { return default_colors() };
     let tint = |l: f32| from_hsl(h, 0.14, l);
-    let accent = from_hsl(h, s.clamp(0.55, 0.85), 0.6);
     Colors {
-        bg: tint(0.075),
-        sidebar: tint(0.055),
-        surface: tint(0.10),
-        raised: tint(0.125),
-        hover: tint(0.19),
-        line: tint(0.165),
-        text: from_hsl(h, 0.10, 0.91),
-        dim: from_hsl(h, 0.08, 0.62),
-        faint: from_hsl(h, 0.07, 0.42),
-        accent,
-        on_accent: if to_hsl(accent).2 > 0.62 { Rgb(0.08, 0.08, 0.08) } else { Rgb(1.0, 1.0, 1.0) },
+        bg: tint(0.22),
+        sidebar: tint(0.175),
+        surface: tint(0.265),
+        raised: tint(0.315),
+        hover: tint(0.36),
+        line: tint(0.36),
+        text: from_hsl(h, 0.10, 0.95),
+        dim: from_hsl(h, 0.08, 0.82),
+        faint: from_hsl(h, 0.07, 0.73),
+        accent: from_hsl(h, s.clamp(0.55, 0.85), 0.75),
+        on_accent: from_hsl(h, 0.2, 0.08),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WCAG contrast; 4.5 is the least for small text.
+    fn contrast(a: Rgb, b: Rgb) -> f32 {
+        let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let light = |c: Rgb| 0.2126 * linear(c.0) + 0.7152 * linear(c.1) + 0.0722 * linear(c.2);
+        let (a, b) = (light(a) + 0.05, light(b) + 0.05);
+        a.max(b) / a.min(b)
+    }
+
+    fn assert_readable(c: &Colors) {
+        for (on, back) in [("window", c.bg), ("list", c.sidebar), ("card", c.surface)] {
+            for (name, ink) in [("text", c.text), ("dim", c.dim), ("faint", c.faint), ("accent", c.accent)] {
+                let ratio = contrast(ink, back);
+                assert!(ratio >= 4.5, "{name} on the {on}: {ratio:.2}");
+            }
+        }
+        assert!(contrast(c.text, c.hover) >= 4.5 && contrast(c.dim, c.raised) >= 4.5);
+        assert!(contrast(c.on_accent, c.accent) >= 4.5);
+    }
+
+    #[test]
+    fn the_default_is_readable_and_the_same_in_the_window() {
+        let c = default_colors();
+        assert_readable(&c);
+        let ui = include_str!("../ui/app.slint");
+        for (name, color) in [
+            ("bg", c.bg), ("sidebar", c.sidebar), ("surface", c.surface), ("raised", c.raised), ("hover", c.hover),
+            ("line", c.line), ("text", c.text), ("dim", c.dim), ("faint", c.faint), ("accent", c.accent),
+            ("on-accent", c.on_accent),
+        ] {
+            let b = |v: f32| (v * 255.0).round() as u8;
+            let line = format!("<color> {name}: #{:02x}{:02x}{:02x};", b(color.0), b(color.1), b(color.2));
+            assert!(ui.contains(&line), "{line}");
+        }
+    }
 
     #[test]
     fn dark_rice_palette_gives_a_readable_accent() {
@@ -177,8 +211,8 @@ mod tests {
         let c = wallust_colors(&p);
         let (h, s, l) = to_hsl(c.accent);
         assert!(!(0.05..0.95).contains(&h), "red hue, got {h}");
-        assert!(s >= 0.55 && (l - 0.6).abs() < 0.01);
-        assert!(to_hsl(c.bg).2 < 0.1 && to_hsl(c.text).2 > 0.85);
+        assert!(s >= 0.5 && (l - 0.75).abs() < 0.01);
+        assert_readable(&c);
     }
 
     #[test]
