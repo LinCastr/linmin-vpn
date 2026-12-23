@@ -63,6 +63,11 @@ fn socket_path() -> PathBuf {
         .join("linmin-vpn.sock")
 }
 
+/// Set once an update is in place: the new version takes over from this process.
+static RESTARTING: AtomicBool = AtomicBool::new(false);
+/// How the new version knows that it replaces a running one.
+const UPDATED: &str = "--updated";
+
 static QUITTING: AtomicBool = AtomicBool::new(false);
 /// False while no tray host exists (stock GNOME, or a bar not up yet).
 static TRAY_ONLINE: AtomicBool = AtomicBool::new(true);
@@ -211,6 +216,23 @@ fn phase_text(p: &Phase, ip: &str) -> String {
         Phase::Stopping => tr!("Turning off…", "Desligando…"),
         Phase::Failed(_) => tr!("Stopped unexpectedly", "Parou sozinha"),
     }
+}
+
+/// Becomes the version that an update just put in place, with the window open
+/// or in the tray as it was. The lock and the connections close with this
+/// program. Only returns when that failed.
+fn restart(in_tray: bool) -> anyhow::Error {
+    use std::os::unix::process::CommandExt;
+    let exe = match setup::exe_path() {
+        Ok(exe) => exe,
+        Err(e) => return e,
+    };
+    let mut new = Command::new(exe);
+    new.arg(UPDATED);
+    if in_tray {
+        new.arg("--tray");
+    }
+    new.exec().into()
 }
 
 /// Turns the VPN off; the status timer ends the event loop once it is down.
@@ -963,6 +985,7 @@ fn init_window() -> AppWindow {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let tray_only = args.iter().any(|a| a == "--tray");
+    let updated = args.iter().any(|a| a == UPDATED);
     if let Some(code) = cli(&args) {
         std::process::exit(code);
     }
@@ -1557,16 +1580,10 @@ fn main() {
                         ui.set_updating(false);
                         ui.set_show_update_dialog(false);
                         match result {
-                            Ok(new_ver) => {
-                                ui.set_update_available(false);
-                                ui.set_current_version(new_ver.into());
-                                toast(
-                                    &ui,
-                                    tr!(
-                                        "Updated successfully! Restart the app to apply.",
-                                        "Atualizado com sucesso! Reinicie o aplicativo para aplicar."
-                                    ),
-                                );
+                            // The VPN stays as it is: it belongs to the supervisor.
+                            Ok(_) => {
+                                RESTARTING.store(true, Ordering::Relaxed);
+                                let _ = slint::quit_event_loop();
                             }
                             Err(e) => {
                                 toast_error(
@@ -1699,7 +1716,8 @@ fn main() {
     // At login, give the session a moment before connecting: the network may
     // not be up yet, and a first authorization needs the desktop's dialog.
     let connect_timer = slint::Timer::default();
-    if cfg.connect_on_login && !snapshot {
+    // After an update the VPN stays the way the user left it.
+    if cfg.connect_on_login && !snapshot && !updated {
         let weak = ui.as_weak();
         let delay = if tray_only { Duration::from_secs(5) } else { Duration::ZERO };
         connect_timer.start(slint::TimerMode::SingleShot, delay, move || {
@@ -1713,10 +1731,19 @@ fn main() {
     if !tray_only || !has_tray {
         let _ = ui.window().show();
     }
+    if updated {
+        let version = update::CURRENT_VERSION;
+        toast(&ui, tr!("Updated to {version}", "Atualizado para {version}"));
+    }
     snapshot_mode(&ui);
     let _ = slint::run_event_loop_until_quit();
     if !snapshot {
         let _ = std::fs::remove_file(&sock);
+    }
+    if RESTARTING.load(Ordering::Relaxed) {
+        let e = restart(!ui.window().is_visible());
+        eprintln!("linmin-vpn: restart: {e:#}");
+        notify::send(&tr!("Updated. Open Linmin VPN again.", "Atualizado. Abra o Linmin VPN de novo."));
     }
 }
 
