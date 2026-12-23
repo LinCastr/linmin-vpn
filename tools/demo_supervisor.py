@@ -42,7 +42,7 @@ NETWORKS = [
 ]
 SNAPSHOT = {
     "phase": {"state": "on"},
-    "runtime": {"state": "ready", "detail": {"version": "1.1.0"}},
+    "runtime": {"state": "ready", "detail": {"version": "1.1.3"}},
     "ip": "26.10.20.1",
     "alias": "my-desktop",
     "networks": NETWORKS,
