@@ -4,7 +4,7 @@
 //! goes away, whether it said goodbye or crashed, everything is put back.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,8 +40,9 @@ struct Session {
     /// Copies LAN searches to the VPN while it is there.
     searches: Option<Copier>,
     priority: bool,
-    /// How many ports are closed to peers.
-    blocked: usize,
+    /// What is kept away from this machine.
+    blocked_ports: Vec<u16>,
+    blocked_peers: Vec<Ipv4Addr>,
 }
 
 struct Daemon {
@@ -108,7 +109,8 @@ impl Daemon {
                 address: Address::default(),
                 searches: None,
                 priority: false,
-                blocked: 0,
+                blocked_ports: Vec::new(),
+                blocked_peers: Vec::new(),
             });
         }
         // It may have left during the password dialog, before there was a
@@ -195,8 +197,22 @@ impl Daemon {
             return Err(fdo::Error::InvalidArgs(format!("up to {MAX_BLOCKED} ports from 1 to 65535")));
         }
         self.own(&header, |session| {
-            firewall::block(&ports)?;
-            session.blocked = ports.len();
+            firewall::block(&ports, &session.blocked_peers)?;
+            session.blocked_ports = ports;
+            Ok(())
+        })
+    }
+
+    /// Drops everything these peers send, instead of the ones from an earlier
+    /// call. By their address on the VPN, which only Radmin's servers give out.
+    fn block_peers(&self, peers: Vec<String>, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        let parsed: Option<Vec<Ipv4Addr>> = peers.iter().map(|p| p.parse().ok()).collect();
+        let peers = parsed
+            .filter(|peers| peers.len() <= MAX_BLOCKED && peers.iter().all(|p| p.octets()[0] == 26))
+            .ok_or_else(|| fdo::Error::InvalidArgs(format!("up to {MAX_BLOCKED} addresses in 26.0.0.0/8")))?;
+        self.own(&header, |session| {
+            firewall::block(&session.blocked_ports, &peers)?;
+            session.blocked_peers = peers;
             Ok(())
         })
     }
@@ -250,7 +266,8 @@ impl Daemon {
         if let Some(session) = &s.session {
             let firewall = session.firewall.as_ref().map(firewall::Opened::describe);
             out.insert("firewall".into(), firewall.unwrap_or_default().into());
-            out.insert("blocked_ports".into(), (session.blocked as u32).into());
+            out.insert("blocked_ports".into(), (session.blocked_ports.len() as u32).into());
+            out.insert("blocked_peers".into(), (session.blocked_peers.len() as u32).into());
             out.insert("lan_broadcast".into(), session.searches.is_some().into());
             out.insert("mtu".into(), link::mtu().unwrap_or_default().into());
         }

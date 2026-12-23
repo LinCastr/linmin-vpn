@@ -20,6 +20,10 @@ not been built or run yet.
 A way in would be a portal or a packaged host service that distributions ship by
 default. Until then, use the native packages or the archive.
 
+What works towards it already: the app runs without its service and says what is missing,
+metainfo and icon follow Flathub's naming, and `tools/flatpak-cargo-sources.py` lists every
+crate for an offline build.
+
 ## Host part
 
 Unpack the release archive on the host and run once:

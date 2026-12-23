@@ -5,7 +5,6 @@ use std::net::IpAddr;
 
 use linmin_ipc::{Channel, Extra, Finding, Health, Listener, Node, Notice, PeerHealth, Snapshot};
 
-use crate::host::prefix::Prefix;
 use crate::net::{self, Net};
 use crate::ports;
 use crate::probe::{self, Pinger};
@@ -40,11 +39,10 @@ const NO_FIREWALL: &str = "no firewall";
 pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>, blocked: &[u16]) -> Health {
     let peers = online_peers(snapshot);
     let mtu = net::mtu();
-    let channels = channels(&Prefix(runtime::prefix()).log_text());
     std::thread::scope(|scope| {
         let nat = scope.spawn(|| probe::nat(probe::STUN_SERVERS, router));
         let running: Vec<_> =
-            peers.iter().map(|&peer| scope.spawn(|| check_peer(peer, mtu, &channels))).collect();
+            peers.iter().map(|&peer| scope.spawn(move || check_peer(peer, mtu))).collect();
         // Any address stands for the network when nobody is there.
         let targets = peers.iter().filter_map(|p| p.ip).chain([[26, 255, 255, 254].into()]);
         let elsewhere = snapshot.ip.and_then(|ours| {
@@ -107,7 +105,7 @@ fn online_peers(snapshot: &Snapshot) -> Vec<&Node> {
     peers
 }
 
-fn check_peer(peer: &Node, mtu: u32, channels: &HashMap<u64, Channel>) -> Option<PeerHealth> {
+fn check_peer(peer: &Node, mtu: u32) -> Option<PeerHealth> {
     let ip = peer.ip?;
     let mut pinger = Pinger::new(ip).ok();
     let ping = pinger.as_mut().and_then(Pinger::measure);
@@ -115,7 +113,7 @@ fn check_peer(peer: &Node, mtu: u32, channels: &HashMap<u64, Channel>) -> Option
     Some(PeerHealth {
         alias: peer.alias.clone(),
         ip,
-        channel: channels.get(&peer.id).copied(),
+        channel: peer.channel,
         ping,
         rtt_ms: peer.rtt_ms,
         path_mtu,
@@ -128,7 +126,7 @@ fn check_peer(peer: &Node, mtu: u32, channels: &HashMap<u64, Channel>) -> Option
 /// Connected to 123/'NAME' via TcpRelay/incoming
 /// Channel to 123/'NAME' is replaced by UDP/outgoing
 /// ```
-fn channels(log: &str) -> HashMap<u64, Channel> {
+pub fn channels(log: &str) -> HashMap<u64, Channel> {
     let mut found = HashMap::new();
     for line in log.lines() {
         // Names are the peers' to choose and may contain any of these words, so

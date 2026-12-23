@@ -31,6 +31,7 @@ The bus starts it on the first call and it exits after a minute without work.
 | `SetFirewall(b) → s` | `….firewall` | opens or closes the firewall, returns which one |
 | `OpenPorts(a(sq))` | session owner, firewall open | Radmin's own ports on the internet-facing interface |
 | `BlockPorts(aq)` | session owner | closes these TCP and UDP ports to the VPN, at most 64; an empty list opens them |
+| `BlockPeers(as)` | session owner | drops everything from these peers (26.x addresses), at most 64; an empty list lets them in |
 | `SetTuning(a{sv})` | session owner | `mtu` (576–1500), `lan_broadcast`, `route_priority` |
 | `CloseSession()` | session owner | removes everything |
 | `Status() → a{sv}` | none | what is in place now |
@@ -92,7 +93,11 @@ ports, IPv4 and IPv6. The rules are in a table of our own, `inet linmin_vpn`, wh
 before the others: in nftables a drop is final, so this works beside any firewall and
 without one. Where there is no `nft`, they go to `INPUT` of the `mangle` table.
 
-They are in place before the firewall opens and go away with the session. If they cannot
+"Block" in a person's menu does the same for everything that comes from their address on
+the VPN, IPv4 and IPv6. Radmin's servers give that address to the person's machine, so it
+follows them through every network. They are not told, and still see this machine online.
+
+Both are in place before the firewall opens and go away with the session. If they cannot
 be set, the VPN stays on and the app says so.
 
 ## Port mapping

@@ -11,8 +11,12 @@
   <action id="io.github.lincastr.linmin-vpn.network">
     <description>Turn the Radmin VPN network interface on or off</description>
     <description xml:lang="pt_BR">Ligar ou desligar a interface de rede do Radmin VPN</description>
+    <description xml:lang="es">Encender o apagar la interfaz de red de Radmin VPN</description>
+    <description xml:lang="ru">Включение и выключение сетевого интерфейса Radmin VPN</description>
     <message>Authentication is required to turn on Radmin VPN</message>
     <message xml:lang="pt_BR">É preciso autenticar para ligar o Radmin VPN</message>
+    <message xml:lang="es">Es necesario autenticarse para encender Radmin VPN</message>
+    <message xml:lang="ru">Чтобы включить Radmin VPN, требуется аутентификация</message>
     <icon_name>linmin-vpn</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -24,8 +28,12 @@
   <action id="io.github.lincastr.linmin-vpn.firewall">
     <description>Let Radmin VPN peers through the firewall during a session</description>
     <description xml:lang="pt_BR">Liberar os colegas do Radmin VPN no firewall durante a sessão</description>
+    <description xml:lang="es">Permitir el paso de los equipos de Radmin VPN por el cortafuegos durante la sesión</description>
+    <description xml:lang="ru">Пропускать участников Radmin VPN через межсетевой экран во время сеанса</description>
     <message>Authentication is required to let Radmin VPN peers reach games on this computer</message>
     <message xml:lang="pt_BR">É preciso autenticar para que colegas do Radmin VPN alcancem jogos neste computador</message>
+    <message xml:lang="es">Es necesario autenticarse para que los equipos de Radmin VPN lleguen a los juegos de este ordenador</message>
+    <message xml:lang="ru">Чтобы участники Radmin VPN могли подключаться к играм на этом компьютере, требуется аутентификация</message>
     <icon_name>linmin-vpn</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>

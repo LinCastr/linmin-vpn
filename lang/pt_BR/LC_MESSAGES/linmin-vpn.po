@@ -422,3 +422,27 @@ msgstr "Remover"
 
 msgid "They leave “{}”, and can come back with the password."
 msgstr "Sai de “{}”, e pode voltar com a senha."
+
+msgid "Block"
+msgstr "Bloquear"
+
+msgid "Unblock"
+msgstr "Desbloquear"
+
+msgid "Unblock all"
+msgstr "Desbloquear todos"
+
+msgid "Blocked people"
+msgstr "Pessoas bloqueadas"
+
+msgid "blocked"
+msgstr "bloqueado"
+
+msgid "relay"
+msgstr "via servidor"
+
+msgid "Tell me when a friend comes online"
+msgstr "Avisar quando um amigo ficar online"
+
+msgid "While this window is closed."
+msgstr "Enquanto esta janela estiver fechada."

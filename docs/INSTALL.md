@@ -91,8 +91,10 @@ and why it is not on Flathub.
 
 ## Updating
 
-The app says when there is a new version and updates itself. Packages are updated by
-their package manager.
+The app says when there is a new version and updates itself. The `.deb` and `.rpm` come
+from no repository, so there the app downloads the new package, checks it, and has `apt`
+or `dnf` install it, which asks for your password. The Arch package is updated the way it
+was built.
 
 ## Removing
 

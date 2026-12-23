@@ -66,7 +66,7 @@ in a 0700 directory and the peer's uid is checked as well.
 | `hello` | version check | supervisor version |
 | `snapshot` | none | phase, address, networks, runtime state, notices |
 | `start` (options), `stop` | turn the VPN on or off | at once; progress is in the snapshot |
-| `configure` (options) | firewall, port mapping, LAN broadcast and blocked ports, applied live | |
+| `configure` (options) | firewall, port mapping, LAN broadcast, blocked ports and blocked people, applied live | |
 | `check_health`, `tune` | measure the connection; `tune` first applies the fixes | findings and one entry per peer ([health-check.md](health-check.md)) |
 | `ping` | one ping to a 26.x address | the time, or nothing |
 | `logs` | none | the ends of `session.log` and `service.log` |
@@ -89,6 +89,23 @@ in a 0700 directory and the peer's uid is checked as well.
   it current; the supervisor also reconnects every 20 s, after 4 s if the list came
   empty, and after 2 s when an event says that something changed but not what.
 - `UpdateVisibleNodes` (command 20) goes out every 3 s, as the original does.
+
+## Connecting again
+
+`revive.rs` keeps a session that the user turned on. It has two parts:
+
+- **The network moved.** The computer slept for 10 s or more, was without a network for
+  30 s, or now reaches the internet from another address. Once the address has settled
+  for 3 s, the supervisor asks the router for the port again and switches Radmin off and
+  on through the pipe. If `service.log` shows no new connection to the server within 30 s,
+  the whole session starts again.
+- **The session ended by itself**, such as when `RvControlSvc.exe` crashes. It starts
+  again after 2, 5, 15, 30 and then 60 s, at most ten times in a row, and only while there
+  is a network. Faults that another try cannot cure, such as a missing runtime or a
+  refused password, are reported at once.
+
+Meanwhile the phase is `starting` and the snapshot says `reconnecting`. Turning the VPN
+off ends it.
 
 ## Authentication
 
@@ -130,7 +147,7 @@ before any Wine session: Radmin's `Alias`, `RID`, `IPv4` and `IPv6`, its `Regist
 and `Networks` keys, Windows' `MachineGuid`, and the adapter's MAC. The other settings
 do not, since they may be what is wrong. One earlier prefix is kept; undoing the reset
 puts it back and deletes the new one. The test with Wine confirms that the service
-loads the identity. That Famatech's servers accept it has not been tried.
+loads the identity, and resets on live networks showed that Famatech's servers accept it.
 
 How a start can fail, and what the front end gets: `prefix_failed`,
 `install_failed`, `network_failed`, `service_exited`, `unsupported_version` (1.x),
