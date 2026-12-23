@@ -42,6 +42,8 @@ Then `value length` bytes of value.
 | 0x01 | u32 | big-endian |
 | 0x02 | u64 | big-endian |
 | 0x0b | bool | big-endian u32, 0/1 |
+| 0x04 | time | big-endian FILETIME (100 ns since 1601) |
+| 0x0e | text | UTF-8, ends with a NUL that the length includes |
 | 0x03 | string | UTF-16**BE**; often ends with `\x01`; `flags` is an encoding selector |
 | 0x08 | bytes | raw (used by the password blob) |
 | 0x09 | 16 bytes | IPv6 address |
@@ -72,16 +74,21 @@ They line up with the service's RTTI classes `ControlSvc::msg::cmd::C*`
 | 3 | JoinNetwork | `131b` | `033f` bool (GUI "Gaming network" tab), `0306` name, `030d` password blob — omitted when joining without password (sends a join request an admin must approve) |
 | 4 | SwitchPower | — | `0311` bool (0 = off, 1 = on) |
 | 5 | LeaveNetwork | — | `0309` network GUID (16) |
+| 6 | KickNode | — | `0309` network GUID, `01e1` node id |
+| 8 | EnableNetwork | — | `0309` network GUID, `0316` bool (1 = enable, 0 = disable) |
 | 10 | ApproveJoin | — | `0309` network GUID, `01e1` node id (u64) — confirmed statically: `CApproveJoin` ctor passes 10 to the base command |
 | 14 | UpdateNetwork (properties) | `132a` | `0309` GUID, `0306` name, `0308`/`0323`/`031c` bool |
 | 15 | DeleteNetwork | — | `0309` network GUID |
+| 16 | GrantAdmin | — | `0309` network GUID, `01e1` node id |
+| 17 | RevokeAdmin | — | `0309` network GUID, `01e1` node id |
 | 18 | ChangeAlias (rename self) | — | `0304` new name (str) |
+| 19 | EnumPublicNetworks | — | `0306` name filter; the reply is `1310` { `0306` filter, `0341` total, `1333` { `0306` name, `0341` members }… } |
 | 20 | UpdateVisibleNodes | `1344` | `01e1` node id, `0376` u32 — sent every ~3 s |
 | 28 | LanguageChanged | — | `025a` u32 ×2 (lang ids, e.g. 1033, 1046) |
+| 29 | ChatCommand | `1352` | see "Chat" |
 
-Still unmapped (RTTI names them; code numbers unknown): KickNode,
-GrantAdmin, RevokeAdmin, ChangeAlias-of-node, ChatCommand/OpenChat, EnableNetwork,
-EnumPublicNetworks, SetSettings. Each command's code is the immediate the
+Commands 6, 8, 16, 17, 19 and 29 were read from the two programs, not captured.
+Not mapped: SetSettings and the diagnostics. Each command's code is the immediate the
 service pushes before calling the base-command constructor in the class ctor
 (find it by the vtable write `mov [esi], <vtable>` of the RTTI class).
 
@@ -92,14 +99,39 @@ service pushes before calling the base-command constructor in the class ctor
 | 34 | full state after connect | networks + nodes tree (see below) |
 | 7 | NetworksChanged | `131f` { `1329` network, `131e` node } |
 | 5 | connect/handshake progress | `0312` state u32, `0313` bool, `01c9` public ip |
-| 20 | connected-to-slave? | `0322` u64 |
-| 23 | node connected in/out | `1266` channel { endpoints, rtt } |
+| 6 | NetworksAcquired | `1321` |
+| 8 | NodeConnected | `01e1` node id, `1266` channel, `0321` direction; may carry a `131f` |
+| 9 | NodeDisconnected | `01e1` node id, `0303` error |
+| 20 | NodeConnecting | `01e1` node id, `0322` u64 |
+| 23 | NodeChannelChanged | `01e1` node id, `1266` channel { endpoints, rtt } |
+| 27 | NodeConnectionReplaced | `01e1` node id, `1266` channel, `0321` direction |
 | 28 | latency tick (~10 s) | `01e1` node id, `034d` u32 (ms?) |
-| 21,24,26,33,35,36,… | per-node detail updates | version `01ed`, rtt `03a0`, etc. |
+| 30 | chat news | `134c`, see "Chat" |
+| 21,24,26,33,35,36,… | not used here | version `01ed`, etc. |
+
+Records inside `131f`; the class names come from the window's RTTI:
+
+| tag | meaning | fields |
+|---|---|---|
+| `1318` | NodeStatusChanged | `0309`, `01e1` member, `01e1` who did it, `030a` role |
+| `131d` | NodeRemoved | `0309`, `01e1` member, `01e1` who did it (may be missing) |
+| `131e` | NodeAdded | `0309` and a node record |
+| `1329` | network record | as in `1323` |
+| `132d` | NodeAliasChanged | `01e1`, `0304` |
+| `132e` | NetworkDeleted | `0309`, `01e1` who did it |
+| `1342` | NodeAddressChanged | `01e1`, `0305` |
+| `1366` | NodeOnlineChanged | `01e1`, `03a0` |
+
+Which of the two ids in `1318` and `131d` is the member is an inference: the
+first one is required and the second is not. The app asks for a new full state
+after any of these.
 
 Network properties (`DlgNetworkProperties`): `0308` is "Allow sending connect
 requests without password" (joiners without password wait for approval; the
-password still works), `0323` is "Block joining for new members".
+password still works), `0323` is "Block joining for new members". A network
+record has both, and more, as bits of `03a3`: `1` like `0308`, `2` like `0323`,
+`4` public ("gaming") network like `033f`, `0x10` disabled with EnableNetwork,
+`0x20` no chat. The window reads the loose ones only when `03a3` is missing or 0.
 
 Roles (`030a`): on a network container it is this machine's role; inside a
 membership ref (`1324`) it is that member's role. `0` Applicant (waiting for
@@ -115,8 +147,8 @@ Scalars: `0300` cmd code · `0301` event type · `0303` node caps (u64) ·
 GUID (16) · `030a` node/network kind (1,2) · `030d` **password blob** (see below) ·
 `0310` result (0 = ok) · `0311` power bool · `0312` connect state · `033f` bool ·
 `034a` request id · `034d` u32 (rtt?) · `0376` visible-nodes param · `037e` online
-bool · `0381`/`0383` u64 timestamps (FILETIME-like) · `03a0` u32 (rtt) · `03a3`
-u32 (member count) · `03d6` sequence counter · `03e0` u32 (=3, direct conn?) ·
+bool · `0381` chat id (u64) · `0383` message id (u64) · `03a0` node flags (bit 0:
+online) · `03a3` network flags · `03d6` sequence counter · `03e0` u32 (=3, direct conn?) ·
 `01c1` channel id (u64) · `01c2` remote ip (str) · `01c3` remote port (u32) ·
 `01c9` public ip (str) · `01e1` node id (u64) · `01e9` "local → remote" endpoints
 (str) · `01ed` version (str, "2.1.1") · `01f1` rtt ms (u32, 75).
@@ -167,13 +199,37 @@ Verified against a live capture (`src/pipe.rs` + `rvrelay.exe`, see below):
 - Inside `1321`:
   - **Node detail** records `1322` — one per known node: `01e1` id, `0304`
     alias, `01c9` public ip, `01ed` version, `0305` IPv4 (u32) + IPv6, `03a0`
-    rtt, `1266` channel (present when connected).
-  - **Network** `1323`: `0309` GUID, `030a` kind (2 = network), `03a3` member
-    count, `0306` name, `0381`/`0383` timestamps, then **membership refs**
-    `1324`, each carrying only `01e1` node id + `030a` kind (1 = node). The rich
+    flags, `1266` channel (present when connected).
+  - **Network** `1323`: `0309` GUID, `030a` this machine's role, `03a3`
+    flags, `0306` name, `0381` chat id, `0383` message ids, then **membership refs**
+    `1324`, each carrying only `01e1` node id + `030a` role, and chat flags
+    (`03a4` bit 0 or `0396`: muted). The rich
     data is matched in from the `1322` records by node id.
-- There is **no plain online flag** (`037e` was not seen); treat a node as online
-  when it has a `1266` channel or a measured rtt.
+  - **Private chat** `1347`: `01e1` the other node, `0381` chat id.
+- A node is online when bit 0 of its `03a0` says so (the servers' view) or when it
+  has a `1266` channel (this machine's view).
+
+## Chat
+
+Read from the two programs, not captured. Command 29 has one container `1352`:
+`0380` what to do, then its fields in this order: `01e1` node, `0381` chat,
+`0309` network, `0384` local id, `0383` message ids, `0386` text, `0397`
+direction, `039e` bool.
+
+| `0380` | meaning | fields |
+|---|---|---|
+| 0 | open a chat with one person | `01e1`; the reply has the new `0381` |
+| 1 | leave a chat | `0381` |
+| 2 | post | `0381`, `0384` any number but 0, `0386`, and `0383` when it is an answer |
+| 3 / 4 | edit / delete | `0381`, `0383`, (`0386`) |
+| 9 | get messages | `0381`, `0383` where to start (none: the newest), `0397` 0 older, 1 newer, 2 around, 3 exactly these |
+
+The reply has a container `1351` with `0380`, `0381`, messages `1346` and authors
+`1317` { `01e1`, `0304` }. Event 30 has the same messages in `134c`.
+
+A message `1346`: `0381` chat, `0382` kind (0 = text), `0383` id, optionally the
+id it answers, `01e1` author, `0387` flags (bit 0 deleted, bit 1 edited), `0386`
+text, `0389` time. Result 1035 (`0x40b`) means that messages come too fast.
 
 ## Transport bridge for Linux
 

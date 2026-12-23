@@ -4,8 +4,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{self as ipc, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot};
+use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot};
 
+use crate::chat::Chats;
 use crate::pipe::{Client, CommandError};
 use crate::engine::{self, Engine};
 use crate::sandbox::{Isolation, isolation};
@@ -15,8 +16,12 @@ use crate::{health, net, pipe, ports, reset, runtime, state};
 
 /// How long a pipe client may report no networks before it is reconnected.
 const RESYNC_EMPTY: Duration = Duration::from_secs(4);
+/// How long a pipe client may know that it does not have the whole picture.
+const RESYNC_STALE: Duration = Duration::from_secs(2);
 /// How often a healthy pipe client is reconnected to refresh the full state.
 const RESYNC_PERIOD: Duration = Duration::from_secs(20);
+/// How much longer it lives while a command waits for its reply.
+const COMMAND_GRACE: Duration = Duration::from_secs(20);
 /// A service that says nothing for this long, across reconnections, is stuck.
 const SILENCE: Duration = Duration::from_secs(30);
 /// Exit after this long with the VPN off and nobody asking.
@@ -33,6 +38,10 @@ struct Inner {
     client: Option<Arc<Client>>,
     /// Last state that had networks, shown while a new client syncs.
     last_live: Option<state::State>,
+    chats: Arc<Mutex<Chats>>,
+    /// The current client replaced one that was only [`RESYNC_STALE`] old, or
+    /// little more.
+    hurried: bool,
     /// When the Radmin service last sent anything.
     last_heard: Option<Instant>,
     last_request: Instant,
@@ -57,6 +66,8 @@ impl Session {
                 runtime: probe_runtime(),
                 client: None,
                 last_live: None,
+                chats: Arc::default(),
+                hurried: false,
                 last_heard: None,
                 last_request: Instant::now(),
                 shutdown: false,
@@ -100,6 +111,18 @@ impl Session {
                 let mut pinger = Pinger::new(ip)
                     .map_err(|e| Fault::new(FaultCode::Internal, format!("this system does not allow pings: {e}")))?;
                 return Ok(Response::Ping(pinger.ping()));
+            }
+            Request::PublicNetworks { filter } => {
+                return self.client()?.public_networks(&filter).map(Response::PublicNetworks).map_err(command_fault);
+            }
+            Request::Chat { with } => return self.chat(with).map(Response::Chat),
+            Request::SendChat { with, text } => {
+                let client = self.client()?;
+                let chat = match with {
+                    ChatWith::Network(id) => network_chat(&self.live(&client), id)?,
+                    ChatWith::Node(node) => client.private_chat(node).map_err(command_fault)?,
+                };
+                client.chat_post(chat, &text).map_err(command_fault)?;
             }
             Request::Logs => return Ok(Response::Logs(logs())),
             Request::ResetRadmin { keep_identity } => {
@@ -184,23 +207,69 @@ impl Session {
         result.and_then(|()| reset::tidy(&prefix)).map_err(|e| Fault::new(FaultCode::Internal, format!("{}: {e}", prefix.display())))
     }
 
+    /// A handle of its own: some commands wait seconds for their reply, and
+    /// snapshots must keep flowing meanwhile.
+    fn client(&self) -> Result<Arc<Client>, Fault> {
+        let client = self.inner.lock().unwrap().client.clone();
+        client.ok_or_else(|| Fault::new(FaultCode::NotConnected, "not connected to the Radmin service"))
+    }
+
+    /// The state to look things up in: a new client has none for a moment.
+    fn live(&self, client: &Client) -> state::State {
+        let live = client.snapshot();
+        if !live.networks.is_empty() {
+            return live;
+        }
+        self.inner.lock().unwrap().last_live.clone().unwrap_or(live)
+    }
+
+    fn chat(&self, with: ChatWith) -> Result<Vec<ipc::Message>, Fault> {
+        let client = self.client()?;
+        let chats = Arc::clone(&self.inner.lock().unwrap().chats);
+        let chat = match with {
+            ChatWith::Network(id) => network_chat(&self.live(&client), id)?,
+            // Looking does not open one: the other side might notice.
+            ChatWith::Node(node) => match chats.lock().unwrap().private(node) {
+                Some(chat) => chat,
+                None => return Ok(vec![]),
+            },
+        };
+        if !chats.lock().unwrap().is_complete(chat) {
+            client.chat_history(chat).map_err(command_fault)?;
+        }
+        let live = self.live(&client);
+        let mut chats = chats.lock().unwrap();
+        let messages = chats.read(chat);
+        let author = |id: u64| {
+            let member = live.networks.iter().flat_map(|n| &n.nodes).find(|n| n.id == id && !n.alias.is_empty());
+            member.map(|n| n.alias.as_str()).or(chats.name(id)).unwrap_or_default().to_string()
+        };
+        Ok(messages
+            .into_iter()
+            .map(|(id, m)| {
+                let mine = m.author == live.self_id;
+                let author = if mine { live.self_alias.clone() } else { author(m.author) };
+                ipc::Message { id, author, mine, time: m.time, text: m.text }
+            })
+            .collect())
+    }
+
     fn command(&self, req: Request) -> Result<(), Fault> {
-        // Clone the handle out: some commands wait seconds for their reply, and
-        // snapshots must keep flowing meanwhile.
-        let client = self.inner.lock().unwrap().client.clone().ok_or_else(|| {
-            Fault::new(FaultCode::NotConnected, "not connected to the Radmin service")
-        })?;
+        let client = self.client()?;
         match req {
             Request::CreateNetwork { name, password, allow_without_password } => {
                 client.create_network(&name, &password, allow_without_password)
             }
-            Request::JoinNetwork { name, password } => client.join_network(&name, &password),
+            Request::JoinNetwork { name, password, public } => client.join_network(&name, &password, public),
             Request::UpdateNetwork { id, name, allow_without_password, block_new_members, new_password } => {
                 client.update_network(id.0, &name, allow_without_password, block_new_members, new_password.as_deref())
             }
             Request::LeaveNetwork { id } => client.leave_network(id.0),
             Request::DeleteNetwork { id } => client.delete_network(id.0),
             Request::ApproveJoin { id, node } => client.approve_join(id.0, node),
+            Request::KickMember { id, node } => client.kick_node(id.0, node),
+            Request::SetAdmin { id, node, admin } => client.set_admin(id.0, node, admin),
+            Request::SetNetworkEnabled { id, enabled } => client.enable_network(id.0, enabled),
             Request::Rename { alias } => client.change_alias(&alias),
             other => unreachable!("not a network command: {other:?}"),
         }
@@ -307,17 +376,26 @@ impl Session {
         if s.client.as_ref().is_some_and(|c| !c.is_alive()) {
             s.client = None;
         }
-        // The service sends its full state only right after a client connects,
-        // and not every later change arrives as an event we parse. Reconnecting
-        // gets a fresh one: soon when it came empty, periodically otherwise.
+        // The service sends its full state only right after a client connects.
+        // Reconnecting gets a fresh one: soon when it came empty or something
+        // changed that only a full state shows for sure, periodically otherwise.
         if let Some(c) = &s.client {
             let live = c.snapshot();
             let heard = c.heard();
             if live.power == Some(false) {
                 let _ = c.switch_power(true);
             }
-            let limit = if live.networks.is_empty() { RESYNC_EMPTY } else { RESYNC_PERIOD };
-            let expired = c.age() >= limit;
+            let limit = if live.networks.is_empty() {
+                RESYNC_EMPTY
+            } else if live.stale && !s.hurried {
+                // Once: if the news keeps coming, the periodic one has to do.
+                RESYNC_STALE
+            } else {
+                RESYNC_PERIOD
+            };
+            // The heartbeat holds one for a moment; a command, until its reply.
+            let busy = Arc::strong_count(c) > 1 && c.age() < limit + COMMAND_GRACE;
+            let expired = c.age() >= limit && !busy;
             if heard {
                 s.last_heard = Some(Instant::now());
             }
@@ -325,11 +403,12 @@ impl Session {
                 s.last_live = Some(live);
             }
             if expired {
+                s.hurried = limit == RESYNC_STALE;
                 s.client = None;
             }
         }
         if s.client.is_none() {
-            match Client::connect(&engine::relay_socket()) {
+            match Client::connect(&engine::relay_socket(), Arc::clone(&s.chats), s.last_live.as_ref()) {
                 Ok(c) => {
                     let c = Arc::new(c);
                     pipe::spawn_heartbeat(&c);
@@ -364,12 +443,29 @@ impl Session {
             runtime: s.runtime.clone(),
             ip: on.then(net::address).flatten(),
             alias: live.as_ref().map(|l| l.self_alias.clone()).unwrap_or_default(),
-            networks: live.map(|l| l.networks.iter().map(state::Network::to_ipc).collect()),
+            networks: live.map(|l| {
+                let chats = s.chats.lock().unwrap();
+                l.networks.iter().map(|n| with_unread(n, &chats)).collect()
+            }),
             seen: if on { net::peers() } else { vec![] },
             notices: if isolation() == Isolation::None { vec![ipc::Notice::NoSandbox] } else { vec![] },
             log: engine::log_path().to_string_lossy().into_owned(),
         }
     }
+}
+
+fn network_chat(live: &state::State, id: ipc::NetworkId) -> Result<u64, Fault> {
+    let network = live.networks.iter().find(|n| n.guid == id.0);
+    network.and_then(|n| n.chat).ok_or_else(|| Fault::new(FaultCode::NotConnected, "this network has no chat now"))
+}
+
+fn with_unread(network: &state::Network, chats: &Chats) -> ipc::Network {
+    let mut shown = network.to_ipc();
+    shown.unread = network.chat.map_or(0, |chat| chats.unread(chat));
+    for node in &mut shown.nodes {
+        node.unread = chats.private(node.id).map_or(0, |chat| chats.unread(chat));
+    }
+    shown
 }
 
 /// Enough to see how a session went. The start matters most, so a long one loses

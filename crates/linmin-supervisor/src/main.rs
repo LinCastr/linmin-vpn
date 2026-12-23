@@ -4,6 +4,7 @@
 //! pipe bridge, and offers the front end the typed interface in `linmin-ipc`.
 //! It runs as the desktop user, and exits by itself when idle.
 
+mod chat;
 mod engine;
 mod extras;
 mod health;

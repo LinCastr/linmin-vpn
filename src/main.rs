@@ -1132,7 +1132,7 @@ fn main() {
             let password = password.to_string();
             let weak = weak.clone();
             std::thread::spawn(move || {
-                let res = backend::send(&Request::JoinNetwork { name, password });
+                let res = backend::send(&Request::JoinNetwork { name, password, public: false });
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     if !ui.get_show_join_dialog() {

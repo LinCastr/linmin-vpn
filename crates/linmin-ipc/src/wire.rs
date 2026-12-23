@@ -76,7 +76,7 @@ pub fn same_user(stream: &UnixStream) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NetworkId, Phase, Request, Response, Snapshot};
+    use crate::{ChatWith, NetworkId, Phase, Request, Response, Snapshot};
 
     fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(m: T) {
         let mut buf = Vec::new();
@@ -89,7 +89,9 @@ mod tests {
     fn messages_round_trip() {
         round_trip(Request::Snapshot);
         round_trip(Request::ApproveJoin { id: NetworkId([7; 16]), node: u64::MAX });
-        round_trip(Request::JoinNetwork { name: "a\nb".into(), password: "\u{1f512}".into() });
+        round_trip(Request::JoinNetwork { name: "a\nb".into(), password: "\u{1f512}".into(), public: true });
+        round_trip(Request::Chat { with: ChatWith::Network(NetworkId([7; 16])) });
+        round_trip(Request::SendChat { with: ChatWith::Node(u64::MAX), text: "a\nb".into() });
         round_trip(Response::Done);
         round_trip(Response::Error(Fault::new(FaultCode::Service(1002), "refused")));
         round_trip(Response::Snapshot(Box::new(Snapshot {

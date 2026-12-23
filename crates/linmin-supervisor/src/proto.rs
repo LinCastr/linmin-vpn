@@ -19,10 +19,12 @@ pub mod ty {
     pub const U32: u8 = 0x01;
     pub const U64: u8 = 0x02;
     pub const STRING: u8 = 0x03; // UTF-16BE, often terminated by 0x0001
+    pub const TIME: u8 = 0x04; // big-endian FILETIME
     pub const BYTES: u8 = 0x08;
     pub const IPV6: u8 = 0x09; // 16 raw bytes
     pub const BOOL: u8 = 0x0b; // big-endian u32, 0/1
     pub const GUID: u8 = 0x0d; // 16 raw bytes
+    pub const TEXT: u8 = 0x0e; // UTF-8 with a final NUL
 }
 
 /// A decoded attribute value. Scalars keep their wire width; `String` is already
@@ -34,6 +36,10 @@ pub enum Value {
     U64(u64),
     Bool(bool),
     Str(String),
+    /// Chat text.
+    Text(String),
+    /// Units of 100 ns since the year 1601.
+    Time(u64),
     Bytes(Vec<u8>),
     /// 16-byte IPv6 address, as seen on the wire.
     Ipv6([u8; 16]),
@@ -138,12 +144,9 @@ fn decode_value(ty: u8, val: &[u8]) -> Result<Value, Error> {
     Ok(match ty {
         ty::CONTAINER => Value::Container(decode_body(val)?),
         ty::U32 => Value::U32(read_u32(val)?),
-        ty::U64 => {
-            if val.len() != 8 {
-                return Err(Error::BadWidth(ty));
-            }
-            Value::U64(u64::from_be_bytes(val.try_into().unwrap()))
-        }
+        ty::U64 => Value::U64(read_u64(ty, val)?),
+        ty::TIME => Value::Time(read_u64(ty, val)?),
+        ty::TEXT => Value::Text(String::from_utf8_lossy(val.strip_suffix(&[0]).unwrap_or(val)).into_owned()),
         ty::BOOL => Value::Bool(read_u32(val)? != 0),
         ty::STRING => Value::Str(decode_utf16be(val)?),
         ty::IPV6 => Value::Ipv6(read_16(val)?),
@@ -158,6 +161,10 @@ fn read_u32(val: &[u8]) -> Result<u32, Error> {
         return Err(Error::BadWidth(ty::U32));
     }
     Ok(u32::from_be_bytes(val.try_into().unwrap()))
+}
+
+fn read_u64(ty: u8, val: &[u8]) -> Result<u64, Error> {
+    Ok(u64::from_be_bytes(val.try_into().map_err(|_| Error::BadWidth(ty))?))
 }
 
 fn read_16(val: &[u8]) -> Result<[u8; 16], Error> {
@@ -218,6 +225,8 @@ fn encode_value(v: &Value) -> (u8, Vec<u8>) {
         Value::U64(n) => (ty::U64, n.to_be_bytes().to_vec()),
         Value::Bool(b) => (ty::BOOL, (*b as u32).to_be_bytes().to_vec()),
         Value::Str(s) => (ty::STRING, encode_utf16be(s)),
+        Value::Text(s) => (ty::TEXT, [s.as_bytes(), &[0]].concat()),
+        Value::Time(n) => (ty::TIME, n.to_be_bytes().to_vec()),
         Value::Bytes(b) => (ty::BYTES, b.clone()),
         Value::Ipv6(b) => (ty::IPV6, b.to_vec()),
         Value::Guid(b) => (ty::GUID, b.to_vec()),
@@ -289,6 +298,8 @@ mod tests {
             Attr::bool(0x0311, true),
             Attr::new(0x0381, Value::U64(0x0102_0304_0506_0708)),
             Attr::guid(0x0309, [0x11; 16]),
+            Attr::new(0x0389, Value::Time(0x01dc_0000_0000_0000)),
+            Attr::new(0x0386, Value::Text("olá".into())),
         ];
         let body = encode_body(&attrs);
         assert_eq!(decode_body(&body).unwrap(), attrs);
