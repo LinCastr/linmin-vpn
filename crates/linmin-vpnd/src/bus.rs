@@ -34,6 +34,7 @@ struct Session {
     owner: String,
     firewall: Option<firewall::Opened>,
     broadcast: bool,
+    priority: bool,
 }
 
 struct Daemon {
@@ -94,7 +95,7 @@ impl Daemon {
             }
             end(&mut s, &self.tools);
             link::open(uid, &mac).map_err(failed)?;
-            s.session = Some(Session { owner: sender.clone(), firewall: None, broadcast: false });
+            s.session = Some(Session { owner: sender.clone(), firewall: None, broadcast: false, priority: false });
         }
         // It may have left during the password dialog, before there was a
         // session for `watch_owner` to end.
@@ -107,8 +108,18 @@ impl Daemon {
     /// Adds a Radmin address: IPv4 in 26.0.0.0/8, or a private IPv6.
     fn add_address(&self, address: &str, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         let ip: IpAddr = address.parse().map_err(|_| fdo::Error::InvalidArgs("not an address".into()))?;
-        self.own(&header, |_| match ip {
-            IpAddr::V4(ip) => link::add_v4(ip),
+        self.own(&header, |session| match ip {
+            IpAddr::V4(ip) => {
+                link::add_v4(ip)?;
+                // Flushing the old address took these routes along.
+                if session.broadcast {
+                    link::set_broadcast(true)?;
+                }
+                if session.priority {
+                    link::prioritize(true)?;
+                }
+                Ok(())
+            }
             IpAddr::V6(ip) => link::add_v6(ip),
         })
     }
@@ -190,6 +201,7 @@ impl Daemon {
             if let Some(on) = priority {
                 link::route()?;
                 link::prioritize(on)?;
+                session.priority = on;
             }
             Ok(())
         })
