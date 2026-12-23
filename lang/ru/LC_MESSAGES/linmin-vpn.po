@@ -1,0 +1,448 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ru\n"
+
+msgid "Allow"
+msgstr "Разрешить"
+
+msgid "APPEARANCE"
+msgstr "ВНЕШНИЙ ВИД"
+
+msgid "Asks for the admin password."
+msgstr "Запросит пароль администратора."
+
+msgid "Back"
+msgstr "Назад"
+
+msgid "Colors"
+msgstr "Цвета"
+
+msgid "Connecting…"
+msgstr "Подключение…"
+
+msgid "Default"
+msgstr "Обычные"
+
+msgid "Download"
+msgstr "Скачать"
+
+msgid "It runs the official Radmin VPN through Wine (radmin-vpn-linux, about 180 MB)."
+msgstr "Официальный Radmin VPN работает через Wine (radmin-vpn-linux, около 180 МБ)."
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Session log"
+msgstr "Журнал сеанса"
+
+msgid "No wallust palette found"
+msgstr "Палитра wallust не найдена"
+
+msgid "Only changes the VPN interface."
+msgstr "Меняет только интерфейс VPN."
+
+msgid "Open"
+msgstr "Открыть"
+
+msgid "This version needs newer Radmin files."
+msgstr "Этой версии нужны более новые файлы Radmin."
+
+msgid "The download is about 180 MB. Your name and networks stay the same."
+msgstr "Скачать нужно около 180 МБ. Ваше имя и сети останутся прежними."
+
+msgid "Radmin VPN for Linux is not installed yet."
+msgstr "Radmin VPN для Linux ещё не установлен."
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "STARTUP"
+msgstr "ЗАПУСК"
+
+msgid "Start with the session"
+msgstr "Запускать при входе в систему"
+
+msgid "Stays in the tray, window closed."
+msgstr "Остаётся в трее, окно закрыто."
+
+msgid "System"
+msgstr "Система"
+
+msgid "Turning off…"
+msgstr "Выключение…"
+
+msgid "Turn the VPN on at startup"
+msgstr "Включать VPN при запуске"
+
+msgid "Update"
+msgstr "Обновить"
+
+msgid "NETWORKS"
+msgstr "СЕТИ"
+
+msgid "Leave"
+msgstr "Покинуть"
+
+msgid "Rename"
+msgstr "Переименовать"
+
+msgid "Your name on the network"
+msgstr "Ваше имя в сети"
+
+msgid "Turn the VPN on to see your networks."
+msgstr "Включите VPN, чтобы увидеть свои сети."
+
+msgid "Leave “{}”?"
+msgstr "Покинуть «{}»?"
+
+msgid "You will need the password to rejoin this network."
+msgstr "Чтобы вернуться в эту сеть, понадобится пароль."
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Create network"
+msgstr "Создать сеть"
+
+msgid "Join network"
+msgstr "Войти в сеть"
+
+msgid "Network name"
+msgstr "Имя сети"
+
+msgid "Password"
+msgstr "Пароль"
+
+msgid "Confirm password"
+msgstr "Повторите пароль"
+
+msgid "At least 6 characters"
+msgstr "Не менее 6 символов"
+
+msgid "Passwords do not match"
+msgstr "Пароли не совпадают"
+
+msgid "Create"
+msgstr "Создать"
+
+msgid "Creating..."
+msgstr "Создание..."
+
+msgid "Join"
+msgstr "Войти"
+
+msgid "Joining..."
+msgstr "Вход..."
+
+msgid "No networks yet. Create or join one below."
+msgstr "Сетей пока нет. Создайте свою или войдите в чужую ниже."
+
+msgid "Radmin window"
+msgstr "Окно Radmin"
+
+msgid "Opens the original Wine window."
+msgstr "Открывает исходное окно Wine."
+
+msgid "Network"
+msgstr "Сеть"
+
+msgid "Your machine"
+msgstr "Ваш компьютер"
+
+msgid "Online"
+msgstr "В сети"
+
+msgid "Offline"
+msgstr "Не в сети"
+
+msgid "Change name…"
+msgstr "Сменить имя…"
+
+msgid "Exit"
+msgstr "Выход"
+
+msgid "Create network…"
+msgstr "Создать сеть…"
+
+msgid "Join network…"
+msgstr "Войти в сеть…"
+
+msgid "Copy IP address"
+msgstr "Копировать IP-адрес"
+
+msgid "Copy name"
+msgstr "Копировать имя"
+
+msgid "Ping"
+msgstr "Ping"
+
+msgid "Copy network name"
+msgstr "Копировать имя сети"
+
+msgid "Leave network"
+msgstr "Покинуть сеть"
+
+msgid "Delete network"
+msgstr "Удалить сеть"
+
+msgid "Delete “{}”?"
+msgstr "Удалить «{}»?"
+
+msgid "The network will be permanently deleted for all members."
+msgstr "Сеть будет навсегда удалена для всех участников."
+
+msgid "Delete"
+msgstr "Удалить"
+
+msgid "Network properties…"
+msgstr "Свойства сети…"
+
+msgid "Network properties"
+msgstr "Свойства сети"
+
+msgid "Allow join requests without password"
+msgstr "Разрешить заявки без пароля"
+
+msgid "Password (optional)"
+msgstr "Пароль (необязательно)"
+
+msgid "Optional (at least 6 characters)"
+msgstr "Необязательно (не менее 6 символов)"
+
+msgid "Password (blank asks the owner to approve)"
+msgstr "Пароль (пусто — заявка владельцу)"
+
+msgid "Password (if required)"
+msgstr "Пароль (если нужен)"
+
+msgid "Block new members"
+msgstr "Не принимать новых участников"
+
+msgid "Change password"
+msgstr "Сменить пароль"
+
+msgid "New password"
+msgstr "Новый пароль"
+
+msgid "Confirm new password"
+msgstr "Повторите новый пароль"
+
+msgid "Save"
+msgstr "Сохранить"
+
+msgid "pending"
+msgstr "ожидает"
+
+msgid "Approve joining"
+msgstr "Принять в сеть"
+
+msgid "Update Available"
+msgstr "Доступно обновление"
+
+msgid "Update Now"
+msgstr "Обновить сейчас"
+
+msgid "Updating…"
+msgstr "Обновление…"
+
+msgid "A new version ({}) is available! Your current version is {}."
+msgstr "Вышла новая версия ({}). У вас сейчас {}."
+
+msgid "The app restarts by itself, and the VPN stays as it is."
+msgstr "Приложение перезапустится само, VPN продолжит работать."
+
+msgid "Downloading update…"
+msgstr "Скачивание обновления…"
+
+msgid "Uninstall"
+msgstr "Удалить"
+
+msgid "Change name"
+msgstr "Сменить имя"
+
+msgid "NETWORK"
+msgstr "СЕТЬ"
+
+msgid "Open the firewall for games"
+msgstr "Открыть межсетевой экран для игр"
+
+msgid "Only for the VPN, while it is on."
+msgstr "Только для VPN, пока она включена."
+
+msgid "Open a port on the router"
+msgstr "Открыть порт на роутере"
+
+msgid "Direct connections, less delay (UPnP)."
+msgstr "Прямые подключения, меньше задержка (UPnP)."
+
+msgid "Send LAN searches to the VPN"
+msgstr "Отправлять поиск по LAN в VPN"
+
+msgid "For games that do not find each other."
+msgstr "Для игр, которые не видят друг друга."
+
+msgid "Network service"
+msgstr "Сетевая служба"
+
+msgid "Installed by the system."
+msgstr "Установлена системой."
+
+msgid "Check connection"
+msgstr "Проверить соединение"
+
+msgid "Checking…"
+msgstr "Проверка…"
+
+msgid "Check again"
+msgstr "Проверить снова"
+
+msgid "Fix"
+msgstr "Исправить"
+
+msgid "Save report"
+msgstr "Сохранить отчёт"
+
+msgid "40 s ago"
+msgstr "40 с назад"
+
+msgid "now"
+msgstr "сейчас"
+
+msgid "Lost"
+msgstr "Потеряно"
+
+msgid "Ports closed to friends"
+msgstr "Порты, закрытые для друзей"
+
+msgid "For servers that are not games, such as 8080. Works with any firewall."
+msgstr "Для серверов, не связанных с играми, например 8080. Работает с любым межсетевым экраном."
+
+msgid "None"
+msgstr "Нет"
+
+msgid "Reset Radmin"
+msgstr "Сбросить Radmin"
+
+msgid "Installs it again, for when it stops working."
+msgstr "Устанавливает заново, если перестал работать."
+
+msgid "Turn the VPN off first."
+msgstr "Сначала выключите VPN."
+
+msgid "Reset…"
+msgstr "Сбросить…"
+
+msgid "Previous Radmin installation"
+msgstr "Прежняя установка Radmin"
+
+msgid "Kept from before the reset."
+msgstr "Сохранена перед сбросом."
+
+msgid "Restore…"
+msgstr "Вернуть…"
+
+msgid "Reset Radmin?"
+msgstr "Сбросить Radmin?"
+
+msgid "Reset"
+msgstr "Сбросить"
+
+msgid "The next start installs it again and takes a little longer. The current installation is kept, so you can go back."
+msgstr "При следующем включении он установится заново, это займёт чуть больше времени. Текущая установка сохранится, к ней можно вернуться."
+
+msgid "Keep my name and networks"
+msgstr "Сохранить моё имя и сети"
+
+msgid "Radmin will see a new computer: another address, and you have to join your networks again."
+msgstr "Radmin увидит новый компьютер: адрес сменится, и в сети придётся войти заново."
+
+msgid "Go back to the previous installation?"
+msgstr "Вернуться к прежней установке?"
+
+msgid "Restore"
+msgstr "Вернуть"
+
+msgid "The current one is deleted. If it has another identity, the networks you joined with it are lost."
+msgstr "Текущая будет удалена. Если у неё другой идентификатор, сети, в которые вы вошли с ним, пропадут."
+
+msgid "Chat"
+msgstr "Чат"
+
+msgid "Public networks"
+msgstr "Публичные сети"
+
+msgid "Public networks…"
+msgstr "Публичные сети…"
+
+msgid "disabled"
+msgstr "отключена"
+
+msgid "admin"
+msgstr "админ"
+
+msgid "Message"
+msgstr "Сообщение"
+
+msgid "Send"
+msgstr "Отправить"
+
+msgid "Part of the name"
+msgstr "Часть имени"
+
+msgid "Search"
+msgstr "Найти"
+
+msgid "Remove as administrator"
+msgstr "Снять права администратора"
+
+msgid "Make administrator"
+msgstr "Назначить администратором"
+
+msgid "Remove from network…"
+msgstr "Исключить из сети…"
+
+msgid "Enable network"
+msgstr "Включить сеть"
+
+msgid "Disable network"
+msgstr "Отключить сеть"
+
+msgid "Join “{}”?"
+msgstr "Войти в «{}»?"
+
+msgid "Anyone can be in a public network, and they reach the programs open on this computer. Settings can close ports to them."
+msgstr "В публичной сети может быть кто угодно, и ему доступны программы, открытые на этом компьютере. Порты можно закрыть в настройках."
+
+msgid "Remove “{}”?"
+msgstr "Исключить «{}»?"
+
+msgid "Remove"
+msgstr "Исключить"
+
+msgid "They leave “{}”, and can come back with the password."
+msgstr "Участник покинет «{}» и сможет вернуться с паролем."
+
+msgid "Block"
+msgstr "Заблокировать"
+
+msgid "Unblock"
+msgstr "Разблокировать"
+
+msgid "Unblock all"
+msgstr "Разблокировать всех"
+
+msgid "Blocked people"
+msgstr "Заблокированные"
+
+msgid "blocked"
+msgstr "заблокирован"
+
+msgid "relay"
+msgstr "через сервер"
+
+msgid "Tell me when a friend comes online"
+msgstr "Сообщать, когда друг появляется в сети"
+
+msgid "While this window is closed."
+msgstr "Пока это окно закрыто."

@@ -1,5 +1,6 @@
 //! In-app update checker and self-updater via GitHub Releases, for copies that
-//! no package manager looks after.
+//! no package manager looks after and for our own `.deb` and `.rpm`, which come
+//! from no repository. The system's package manager installs those.
 //!
 //! A release has the three programs in one archive. Versions up to 0.1.5 were a
 //! single file and update themselves with that file alone;
@@ -20,6 +21,8 @@ pub const GITHUB_REPO: &str = "LinCastr/linmin-vpn";
 /// Unpacks to `linmin-vpn/bin/linmin-vpn` and `linmin-vpn/lib/linmin-vpn/…`.
 const ASSET_NAME: &str = "linmin-vpn-x86_64.tar.gz";
 const CHECKSUM_NAME: &str = "linmin-vpn-x86_64.tar.gz.sha256";
+/// Every file of a release, among them the packages.
+const SUMS_NAME: &str = "SHA256SUMS";
 const COMPANIONS: [&str; 2] = ["linmin-supervisor", "linmin-vpnd"];
 
 #[derive(Deserialize, Debug)]
@@ -96,8 +99,67 @@ pub fn latest_release_tag() -> Result<Option<String>> {
     Ok(Some(info.tag_name))
 }
 
-/// Whether this copy may replace itself. One that a package installed may not.
-pub fn supported() -> bool {
+/// Our own packages. What a distribution or the AUR installed is theirs to update.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Package {
+    Deb,
+    Rpm,
+}
+
+impl Package {
+    /// The one that put this program here.
+    fn of_this() -> Option<Self> {
+        static FOUND: std::sync::OnceLock<Option<Package>> = std::sync::OnceLock::new();
+        *FOUND.get_or_init(|| {
+            let exe = crate::setup::exe_path().ok()?;
+            let owns = |tool: &str, query: &str| {
+                let answer = Command::new(tool).arg(query).arg(&exe).stdin(Stdio::null()).output();
+                answer.is_ok_and(|out| out.status.success())
+            };
+            let has = |tool: &str| Path::new("/usr/bin").join(tool).exists();
+            // An image-based system installs packages its own way.
+            if Path::new("/run/ostree-booted").exists() {
+                None
+            } else if has("apt-get") && owns("dpkg", "-S") {
+                Some(Self::Deb)
+            } else if has("dnf") && owns("rpm", "-qf") {
+                Some(Self::Rpm)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn installer(self) -> &'static str {
+        match self {
+            Self::Deb => "/usr/bin/apt-get",
+            Self::Rpm => "/usr/bin/dnf",
+        }
+    }
+
+    /// Its checksum and name in the list of a release.
+    fn find(self, sums: &str) -> Option<(String, String)> {
+        let end = match self {
+            Self::Deb => "_amd64.deb",
+            Self::Rpm => ".x86_64.rpm",
+        };
+        sums.lines().find_map(|line| {
+            let (sum, name) = line.split_once(char::is_whitespace)?;
+            let name = name.trim_start_matches([' ', '*']);
+            // It becomes a path: a plain file name only.
+            let plain = name.starts_with("linmin-vpn") && !name.contains('/');
+            (plain && name.ends_with(end)).then(|| (sum.to_lowercase(), name.to_string()))
+        })
+    }
+}
+
+/// Whether this copy knows how to update itself.
+fn supported() -> bool {
+    replaceable() || Package::of_this().is_some()
+}
+
+/// Whether this copy may replace its own files. One that a package installed may not.
+fn replaceable() -> bool {
     let Ok(exe) = crate::setup::exe_path() else { return false };
     let Some(dir) = exe.parent().and_then(|d| std::ffi::CString::new(d.as_os_str().as_encoded_bytes()).ok()) else {
         return false;
@@ -119,6 +181,10 @@ pub fn apply_update(progress: impl Fn(f32)) -> Result<String> {
     // jumps straight to the latest version instead of stepping version-by-version.
     let tag = latest_release_tag()?.context("no release found")?;
     let exe = crate::setup::exe_path()?;
+    if !replaceable() && let Some(package) = Package::of_this() {
+        update_package(&tag, package, &progress)?;
+        return Ok(tag);
+    }
     install(&tag, &exe, true, &progress)?;
     // Also update ~/.local/bin/linmin-vpn if it exists and differs from exe
     let user_bin = crate::home().join(".local/bin/linmin-vpn");
@@ -128,9 +194,42 @@ pub fn apply_update(progress: impl Fn(f32)) -> Result<String> {
     Ok(tag)
 }
 
+/// Downloads our package and has the system install it. Asks for the password.
+fn update_package(tag: &str, package: Package, progress: &impl Fn(f32)) -> Result<()> {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| crate::home().join(".cache"));
+    let work = cache.join("linmin-vpn/update");
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).with_context(|| work.display().to_string())?;
+    let (sum, name) = package.find(&text(tag, SUMS_NAME)?).context("the release has no package for this system")?;
+    let file = download(tag, &name, &sum, &work, progress)?;
+    let tool = package.installer();
+    let out = Command::new("pkexec").args([tool, "install", "-y"]).arg(&file).stdin(Stdio::null()).output().context("pkexec")?;
+    let error = String::from_utf8_lossy(&out.stderr);
+    if out.status.code() == Some(126) {
+        bail!(crate::tr!("cancelled", "cancelado", "cancelado", "отменено"));
+    }
+    if error.contains("authentication agent") {
+        let file = file.display();
+        bail!(crate::tr!(
+            "this session has no polkit agent to ask for the password; run `sudo {tool} install {file}`",
+            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo {tool} install {file}`",
+            "esta sesión no tiene un agente de polkit que pida la contraseña; ejecuta `sudo {tool} install {file}`",
+            "в этом сеансе нет агента polkit для запроса пароля; выполните `sudo {tool} install {file}`"
+        ));
+    }
+    if !out.status.success() {
+        bail!("{tool}: {}", error.trim().lines().next_back().unwrap_or_default());
+    }
+    let _ = fs::remove_dir_all(&work);
+    Ok(())
+}
+
 /// Fetches this version's other programs when only this one is here.
 pub fn complete_install() -> Result<()> {
-    if COMPANIONS.iter().all(|name| linmin_ipc::find_component(name).is_some()) || !supported() {
+    if COMPANIONS.iter().all(|name| linmin_ipc::find_component(name).is_some()) || !replaceable() {
         return Ok(());
     }
     install(CURRENT_VERSION, &crate::setup::exe_path()?, false, &|_| {})
@@ -152,7 +251,9 @@ fn install(tag: &str, exe: &Path, with_app: bool, progress: &impl Fn(f32)) -> Re
     let work = lib.join(format!(".update.{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir(&work).with_context(|| work.display().to_string())?;
-    let result = download(tag, &work, progress).and_then(|archive| place(&archive, &work, exe, &lib, with_app));
+    let result = text(tag, CHECKSUM_NAME)
+        .and_then(|sum| download(tag, ASSET_NAME, sum.split_whitespace().next().unwrap_or_default(), &work, progress))
+        .and_then(|archive| place(&archive, &work, exe, &lib, with_app));
     let _ = fs::remove_dir_all(&work);
     result
 }
@@ -194,28 +295,35 @@ fn place(archive: &Path, work: &Path, exe: &Path, lib: &Path, with_app: bool) ->
     Ok(())
 }
 
-fn download(tag: &str, work: &Path, progress: &impl Fn(f32)) -> Result<PathBuf> {
-    let url = format!("https://github.com/{GITHUB_REPO}/releases/download/{tag}/{ASSET_NAME}");
-    // No overall deadline, but a stalled connection fails instead of hanging.
+/// A file of a release. No overall deadline, but a stalled connection fails
+/// instead of hanging.
+fn get(tag: &str, name: &str) -> Result<ureq::Response> {
+    let url = format!("https://github.com/{GITHUB_REPO}/releases/download/{tag}/{name}");
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout_read(std::time::Duration::from_secs(30))
         .user_agent(concat!("linmin-vpn/", env!("CARGO_PKG_VERSION")))
         .build();
+    agent.get(&url).call().with_context(|| format!("download {name}"))
+}
 
+/// A small one, whole.
+fn text(tag: &str, name: &str) -> Result<String> {
+    let mut text = String::new();
+    get(tag, name)?.into_reader().take(16 * 1024).read_to_string(&mut text)?;
+    Ok(text)
+}
+
+fn download(tag: &str, name: &str, sum: &str, work: &Path, progress: &impl Fn(f32)) -> Result<PathBuf> {
     // The checksum is required: never install a binary we could not verify.
-    let mut expected = String::new();
-    let answer = agent.get(&format!("{url}.sha256")).call().context("download checksum")?;
-    answer.into_reader().take(4096).read_to_string(&mut expected)?;
-    let expected = expected.split_whitespace().next().unwrap_or("").to_lowercase();
+    let expected = sum.to_lowercase();
     if expected.len() != 64 {
         bail!("invalid checksum file");
     }
-
-    let resp = agent.get(&url).call()?;
+    let resp = get(tag, name)?;
     let total = resp.header("Content-Length").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     let mut reader = resp.into_reader();
-    let archive = work.join(ASSET_NAME);
+    let archive = work.join(name);
     let mut out = fs::File::create(&archive)?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
@@ -254,6 +362,14 @@ mod tests {
         assert!(is_newer("v1.0.0", "v0.9.9"));
         assert!(!is_newer("v0.1.0", "v0.1.1"));
         assert!(!is_newer("v0.1.1", "v0.1.1"));
+    }
+
+    #[test]
+    fn finds_the_package_among_the_checksums() {
+        let sums = "AA  linmin-vpn-0.4.0-1.fc43.x86_64.rpm\nbb  linmin-vpn-x86_64.tar.gz\ncc *linmin-vpn_0.4.0_amd64.deb\n";
+        assert_eq!(Package::Rpm.find(sums), Some(("aa".into(), "linmin-vpn-0.4.0-1.fc43.x86_64.rpm".into())));
+        assert_eq!(Package::Deb.find(sums), Some(("cc".into(), "linmin-vpn_0.4.0_amd64.deb".into())));
+        assert_eq!(Package::Deb.find("cc  linmin-vpn/../x_amd64.deb\ndd  other_amd64.deb"), None);
     }
 
     #[test]

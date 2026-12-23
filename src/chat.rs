@@ -87,7 +87,7 @@ fn open(ui: &AppWindow, with: ChatWith, name: SharedString) {
 fn show(ui: &AppWindow, result: Result<Vec<Message>, Fault>) {
     match result {
         Ok(messages) => {
-            ui.set_chat_note(if messages.is_empty() { tr!("No messages yet", "Nenhuma mensagem ainda") } else { String::new() }.into());
+            ui.set_chat_note(if messages.is_empty() { tr!("No messages yet", "Nenhuma mensagem ainda", "Aún no hay mensajes", "Сообщений пока нет") } else { String::new() }.into());
             ui.set_chat_lines(ModelRc::new(VecModel::from(lines(&messages))));
         }
         // What was read stays on the page.
@@ -106,8 +106,8 @@ fn lines(messages: &[Message]) -> Vec<ChatLine> {
             previous = Some(m);
             let author = match m {
                 _ if follows => String::new(),
-                m if m.mine => tr!("You", "Você"),
-                m if m.author.is_empty() => tr!("Someone", "Alguém"),
+                m if m.mine => tr!("You", "Você", "Tú", "Вы"),
+                m if m.author.is_empty() => tr!("Someone", "Alguém", "Alguien", "Кто-то"),
                 m => m.author.clone(),
             };
             ChatLine { author: author.into(), time: when(m.time).into(), text: m.text.as_str().into(), mine: m.mine }
@@ -128,7 +128,7 @@ fn when(time: i64) -> String {
     if (t.tm_year, t.tm_yday) == (today.tm_year, today.tm_yday) {
         format!("{hour:02}:{minute:02}")
     } else {
-        tr!("{month:02}-{day:02} {hour:02}:{minute:02}", "{day:02}/{month:02} {hour:02}:{minute:02}")
+        tr!("{month:02}-{day:02} {hour:02}:{minute:02}", "{day:02}/{month:02} {hour:02}:{minute:02}", "{day:02}/{month:02} {hour:02}:{minute:02}", "{day:02}.{month:02} {hour:02}:{minute:02}")
     }
 }
 

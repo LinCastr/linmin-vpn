@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Health;
+use crate::{Channel, Health};
 
 /// Everything the front end may ask of the supervisor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,11 +115,13 @@ pub struct Options {
     pub lan_broadcast: bool,
     /// Ports of this machine that stay closed to peers, whatever the firewall says.
     pub blocked_ports: Vec<u16>,
+    /// People who reach nothing here, by their address on the VPN.
+    pub blocked_peers: Vec<Ipv4Addr>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { firewall: true, port_mapping: true, lan_broadcast: false, blocked_ports: Vec::new() }
+        Self { firewall: true, port_mapping: true, lan_broadcast: false, blocked_ports: Vec::new(), blocked_peers: Vec::new() }
     }
 }
 
@@ -296,6 +298,9 @@ pub struct Snapshot {
     /// is not. Not a state of `runtime`: an app from before would not know it.
     #[serde(default)]
     pub runtime_outdated: bool,
+    /// The VPN was on and is on its way back by itself.
+    #[serde(default)]
+    pub reconnecting: bool,
     /// This machine's address on the VPN.
     pub ip: Option<Ipv4Addr>,
     pub alias: String,
@@ -310,6 +315,9 @@ pub struct Snapshot {
     /// they existed says nothing, which reads as `Off`.
     #[serde(default)]
     pub blocked: Extra,
+    /// The same for [`Options::blocked_peers`].
+    #[serde(default)]
+    pub blocked_peers: Extra,
     /// There is something for [`Request::UndoReset`] to bring back.
     #[serde(default)]
     pub can_undo_reset: bool,
@@ -349,6 +357,9 @@ pub struct Node {
     pub ip: Option<Ipv4Addr>,
     pub online: bool,
     pub rtt_ms: Option<u32>,
+    /// How this machine reaches it, when it is connected and Radmin said.
+    #[serde(default)]
+    pub channel: Option<Channel>,
     /// Asked to join and still waits for an administrator.
     pub applicant: bool,
     /// An administrator of the network it is listed under.

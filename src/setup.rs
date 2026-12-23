@@ -26,6 +26,8 @@ pub struct Config {
     pub autostart: bool,
     /// Turn the VPN on when the app starts from the session.
     pub connect_on_login: bool,
+    /// Say so when somebody comes online and the window is closed.
+    pub notify_online: bool,
     /// What the VPN does besides connecting.
     pub network: linmin_ipc::Options,
 }
@@ -37,6 +39,7 @@ impl Default for Config {
             language: "auto".into(),
             autostart: false,
             connect_on_login: false,
+            notify_online: true,
             network: linmin_ipc::Options::default(),
         }
     }
@@ -157,7 +160,9 @@ pub fn set_service(install: bool) -> Result<()> {
     if in_flatpak() {
         bail!(crate::tr!(
             "Flatpak apps cannot install it; see the Flatpak section of docs/INSTALL.md",
-            "aplicativos Flatpak não podem instalá-lo; veja a seção Flatpak de docs/INSTALL.md"
+            "aplicativos Flatpak não podem instalá-lo; veja a seção Flatpak de docs/INSTALL.md",
+            "las aplicaciones Flatpak no pueden instalarlo; mira la sección Flatpak de docs/INSTALL.md",
+            "приложения Flatpak не могут её установить; см. раздел Flatpak в docs/INSTALL.md"
         ));
     }
     let program = linmin_ipc::find_component("linmin-vpnd")
@@ -180,7 +185,9 @@ pub fn set_service(install: bool) -> Result<()> {
         let program = program.display();
         bail!(crate::tr!(
             "this session has no polkit agent to ask for the password; run `sudo {program} {action}` once",
-            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo {program} {action}` uma vez"
+            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo {program} {action}` uma vez",
+            "esta sesión no tiene un agente de polkit que pida la contraseña; ejecuta `sudo {program} {action}` una vez",
+            "в этом сеансе нет агента polkit для запроса пароля; выполните один раз `sudo {program} {action}`"
         ));
     }
     if !out.status.success() {

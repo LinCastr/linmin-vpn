@@ -141,8 +141,20 @@ impl Session {
         assert!(!self.dir.join("run/linmin-vpn/session").exists());
     }
 
-    /// Processes that belong to this session's prefix or sandbox.
+    fn kill_service(&self) {
+        let found: Vec<_> = self.processes().into_iter().filter(|(_, line)| line.contains("RvControlSvc.exe")).collect();
+        assert!(!found.is_empty(), "{:?}", self.processes());
+        for (pid, _) in found {
+            assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+        }
+    }
+
     fn leftovers(&self) -> Vec<String> {
+        self.processes().into_iter().map(|(_, line)| line).collect()
+    }
+
+    /// What belongs to this session's prefix or sandbox: process ids and command lines.
+    fn processes(&self) -> Vec<(String, String)> {
         let marker = self.dir.to_string_lossy().into_owned();
         std::fs::read_dir("/proc")
             .unwrap()
@@ -151,7 +163,10 @@ impl Session {
                 std::fs::read(e.path().join("environ"))
                     .is_ok_and(|env| String::from_utf8_lossy(&env).contains(&format!("WINEPREFIX={marker}")))
             })
-            .map(|e| std::fs::read_to_string(e.path().join("cmdline")).unwrap_or_default())
+            .map(|e| {
+                let line = std::fs::read_to_string(e.path().join("cmdline")).unwrap_or_default();
+                (e.file_name().to_string_lossy().into_owned(), line)
+            })
             .collect()
     }
 }
@@ -242,6 +257,33 @@ fn from_nothing_to_teardown_and_back() {
     let stolen = Finding::Route { elsewhere: Some("10.9.9.9".parse().unwrap()) };
     assert!(health(&Request::CheckHealth).findings.contains(&stolen));
     assert!(health(&Request::Tune).findings.contains(&Finding::Route { elsewhere: None }));
+
+    // From one network to another: the service connects again.
+    let says = |text: &str| {
+        let text: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::read(&path).unwrap_or_default().windows(text.len()).any(|w| w == text)
+    };
+    assert!(!says("Switched Off") && !s.snapshot().reconnecting);
+    s.inside("ip route add default via 10.9.9.1");
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(!says("Switched Off"), "a first network is no change");
+    s.inside("ip addr add 10.9.9.10/24 dev other && ip route replace default via 10.9.9.1 src 10.9.9.10");
+    s.wait("switching off and on", 15, || says("Switched Off"));
+    assert!(s.snapshot().reconnecting);
+    let lines = "INFO\tConnected to server (1)\r\n";
+    log.write_all(&lines.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()).unwrap();
+    s.wait("the servers again", 5, || !s.snapshot().reconnecting);
+    assert_eq!(s.phase(), Phase::On);
+
+    // The service dies: a new session starts by itself, and the user can end it.
+    s.kill_service();
+    s.wait("the end of the session", 30, || {
+        let now = s.snapshot();
+        assert!(!matches!(now.phase, Phase::Failed(_) | Phase::Off), "{:?}", now.phase);
+        matches!(now.phase, Phase::Starting(_)) && now.reconnecting
+    });
+    s.wait_service(90);
+    assert!(s.snapshot().reconnecting);
     s.stop();
 
     // Again, on the existing prefix, as the same machine.

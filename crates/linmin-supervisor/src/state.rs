@@ -108,6 +108,7 @@ impl Node {
             ip: self.ipv4,
             online: self.online(),
             rtt_ms: self.rtt_ms,
+            channel: None,
             applicant: self.is_applicant(),
             admin: self.role == Some(role::ADMIN),
             unread: 0,

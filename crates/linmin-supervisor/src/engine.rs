@@ -108,6 +108,15 @@ impl Engine {
         s.options = options;
     }
 
+    /// Asks the router for the port again: it may be another router now.
+    pub fn map_again(&self) {
+        let options = self.options();
+        if options.port_mapping {
+            self.configure(Options { port_mapping: false, ..options.clone() });
+            self.configure(options);
+        }
+    }
+
     pub fn window_open(&self) -> bool {
         self.0.lock().unwrap().window_open
     }
@@ -244,12 +253,14 @@ impl Engine {
                     let reply = net.apply(&op);
                     // At once, not when the VPN is up: there may be no other firewall.
                     // If it fails, the extras try again and report it.
-                    let blocked = self.options().blocked_ports;
-                    if matches!(op, NetOp::Open { .. })
-                        && !blocked.is_empty()
-                        && let Err(f) = reply.clone().and_then(|()| net.block_ports(&blocked))
-                    {
-                        eprintln!("linmin-supervisor: blocked ports: {f}");
+                    if matches!(op, NetOp::Open { .. }) && reply.is_ok() {
+                        let Options { blocked_ports, blocked_peers, .. } = self.options();
+                        if !blocked_ports.is_empty() && let Err(f) = net.block_ports(&blocked_ports) {
+                            eprintln!("linmin-supervisor: blocked ports: {f}");
+                        }
+                        if !blocked_peers.is_empty() && let Err(f) = net.block_peers(&blocked_peers) {
+                            eprintln!("linmin-supervisor: blocked peers: {f}");
+                        }
                     }
                     if let Err(f) = &reply {
                         eprintln!("linmin-supervisor: {op:?}: {f}");

@@ -5,11 +5,15 @@ struct PeerInfo {
     ip: string,
     online: bool,
     latency: string,
+    // Reached through Radmin's servers and not directly.
+    relayed: bool,
     // Node id (decimal), used to approve an applicant.
     id: string,
     // Asked to join and waits for an administrator's approval.
     applicant: bool,
     admin: bool,
+    // Nothing of theirs reaches this machine.
+    blocked: bool,
     unread: int,
 }
 
@@ -30,6 +34,8 @@ struct HealthLine {
     verdict: int, // 0 good, 1 note, 2 warning, 3 bad
     title: string,
     advice: string,
+    // Has a button that turns on "Send LAN searches to the VPN".
+    offers-searches: bool,
 }
 
 struct PingBar {
@@ -132,11 +138,67 @@ component OfflineIcon inherits Rectangle {
     }
 }
 
+// What can be pressed: by mouse, or by Space and Enter once Tab gets here, which
+// draws a ring around it. Whoever uses it says what it is to a screen reader.
+component Press inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> takes-mouse: true;
+    out property <bool> has-hover: ta.has-hover;
+    out property <bool> pressed: ta.pressed;
+    callback clicked;
+    // Right click or the menu key, and where to open the menu.
+    callback menu(length, length);
+    border-radius: 4px;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.text;
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if !e.repeat && (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            if !e.repeat && e.text == Key.Menu {
+                root.menu(20px, root.height);
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled && root.takes-mouse;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(pe) => {
+            if pe.button == PointerEventButton.right && pe.kind == PointerEventKind.down {
+                root.menu(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+}
+
+// A button that looks like whatever is under it.
+component Tap inherits Press {
+    in property <string> name;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+}
+
 component PowerButton inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
     in property <bool> connecting: false;
     callback clicked;
+    // Not "switch": Slint does not report that one as focusable.
+    accessible-role: checkbox;
+    accessible-label: "VPN";
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
     width: 50px;
     height: 50px;
     border-radius: 25px;
@@ -178,6 +240,7 @@ component PowerButton inherits Rectangle {
             }
         }
         Text {
+            accessible-role: none;
             text: root.connecting ? "..." : root.checked ? "ON" : "OFF";
             font-size: 9px;
             font-weight: 700;
@@ -186,9 +249,9 @@ component PowerButton inherits Rectangle {
         }
     }
 
-    pw-ta := TouchArea {
+    pw-ta := Press {
+        border-radius: 25px;
         enabled: root.enabled;
-        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -199,6 +262,10 @@ component Button inherits Rectangle {
     in property <bool> danger: false;
     in property <bool> enabled: true;
     callback clicked;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
     height: 30px;
     min-width: label.preferred-width + 20px;
     border-radius: 5px;
@@ -211,15 +278,16 @@ component Button inherits Rectangle {
     animate background { duration: 100ms; easing: ease-out; }
     animate border-color { duration: 100ms; easing: ease-out; }
     label := Text {
+        accessible-role: none;
         text: root.text;
         color: !root.enabled ? Theme.faint : (root.primary || root.danger) ? Theme.on-accent : Theme.text;
         font-size: 12px;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    ta := TouchArea {
+    ta := Press {
+        border-radius: 5px;
         enabled: root.enabled;
-        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -229,7 +297,16 @@ component Switch inherits Rectangle {
     in property <bool> enabled: true;
     /// Inside a clickable Row: the row takes the clicks and the hover.
     in property <bool> passive: false;
+    /// For screen readers: the text next to it.
+    in property <string> name;
     callback toggled;
+    // Not "switch": Slint does not report that one as focusable.
+    accessible-role: checkbox;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.toggled(); }
     width: 38px;
     height: 20px;
     border-radius: 10px;
@@ -247,15 +324,19 @@ component Switch inherits Rectangle {
         background: root.checked ? Theme.on-accent : Theme.dim;
         animate x { duration: 120ms; easing: ease-out; }
     }
-    sw-ta := TouchArea {
-        enabled: root.enabled && !root.passive;
-        mouse-cursor: pointer;
+    sw-ta := Press {
+        border-radius: 10px;
+        enabled: root.enabled;
+        takes-mouse: !root.passive;
         clicked => { root.toggled(); }
     }
 }
 
 component Segmented inherits Rectangle {
     in property <[string]> options;
+    /// Said by screen readers in place of abbreviations.
+    in property <[string]> names: root.options;
+    in property <bool> narrow: false;
     in property <int> current;
     callback picked(int);
     height: 28px;
@@ -270,18 +351,23 @@ component Segmented inherits Rectangle {
             border-radius: 4px;
             background: i == root.current ? Theme.raised : seg-ta.has-hover ? Theme.hover : transparent;
             animate background { duration: 100ms; easing: ease-out; }
+            accessible-role: radio-button;
+            accessible-label: root.names[i];
+            accessible-checkable: true;
+            accessible-checked: i == root.current;
+            accessible-action-default => { root.picked(i); }
             opt-label := Text {
+                accessible-role: none;
                 text: opt;
                 font-size: 12px;
                 color: i == root.current || seg-ta.has-hover ? Theme.text : Theme.dim;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            seg-ta := TouchArea {
-                mouse-cursor: pointer;
+            seg-ta := Press {
                 clicked => { root.picked(i); }
             }
-            min-width: max(56px, opt-label.preferred-width + 14px);
+            min-width: max(root.narrow ? 30px : 56px, opt-label.preferred-width + 14px);
         }
     }
 }
@@ -333,15 +419,27 @@ component Divider inherits Rectangle {
 }
 
 component Menu inherits Rectangle {
+    callback dismissed;
     height: vl.preferred-height;
     background: Theme.surface;
     border-radius: 6px;
     border-width: 1px;
     border-color: Theme.line;
-    vl := VerticalLayout {
-        padding: 4px;
-        spacing: 2px;
-        @children
+    // Takes the focus, so that Tab goes to the first item and Esc closes it.
+    fs := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.dismissed();
+                return accept;
+            }
+            reject
+        }
+        vl := VerticalLayout {
+            padding: 4px;
+            spacing: 2px;
+            @children
+        }
     }
 }
 
@@ -349,6 +447,9 @@ component MenuItem inherits Rectangle {
     in property <string> text;
     in property <bool> danger: false;
     callback clicked;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
     height: 28px;
     border-radius: 4px;
     background: ta.has-hover ? Theme.hover : transparent;
@@ -357,14 +458,14 @@ component MenuItem inherits Rectangle {
         padding-left: 10px;
         padding-right: 10px;
         Text {
+            accessible-role: none;
             text: root.text;
             font-size: 12px;
             color: root.danger ? Theme.error : Theme.text;
             vertical-alignment: center;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
+    ta := Press {
         clicked => { root.clicked(); }
     }
 }
@@ -391,8 +492,9 @@ component Unread inherits VerticalLayout {
                 vertical-alignment: center;
             }
         }
-        TouchArea {
-            mouse-cursor: pointer;
+        Tap {
+            border-radius: 8px;
+            name: @tr("Chat") + ", " + root.count;
             clicked => { root.clicked(); }
         }
     }
@@ -514,6 +616,7 @@ export component AppWindow inherits Window {
     in-out property <string> selected-peer-net-name: "";
     in-out property <bool> selected-peer-net-admin: false;
     in-out property <bool> selected-peer-admin: false;
+    in-out property <bool> selected-peer-blocked: false;
     in-out property <string> selected-net-id: "";
     in-out property <string> selected-net-name: "";
     in-out property <bool> selected-net-can-delete: true;
@@ -595,6 +698,7 @@ export component AppWindow inherits Window {
     in property <int> language;
     in property <bool> autostart;
     in property <bool> connect-on-login;
+    in property <bool> notify-online;
     in property <bool> open-firewall;
     in property <string> firewall-status;
     in property <bool> port-mapping;
@@ -602,6 +706,8 @@ export component AppWindow inherits Window {
     in property <bool> lan-broadcast;
     in property <string> blocked-ports;
     in property <string> blocked-status;
+    /// Who is blocked, by name when it is known.
+    in property <string> blocked-people;
     in property <bool> can-undo-reset;
     in-out property <bool> show-reset-dialog: false;
     in-out property <bool> show-undo-dialog: false;
@@ -622,6 +728,9 @@ export component AppWindow inherits Window {
     callback join-network(string, string, bool);
     // (network id, node id)
     callback kick-member(string, string);
+    // (address, whether to block)
+    callback block-peer(string, bool);
+    callback unblock-everyone;
     callback set-admin(string, string, bool);
     callback set-network-enabled(string, bool);
     callback search-public(string);
@@ -652,6 +761,7 @@ export component AppWindow inherits Window {
     callback set-language(int);
     callback set-autostart(bool);
     callback set-connect-on-login(bool);
+    callback set-notify-online(bool);
     callback set-open-firewall(bool);
     callback set-port-mapping(bool);
     callback set-lan-broadcast(bool);
@@ -788,8 +898,8 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                         }
                     }
-                    m-sys-ta := TouchArea {
-                        mouse-cursor: pointer;
+                    m-sys-ta := Tap {
+                        name: @tr("System");
                         clicked => {
                             if root.show-menu-system {
                                 root.close-menus();
@@ -813,8 +923,8 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                         }
                     }
-                    m-net-ta := TouchArea {
-                        mouse-cursor: pointer;
+                    m-net-ta := Tap {
+                        name: @tr("Network");
                         clicked => {
                             if root.show-menu-network {
                                 root.close-menus();
@@ -854,8 +964,8 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                     }
                 }
-                upd-ta := TouchArea {
-                    mouse-cursor: pointer;
+                upd-ta := Tap {
+                    name: root.update-available ? @tr("Update") + " " + root.available-version : root.current-version;
                     clicked => {
                         if root.update-available {
                             root.show-update-dialog = true;
@@ -883,8 +993,8 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                     }
                 }
-                TouchArea {
-                    mouse-cursor: pointer;
+                Tap {
+                    name: @tr("Back");
                     clicked => { root.show-settings = false; root.show-health = false; root.show-public = false; root.close-ping(); root.close-chat(); }
                 }
             }
@@ -985,9 +1095,9 @@ export component AppWindow inherits Window {
                                         vertical-alignment: center;
                                     }
                                 }
-                                cta := TouchArea {
+                                cta := Tap {
+                                    name: @tr("Copy IP address");
                                     enabled: root.ip != "";
-                                    mouse-cursor: pointer;
                                     clicked => { root.copy(root.ip); }
                                 }
                             }
@@ -1060,8 +1170,8 @@ export component AppWindow inherits Window {
                                         vertical-alignment: center;
                                     }
                                 }
-                                open-create-dialog-ta := TouchArea {
-                                    mouse-cursor: pointer;
+                                open-create-dialog-ta := Tap {
+                                    name: @tr("Create network");
                                     clicked => {
                                         root.open-create-dialog();
                                     }
@@ -1079,8 +1189,8 @@ export component AppWindow inherits Window {
                                         vertical-alignment: center;
                                     }
                                 }
-                                open-join-dialog-ta := TouchArea {
-                                    mouse-cursor: pointer;
+                                open-join-dialog-ta := Tap {
+                                    name: @tr("Join network");
                                     clicked => {
                                         root.open-join-dialog();
                                     }
@@ -1108,24 +1218,22 @@ export component AppWindow inherits Window {
                                     border-width: 1px;
                                     border-color: Theme.line;
 
-                                    nta := TouchArea {
-                                        mouse-cursor: pointer;
+                                    nta := Tap {
+                                        name: net.name + ", " + (net.disabled ? @tr("disabled") : net.online + "/" + net.total);
                                         clicked => { root.toggle-network(net.id); }
-                                        pointer-event(pe) => {
-                                            if pe.button == PointerEventButton.right && pe.kind == PointerEventKind.down {
-                                                root.close-menus();
-                                                root.selected-net-id = net.id;
-                                                root.selected-net-name = net.name;
-                                                root.selected-net-allow-without-password = net.allow-without-password;
-                                                root.selected-net-block-new-members = net.block-new-members;
-                                                root.selected-net-can-delete = net.can-delete;
-                                                root.selected-net-last-admin = net.last-admin;
-                                                root.selected-net-disabled = net.disabled;
-                                                root.selected-net-chat = net.chat;
-                                                root.context-x = self.absolute-position.x + self.mouse-x;
-                                                root.context-y = self.absolute-position.y + self.mouse-y;
-                                                root.show-context-net = true;
-                                            }
+                                        menu(x, y) => {
+                                            root.close-menus();
+                                            root.selected-net-id = net.id;
+                                            root.selected-net-name = net.name;
+                                            root.selected-net-allow-without-password = net.allow-without-password;
+                                            root.selected-net-block-new-members = net.block-new-members;
+                                            root.selected-net-can-delete = net.can-delete;
+                                            root.selected-net-last-admin = net.last-admin;
+                                            root.selected-net-disabled = net.disabled;
+                                            root.selected-net-chat = net.chat;
+                                            root.context-x = self.absolute-position.x + x;
+                                            root.context-y = self.absolute-position.y + y;
+                                            root.show-context-net = true;
                                         }
                                     }
 
@@ -1173,26 +1281,27 @@ export component AppWindow inherits Window {
                                         background: pta.has-hover ? Theme.hover : transparent;
                                         animate background { duration: 100ms; easing: ease-out; }
 
-                                        pta := TouchArea {
-                                            mouse-cursor: pointer;
+                                        pta := Tap {
+                                            name: peer.alias + ", " + (peer.online ? @tr("Online") : @tr("Offline"))
+                                                + (peer.latency != "" ? ", " + peer.latency : "") + (peer.relayed ? ", " + @tr("relay") : "")
+                                                + (peer.blocked ? ", " + @tr("blocked") : "");
                                             clicked => {
                                                 root.copy(peer.ip);
                                             }
-                                            pointer-event(pe) => {
-                                                if pe.button == PointerEventButton.right && pe.kind == PointerEventKind.down {
-                                                    root.close-menus();
-                                                    root.selected-peer-alias = peer.alias;
-                                                    root.selected-peer-ip = peer.ip;
-                                                    root.selected-peer-id = peer.id;
-                                                    root.selected-peer-applicant = peer.applicant;
-                                                    root.selected-peer-net-id = net.id;
-                                                    root.selected-peer-net-name = net.name;
-                                                    root.selected-peer-net-admin = net.admin;
-                                                    root.selected-peer-admin = peer.admin;
-                                                    root.context-x = self.absolute-position.x + self.mouse-x;
-                                                    root.context-y = self.absolute-position.y + self.mouse-y;
-                                                    root.show-context-peer = true;
-                                                }
+                                            menu(x, y) => {
+                                                root.close-menus();
+                                                root.selected-peer-alias = peer.alias;
+                                                root.selected-peer-ip = peer.ip;
+                                                root.selected-peer-id = peer.id;
+                                                root.selected-peer-applicant = peer.applicant;
+                                                root.selected-peer-net-id = net.id;
+                                                root.selected-peer-net-name = net.name;
+                                                root.selected-peer-net-admin = net.admin;
+                                                root.selected-peer-admin = peer.admin;
+                                                root.selected-peer-blocked = peer.blocked;
+                                                root.context-x = self.absolute-position.x + x;
+                                                root.context-y = self.absolute-position.y + y;
+                                                root.show-context-peer = true;
                                             }
                                         }
 
@@ -1234,6 +1343,20 @@ export component AppWindow inherits Window {
                                             if peer.admin: Text {
                                                 text: @tr("admin");
                                                 color: Theme.faint;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                            }
+
+                                            if peer.blocked: Text {
+                                                text: @tr("blocked");
+                                                color: Theme.error;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                            }
+
+                                            if peer.online && peer.relayed && !peer.blocked: Text {
+                                                text: @tr("relay");
+                                                color: Theme.warn;
                                                 font-size: 11px;
                                                 vertical-alignment: center;
                                             }
@@ -1282,9 +1405,9 @@ export component AppWindow inherits Window {
                         text: @tr("Save report");
                         color: root.checking ? Theme.faint : report-ta.has-hover ? Theme.accent.brighter(25%) : Theme.accent;
                         font-size: 12px;
-                        report-ta := TouchArea {
+                        report-ta := Tap {
+                            name: @tr("Save report");
                             enabled: !root.checking;
-                            mouse-cursor: pointer;
                             clicked => { root.save-report(); }
                         }
                     }
@@ -1314,6 +1437,19 @@ export component AppWindow inherits Window {
                             spacing: 2px;
                             Text { text: line.title; color: Theme.text; font-size: 13px; wrap: word-wrap; }
                             if line.advice != "": Text { text: line.advice; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                            if line.offers-searches: HorizontalLayout {
+                                alignment: start;
+                                Text {
+                                    text: @tr("Send LAN searches to the VPN");
+                                    color: root.checking ? Theme.faint : searches-ta.has-hover ? Theme.accent.brighter(25%) : Theme.accent;
+                                    font-size: 12px;
+                                    searches-ta := Tap {
+                                        name: @tr("Send LAN searches to the VPN");
+                                        enabled: !root.checking;
+                                        clicked => { root.set-lan-broadcast(true); root.check-health(); }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1431,8 +1567,8 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     Text { text: line.text; color: Theme.text; font-size: 12px; wrap: word-wrap; }
                                 }
-                                line-ta := TouchArea {
-                                    mouse-cursor: pointer;
+                                line-ta := Tap {
+                                    name: line.text;
                                     clicked => { root.copy(line.text); }
                                 }
                             }
@@ -1453,6 +1589,7 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     text <=> root.chat-text;
                     placeholder-text: @tr("Message");
+                    accessible-label: @tr("Message");
                     init => { self.focus(); }
                     accepted => { root.submit-chat(); }
                 }
@@ -1476,6 +1613,7 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     text <=> root.public-filter;
                     placeholder-text: @tr("Part of the name");
+                    accessible-label: @tr("Part of the name");
                     init => { self.focus(); }
                     accepted => { root.search-public(root.public-filter); }
                 }
@@ -1516,8 +1654,8 @@ export component AppWindow inherits Window {
                             }
                             Text { text: net.members; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
                         }
-                        pub-ta := TouchArea {
-                            mouse-cursor: pointer;
+                        pub-ta := Tap {
+                            name: net.name + ", " + net.members;
                             clicked => {
                                 root.pending-net-name = net.name;
                                 root.show-public-dialog = true;
@@ -1549,7 +1687,9 @@ export component AppWindow inherits Window {
                 Row {
                     title: @tr("Language");
                     Segmented {
-                        options: [@tr("System"), "English", "Português"];
+                        options: [@tr("System"), "EN", "PT", "ES", "RU"];
+                        names: [@tr("System"), "English", "Português", "Español", "Русский"];
+                        narrow: true;
                         current: root.language;
                         picked(i) => { root.set-language(i); }
                     }
@@ -1562,6 +1702,7 @@ export component AppWindow inherits Window {
                     title: @tr("Start with the session");
                     hint: @tr("Stays in the tray, window closed.");
                     Switch {
+                        name: @tr("Start with the session");
                         passive: true;
                         checked: root.autostart;
                         toggled => { root.set-autostart(!root.autostart); }
@@ -1572,10 +1713,23 @@ export component AppWindow inherits Window {
                     clicked => { root.set-connect-on-login(!root.connect-on-login); }
                     title: @tr("Turn the VPN on at startup");
                     Switch {
+                        name: @tr("Turn the VPN on at startup");
                         passive: true;
                         checked: root.connect-on-login;
                         enabled: root.autostart;
                         toggled => { root.set-connect-on-login(!root.connect-on-login); }
+                    }
+                }
+                Row {
+                    clickable: true;
+                    clicked => { root.set-notify-online(!root.notify-online); }
+                    title: @tr("Tell me when a friend comes online");
+                    hint: @tr("While this window is closed.");
+                    Switch {
+                        name: @tr("Tell me when a friend comes online");
+                        passive: true;
+                        checked: root.notify-online;
+                        toggled => { root.set-notify-online(!root.notify-online); }
                     }
                 }
                 Divider { }
@@ -1586,6 +1740,7 @@ export component AppWindow inherits Window {
                     title: @tr("Open the firewall for games");
                     hint: root.firewall-status != "" ? root.firewall-status : @tr("Only for the VPN, while it is on.");
                     Switch {
+                        name: @tr("Open the firewall for games");
                         passive: true;
                         checked: root.open-firewall;
                         toggled => { root.set-open-firewall(!root.open-firewall); }
@@ -1597,6 +1752,7 @@ export component AppWindow inherits Window {
                     title: @tr("Open a port on the router");
                     hint: root.port-mapping-status != "" ? root.port-mapping-status : @tr("Direct connections, less delay (UPnP).");
                     Switch {
+                        name: @tr("Open a port on the router");
                         passive: true;
                         checked: root.port-mapping;
                         toggled => { root.set-port-mapping(!root.port-mapping); }
@@ -1608,6 +1764,7 @@ export component AppWindow inherits Window {
                     title: @tr("Send LAN searches to the VPN");
                     hint: @tr("For games that do not find each other.");
                     Switch {
+                        name: @tr("Send LAN searches to the VPN");
                         passive: true;
                         checked: root.lan-broadcast;
                         toggled => { root.set-lan-broadcast(!root.lan-broadcast); }
@@ -1628,12 +1785,21 @@ export component AppWindow inherits Window {
                         horizontal-stretch: 1;
                         text: root.blocked-ports;
                         placeholder-text: @tr("None");
+                        accessible-label: @tr("Ports closed to friends");
                         accepted => { if root.set-blocked-ports(self.text) { self.text = root.blocked-ports; } }
                     }
                     Button {
                         text: @tr("Save");
                         enabled: blocked-edit.text != root.blocked-ports;
                         clicked => { if root.set-blocked-ports(blocked-edit.text) { blocked-edit.text = root.blocked-ports; } }
+                    }
+                }
+                if root.blocked-people != "": Row {
+                    title: @tr("Blocked people");
+                    hint: root.blocked-people;
+                    Button {
+                        text: @tr("Unblock all");
+                        clicked => { root.unblock-everyone(); }
                     }
                 }
                 Row {
@@ -1729,6 +1895,7 @@ export component AppWindow inherits Window {
 
         // Top Dropdown Menu: Sistema
         if root.show-menu-system: Menu {
+            dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y, root.height - self.height - 4px));
             width: 140px;
@@ -1769,6 +1936,7 @@ export component AppWindow inherits Window {
 
         // Top Dropdown Menu: Rede
         if root.show-menu-network: Menu {
+            dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y, root.height - self.height - 4px));
             width: 160px;
@@ -1797,6 +1965,7 @@ export component AppWindow inherits Window {
 
         // Context Menu: Peer (clique direito no nó)
         if root.show-context-peer: Menu {
+            dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x + self.width > root.width - 4px ? root.context-x - self.width : root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y + self.height > root.height - 4px ? root.context-y - self.height : root.context-y, root.height - self.height - 4px));
             width: 185px;
@@ -1837,6 +2006,13 @@ export component AppWindow inherits Window {
                     root.close-menus();
                 }
             }
+            if root.selected-peer-ip != "" && root.selected-peer-ip != root.ip: MenuItem {
+                text: root.selected-peer-blocked ? @tr("Unblock") : @tr("Block");
+                clicked => {
+                    root.block-peer(root.selected-peer-ip, !root.selected-peer-blocked);
+                    root.close-menus();
+                }
+            }
             if root.can-manage-peer: Divider { }
             if root.can-manage-peer: MenuItem {
                 text: root.selected-peer-admin ? @tr("Remove as administrator") : @tr("Make administrator");
@@ -1861,6 +2037,7 @@ export component AppWindow inherits Window {
 
         // Context Menu: Rede (clique direito na faixa da sala)
         if root.show-context-net: Menu {
+            dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x + self.width > root.width - 4px ? root.context-x - self.width : root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y + self.height > root.height - 4px ? root.context-y - self.height : root.context-y, root.height - self.height - 4px));
             width: 175px;
@@ -1917,6 +2094,7 @@ export component AppWindow inherits Window {
 
         // Context Menu: Área Vazia da Lista
         if root.show-context-empty: Menu {
+            dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x + self.width > root.width - 4px ? root.context-x - self.width : root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y + self.height > root.height - 4px ? root.context-y - self.height : root.context-y, root.height - self.height - 4px));
             width: 160px;
@@ -1956,6 +2134,7 @@ export component AppWindow inherits Window {
         Field {
             label: @tr("Network name");
             LineEdit {
+                accessible-label: @tr("Network name");
                 height: 32px;
                 text <=> root.create-net-name;
                 init => { self.focus(); }
@@ -1972,6 +2151,7 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
             }
             Switch {
+                name: @tr("Allow join requests without password");
                 checked: root.create-allow-without-password;
                 toggled => { root.create-allow-without-password = !root.create-allow-without-password; }
             }
@@ -1979,6 +2159,7 @@ export component AppWindow inherits Window {
         Field {
             label: root.create-allow-without-password ? @tr("Password (optional)") : @tr("Password");
             LineEdit {
+                accessible-label: root.create-allow-without-password ? @tr("Password (optional)") : @tr("Password");
                 height: 32px;
                 text <=> root.create-net-pw;
                 input-type: password;
@@ -1989,6 +2170,7 @@ export component AppWindow inherits Window {
         if root.create-net-pw != "" || !root.create-allow-without-password: Field {
             label: @tr("Confirm password");
             LineEdit {
+                accessible-label: @tr("Confirm password");
                 height: 32px;
                 text <=> root.create-net-pw-confirm;
                 input-type: password;
@@ -2012,6 +2194,7 @@ export component AppWindow inherits Window {
         Field {
             label: @tr("Network name");
             LineEdit {
+                accessible-label: @tr("Network name");
                 height: 32px;
                 text <=> root.join-net-name;
                 init => { self.focus(); }
@@ -2021,6 +2204,7 @@ export component AppWindow inherits Window {
         Field {
             label: @tr("Password (blank asks the owner to approve)");
             LineEdit {
+                accessible-label: @tr("Password (blank asks the owner to approve)");
                 height: 32px;
                 text <=> root.join-net-pw;
                 input-type: password;
@@ -2125,6 +2309,7 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
             }
             Switch {
+                name: @tr("Keep my name and networks");
                 checked: root.reset-keep;
                 toggled => { root.reset-keep = !root.reset-keep; }
             }
@@ -2165,6 +2350,7 @@ export component AppWindow inherits Window {
         Field {
             label: @tr("Your name on the network");
             LineEdit {
+                accessible-label: @tr("Your name on the network");
                 height: 32px;
                 text <=> root.rename-alias-text;
                 init => { self.focus(); }
@@ -2183,6 +2369,7 @@ export component AppWindow inherits Window {
         Field {
             label: @tr("Network name");
             LineEdit {
+                accessible-label: @tr("Network name");
                 height: 32px;
                 text <=> root.props-net-name;
                 init => { self.focus(); }
@@ -2199,6 +2386,7 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
             }
             Switch {
+                name: @tr("Allow join requests without password");
                 checked: root.props-allow-without-password;
                 toggled => { root.props-allow-without-password = !root.props-allow-without-password; }
             }
@@ -2213,6 +2401,7 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
             }
             Switch {
+                name: @tr("Block new members");
                 checked: root.props-block-new-members;
                 toggled => { root.props-block-new-members = !root.props-block-new-members; }
             }
@@ -2228,6 +2417,7 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
             }
             Switch {
+                name: @tr("Change password");
                 checked: root.props-change-pw;
                 toggled => { root.props-change-pw = !root.props-change-pw; }
             }
@@ -2235,6 +2425,7 @@ export component AppWindow inherits Window {
         if root.props-change-pw: Field {
             label: @tr("New password");
             LineEdit {
+                accessible-label: @tr("New password");
                 height: 32px;
                 text <=> root.props-new-pw;
                 input-type: password;
@@ -2245,6 +2436,7 @@ export component AppWindow inherits Window {
         if root.props-change-pw: Field {
             label: @tr("Confirm new password");
             LineEdit {
+                accessible-label: @tr("Confirm new password");
                 height: 32px;
                 text <=> root.props-new-pw-confirm;
                 input-type: password;
