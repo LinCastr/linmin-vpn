@@ -9,6 +9,21 @@ struct PeerInfo {
     id: string,
     // Asked to join and waits for an administrator's approval.
     applicant: bool,
+    admin: bool,
+    unread: int,
+}
+
+struct ChatLine {
+    // Empty when the previous line has the same author.
+    author: string,
+    time: string,
+    text: string,
+    mine: bool,
+}
+
+struct PublicInfo {
+    name: string,
+    members: int,
 }
 
 struct HealthLine {
@@ -36,25 +51,32 @@ struct NetInfo {
     can-delete: bool,
     // Last administrator: the service refuses Leave, only Delete works.
     last-admin: bool,
+    // This machine is an administrator.
+    admin: bool,
+    disabled: bool,
+    chat: bool,
+    unread: int,
     peers: [PeerInfo],
 }
 
+// The window is a mid grey. The list lies in a darker panel, and what is above
+// the window (cards, menus, buttons) is lighter. Same values as `theme.rs`.
 export global Theme {
-    in-out property <color> bg: #121418;
-    in-out property <color> sidebar: #0d0f12;
-    in-out property <color> surface: #181b20;
-    in-out property <color> raised: #1d2026;
-    in-out property <color> hover: #1e2228;
-    in-out property <color> line: #24282f;
-    in-out property <color> text: #e4e6ea;
-    in-out property <color> dim: #8a919b;
-    in-out property <color> faint: #5c636d;
-    in-out property <color> accent: #4d8eff;
-    in-out property <color> on-accent: #ffffff;
-    in-out property <color> warn: #e0b04a;
-    in-out property <color> error: #e5534b;
+    in-out property <color> bg: #35373b;
+    in-out property <color> sidebar: #2a2c30;
+    in-out property <color> surface: #404349;
+    in-out property <color> raised: #4a4e56;
+    in-out property <color> hover: #555a63;
+    in-out property <color> line: #565a62;
+    in-out property <color> text: #f2f3f5;
+    in-out property <color> dim: #cbcfd6;
+    in-out property <color> faint: #b2b8c1;
+    in-out property <color> accent: #80b4ff;
+    in-out property <color> on-accent: #10151d;
+    in-out property <color> warn: #f0c060;
+    in-out property <color> error: #ff8a80;
     // Online signal; semantic like warn/error, so it keeps its hue on wallust.
-    in-out property <color> ok: #27c93f;
+    in-out property <color> ok: #4cd964;
 }
 
 // 4 barrinhas de sinal (Theme.ok) para nós online
@@ -347,6 +369,35 @@ component MenuItem inherits Rectangle {
     }
 }
 
+// How many messages wait to be read; a click opens the chat.
+component Unread inherits VerticalLayout {
+    in property <int> count;
+    callback clicked;
+    alignment: center;
+    Rectangle {
+        height: 16px;
+        min-width: 16px;
+        border-radius: 8px;
+        background: Theme.accent;
+        HorizontalLayout {
+            padding-left: 5px;
+            padding-right: 5px;
+            Text {
+                text: root.count > 99 ? "99+" : root.count;
+                color: Theme.on-accent;
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
 component Field inherits VerticalLayout {
     in property <string> label;
     spacing: 4px;
@@ -460,12 +511,17 @@ export component AppWindow inherits Window {
     in-out property <string> selected-peer-id: "";
     in-out property <bool> selected-peer-applicant: false;
     in-out property <string> selected-peer-net-id: "";
+    in-out property <string> selected-peer-net-name: "";
+    in-out property <bool> selected-peer-net-admin: false;
+    in-out property <bool> selected-peer-admin: false;
     in-out property <string> selected-net-id: "";
     in-out property <string> selected-net-name: "";
     in-out property <bool> selected-net-can-delete: true;
     in-out property <bool> selected-net-last-admin: false;
     in-out property <bool> selected-net-allow-without-password: false;
     in-out property <bool> selected-net-block-new-members: false;
+    in-out property <bool> selected-net-disabled: false;
+    in-out property <bool> selected-net-chat: false;
 
     // Diálogos modais
     in-out property <bool> show-create-dialog: false;
@@ -474,10 +530,14 @@ export component AppWindow inherits Window {
     in-out property <bool> show-delete-dialog: false;
     in-out property <bool> show-rename-dialog: false;
     in-out property <bool> show-props-dialog: false;
+    in-out property <bool> show-kick-dialog: false;
+    in-out property <bool> show-public-dialog: false;
 
     // Campos dos diálogos
     in-out property <string> pending-net-id;
     in-out property <string> pending-net-name;
+    in-out property <string> pending-peer-id;
+    in-out property <string> pending-peer-name;
     in-out property <string> create-net-name;
     in-out property <string> create-net-pw;
     in-out property <string> create-net-pw-confirm;
@@ -515,8 +575,20 @@ export component AppWindow inherits Window {
     in property <string> ping-scale;
     in property <string> ping-note;
     in property <[PingBar]> ping-bars;
+    in-out property <bool> show-chat;
+    in property <string> chat-name;
+    in property <[ChatLine]> chat-lines;
+    /// Why there is nothing to read, or what went wrong.
+    in property <string> chat-note;
+    in-out property <string> chat-text;
+    in property <bool> chat-sending;
+    in-out property <bool> show-public;
+    in property <[PublicInfo]> public-networks;
+    in property <string> public-note;
+    in property <bool> public-busy;
+    in-out property <string> public-filter;
     /// Any page over the main one.
-    property <bool> show-page: root.show-settings || root.show-health || root.show-ping;
+    property <bool> show-page: root.show-settings || root.show-health || root.show-ping || root.show-chat || root.show-public;
     in property <int> theme-mode;
     in property <bool> wallust-available;
     in property <int> language;
@@ -545,7 +617,17 @@ export component AppWindow inherits Window {
     callback toggle-vpn;
     callback open-radmin;
     callback create-network(string, string, bool);
-    callback join-network(string, string);
+    // (name, password, public)
+    callback join-network(string, string, bool);
+    // (network id, node id)
+    callback kick-member(string, string);
+    callback set-admin(string, string, bool);
+    callback set-network-enabled(string, bool);
+    callback search-public(string);
+    // (a network and not a person, its id, name)
+    callback open-chat(bool, string, string);
+    callback close-chat;
+    callback send-chat(string);
     callback update-network(string, string, bool, bool, string) -> bool;
     callback leave-network(string);
     callback delete-network(string);
@@ -589,6 +671,9 @@ export component AppWindow inherits Window {
         (root.create-allow-without-password
             ? (root.create-net-pw == "" || (root.create-net-pw.character-count >= 6 && root.create-net-pw == root.create-net-pw-confirm))
             : (root.create-net-pw.character-count >= 6 && root.create-net-pw == root.create-net-pw-confirm));
+    // Only an administrator changes members, and never this machine itself.
+    property <bool> can-manage-peer: root.selected-peer-net-admin && root.selected-peer-id != ""
+        && !root.selected-peer-applicant && root.selected-peer-ip != root.ip;
     property <bool> join-valid: root.join-net-name != "";
     property <bool> rename-valid: root.rename-alias-text != "" && root.rename-alias-text != root.self-alias;
     property <bool> props-valid: root.props-net-name != "" &&
@@ -604,6 +689,8 @@ export component AppWindow inherits Window {
         root.show-update-dialog = false;
         root.show-reset-dialog = false;
         root.show-undo-dialog = false;
+        root.show-kick-dialog = false;
+        root.show-public-dialog = false;
         root.dialog-error = "";
         root.dialog-busy = false;
     }
@@ -636,7 +723,18 @@ export component AppWindow inherits Window {
     }
     function submit-join() {
         if root.join-valid && !root.dialog-busy {
-            root.join-network(root.join-net-name, root.join-net-pw);
+            root.join-network(root.join-net-name, root.join-net-pw, false);
+        }
+    }
+    function open-public() {
+        root.close-dialogs();
+        root.public-filter = "";
+        root.show-public = true;
+        root.search-public("");
+    }
+    function submit-chat() {
+        if root.chat-text != "" && !root.chat-sending {
+            root.send-chat(root.chat-text);
         }
     }
     function submit-rename() {
@@ -732,9 +830,9 @@ export component AppWindow inherits Window {
             if !root.show-page: Rectangle {
                 height: 20px;
                 border-radius: 10px;
-                background: root.update-available ? (upd-ta.has-hover ? #22c55e28 : #22c55e14) : (upd-ta.has-hover ? Theme.raised : transparent);
+                background: root.update-available ? Theme.ok.with-alpha(upd-ta.has-hover ? 0.2 : 0.1) : (upd-ta.has-hover ? Theme.raised : transparent);
                 border-width: 1px;
-                border-color: root.update-available ? #22c55e70 : (upd-ta.has-hover ? Theme.line : transparent);
+                border-color: root.update-available ? Theme.ok.with-alpha(0.5) : (upd-ta.has-hover ? Theme.line : transparent);
                 HorizontalLayout {
                     padding-left: 7px;
                     padding-right: 7px;
@@ -767,7 +865,7 @@ export component AppWindow inherits Window {
                 }
             }
             if root.show-page: Text {
-                text: root.show-ping ? @tr("Ping") : root.show-health ? @tr("Check connection") : @tr("Settings");
+                text: root.show-chat ? @tr("Chat") : root.show-public ? @tr("Public networks") : root.show-ping ? @tr("Ping") : root.show-health ? @tr("Check connection") : @tr("Settings");
                 font-size: 13px;
                 font-weight: 600;
                 color: Theme.text;
@@ -786,7 +884,7 @@ export component AppWindow inherits Window {
                 }
                 TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { root.show-settings = false; root.show-health = false; root.close-ping(); }
+                    clicked => { root.show-settings = false; root.show-health = false; root.show-public = false; root.close-ping(); root.close-chat(); }
                 }
             }
         }
@@ -917,7 +1015,8 @@ export component AppWindow inherits Window {
                 // Lista de Redes com fundo para clique direito vazio
                 Rectangle {
                     vertical-stretch: 1;
-                    background: transparent;
+                    background: Theme.sidebar;
+                    border-radius: 6px;
 
                     // Clique direito na área vazia da lista abre menu de criar/entrar
                     empty-ta := TouchArea {
@@ -988,7 +1087,10 @@ export component AppWindow inherits Window {
                     }
 
                     if root.networks.length > 0: ScrollView {
-                        vertical-stretch: 1;
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height - 8px;
                         VerticalLayout {
                             spacing: 6px;
                             for net in root.networks: VerticalLayout {
@@ -1003,6 +1105,27 @@ export component AppWindow inherits Window {
                                     border-width: 1px;
                                     border-color: Theme.line;
 
+                                    nta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-network(net.id); }
+                                        pointer-event(pe) => {
+                                            if pe.button == PointerEventButton.right && pe.kind == PointerEventKind.down {
+                                                root.close-menus();
+                                                root.selected-net-id = net.id;
+                                                root.selected-net-name = net.name;
+                                                root.selected-net-allow-without-password = net.allow-without-password;
+                                                root.selected-net-block-new-members = net.block-new-members;
+                                                root.selected-net-can-delete = net.can-delete;
+                                                root.selected-net-last-admin = net.last-admin;
+                                                root.selected-net-disabled = net.disabled;
+                                                root.selected-net-chat = net.chat;
+                                                root.context-x = self.absolute-position.x + self.mouse-x;
+                                                root.context-y = self.absolute-position.y + self.mouse-y;
+                                                root.show-context-net = true;
+                                            }
+                                        }
+                                    }
+
                                     HorizontalLayout {
                                         padding-left: 8px;
                                         padding-right: 8px;
@@ -1016,36 +1139,23 @@ export component AppWindow inherits Window {
                                         }
                                         Text {
                                             text: net.name;
-                                            color: Theme.text;
+                                            color: net.disabled ? Theme.dim : Theme.text;
                                             font-size: 12px;
                                             font-weight: 600;
                                             vertical-alignment: center;
                                             horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            overflow: elide;
+                                        }
+                                        if net.unread > 0: Unread {
+                                            count: net.unread;
+                                            clicked => { root.open-chat(true, net.id, net.name); }
                                         }
                                         Text {
-                                            text: net.online + "/" + net.total;
+                                            text: net.disabled ? @tr("disabled") : net.online + "/" + net.total;
                                             color: Theme.dim;
                                             font-size: 11px;
                                             vertical-alignment: center;
-                                        }
-                                    }
-
-                                    nta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.toggle-network(net.id); }
-                                        pointer-event(pe) => {
-                                            if pe.button == PointerEventButton.right && pe.kind == PointerEventKind.down {
-                                                root.close-menus();
-                                                root.selected-net-id = net.id;
-                                                root.selected-net-name = net.name;
-                                                root.selected-net-allow-without-password = net.allow-without-password;
-                                                root.selected-net-block-new-members = net.block-new-members;
-                                                root.selected-net-can-delete = net.can-delete;
-                                                root.selected-net-last-admin = net.last-admin;
-                                                root.context-x = self.absolute-position.x + self.mouse-x;
-                                                root.context-y = self.absolute-position.y + self.mouse-y;
-                                                root.show-context-net = true;
-                                            }
                                         }
                                     }
                                 }
@@ -1056,8 +1166,32 @@ export component AppWindow inherits Window {
                                     for peer in net.peers: Rectangle {
                                         height: 26px;
                                         border-radius: 4px;
+                                        opacity: net.disabled ? 0.6 : 1;
                                         background: pta.has-hover ? Theme.hover : transparent;
                                         animate background { duration: 100ms; easing: ease-out; }
+
+                                        pta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.copy(peer.ip);
+                                            }
+                                            pointer-event(pe) => {
+                                                if pe.button == PointerEventButton.right && pe.kind == PointerEventKind.down {
+                                                    root.close-menus();
+                                                    root.selected-peer-alias = peer.alias;
+                                                    root.selected-peer-ip = peer.ip;
+                                                    root.selected-peer-id = peer.id;
+                                                    root.selected-peer-applicant = peer.applicant;
+                                                    root.selected-peer-net-id = net.id;
+                                                    root.selected-peer-net-name = net.name;
+                                                    root.selected-peer-net-admin = net.admin;
+                                                    root.selected-peer-admin = peer.admin;
+                                                    root.context-x = self.absolute-position.x + self.mouse-x;
+                                                    root.context-y = self.absolute-position.y + self.mouse-y;
+                                                    root.show-context-peer = true;
+                                                }
+                                            }
+                                        }
 
                                         HorizontalLayout {
                                             padding-left: 12px;
@@ -1089,6 +1223,18 @@ export component AppWindow inherits Window {
                                                 vertical-alignment: center;
                                             }
 
+                                            if peer.unread > 0: Unread {
+                                                count: peer.unread;
+                                                clicked => { root.open-chat(false, peer.id, peer.alias); }
+                                            }
+
+                                            if peer.admin: Text {
+                                                text: @tr("admin");
+                                                color: Theme.faint;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                            }
+
                                             if !peer.applicant && peer.online && peer.latency != "": Text {
                                                 text: peer.latency;
                                                 color: Theme.faint;
@@ -1102,26 +1248,6 @@ export component AppWindow inherits Window {
                                                 font-family: "monospace";
                                                 font-size: 12px;
                                                 vertical-alignment: center;
-                                            }
-                                        }
-
-                                        pta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.copy(peer.ip);
-                                            }
-                                            pointer-event(pe) => {
-                                                if pe.button == PointerEventButton.right && pe.kind == PointerEventKind.down {
-                                                    root.close-menus();
-                                                    root.selected-peer-alias = peer.alias;
-                                                    root.selected-peer-ip = peer.ip;
-                                                    root.selected-peer-id = peer.id;
-                                                    root.selected-peer-applicant = peer.applicant;
-                                                    root.selected-peer-net-id = net.id;
-                                                    root.context-x = self.absolute-position.x + self.mouse-x;
-                                                    root.context-y = self.absolute-position.y + self.mouse-y;
-                                                    root.show-context-peer = true;
-                                                }
                                             }
                                         }
                                     }
@@ -1252,6 +1378,151 @@ export component AppWindow inherits Window {
             }
             if root.ping-note != "": Text { text: root.ping-note; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
             Rectangle { vertical-stretch: 1; }
+        }
+
+        // Chat Page --------------------------------------------------------
+        if root.show-chat: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 8px;
+            Text { text: root.chat-name; color: Theme.dim; font-size: 12px; overflow: elide; }
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.sidebar;
+                border-radius: 6px;
+                if root.chat-lines.length == 0: Text {
+                    width: parent.width - 32px;
+                    text: root.chat-note;
+                    color: Theme.dim;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.chat-lines.length > 0: chat-view := ScrollView {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    // The newest message stays in view.
+                    function to-end() { self.content-y = min(0px, self.visible-height - self.content-height); }
+                    init => { self.to-end(); }
+                    changed content-height => { self.to-end(); }
+                    changed visible-height => { self.to-end(); }
+                    VerticalLayout {
+                        padding: 10px;
+                        padding-right: 16px;
+                        spacing: 2px;
+                        alignment: start;
+                        for line in root.chat-lines: VerticalLayout {
+                            spacing: 2px;
+                            padding-top: line.author != "" ? 6px : 0px;
+                            if line.author != "": HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text { text: line.author; color: line.mine ? Theme.accent : Theme.text; font-size: 12px; font-weight: 600; }
+                                Text { text: line.time; color: Theme.faint; font-size: 11px; vertical-alignment: center; }
+                            }
+                            // Clicking a message copies it, like an address in the list.
+                            Rectangle {
+                                border-radius: 3px;
+                                background: line-ta.has-hover ? Theme.hover : transparent;
+                                VerticalLayout {
+                                    Text { text: line.text; color: Theme.text; font-size: 12px; wrap: word-wrap; }
+                                }
+                                line-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.copy(line.text); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.chat-lines.length > 0 && root.chat-note != "": Text {
+                text: root.chat-note;
+                color: Theme.error;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    height: 30px;
+                    horizontal-stretch: 1;
+                    text <=> root.chat-text;
+                    placeholder-text: @tr("Message");
+                    init => { self.focus(); }
+                    accepted => { root.submit-chat(); }
+                }
+                Button {
+                    text: @tr("Send");
+                    primary: true;
+                    enabled: root.chat-text != "" && !root.chat-sending;
+                    clicked => { root.submit-chat(); }
+                }
+            }
+        }
+
+        // Public Networks Page ---------------------------------------------
+        if root.show-public: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    height: 30px;
+                    horizontal-stretch: 1;
+                    text <=> root.public-filter;
+                    placeholder-text: @tr("Part of the name");
+                    init => { self.focus(); }
+                    accepted => { root.search-public(root.public-filter); }
+                }
+                Button {
+                    text: @tr("Search");
+                    enabled: !root.public-busy;
+                    clicked => { root.search-public(root.public-filter); }
+                }
+            }
+            if root.public-note != "": Text {
+                text: root.public-note;
+                color: Theme.dim;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-right: 12px;
+                    spacing: 1px;
+                    alignment: start;
+                    for net in root.public-networks: Rectangle {
+                        height: 28px;
+                        border-radius: 4px;
+                        background: pub-ta.has-hover ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Text {
+                                text: net.name;
+                                color: Theme.text;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                overflow: elide;
+                            }
+                            Text { text: net.members; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                        }
+                        pub-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.pending-net-name = net.name;
+                                root.show-public-dialog = true;
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Settings Page ----------------------------------------------------
@@ -1512,13 +1783,20 @@ export component AppWindow inherits Window {
                     root.open-join-dialog();
                 }
             }
+            if root.phase == 2: MenuItem {
+                text: @tr("Public networks…");
+                clicked => {
+                    root.close-menus();
+                    root.open-public();
+                }
+            }
         }
 
         // Context Menu: Peer (clique direito no nó)
         if root.show-context-peer: Menu {
             x: max(4px, min(root.context-x + self.width > root.width - 4px ? root.context-x - self.width : root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y + self.height > root.height - 4px ? root.context-y - self.height : root.context-y, root.height - self.height - 4px));
-            width: 150px;
+            width: 185px;
             if root.selected-peer-applicant: MenuItem {
                 text: @tr("Approve joining");
                 clicked => {
@@ -1542,11 +1820,38 @@ export component AppWindow inherits Window {
                 }
             }
             Divider { }
+            if root.selected-peer-id != "" && !root.selected-peer-applicant && root.selected-peer-ip != root.ip: MenuItem {
+                text: @tr("Chat");
+                clicked => {
+                    root.open-chat(false, root.selected-peer-id, root.selected-peer-alias);
+                    root.close-menus();
+                }
+            }
             MenuItem {
                 text: @tr("Ping");
                 clicked => {
                     root.ping-peer(root.selected-peer-ip, root.selected-peer-alias);
                     root.close-menus();
+                }
+            }
+            if root.can-manage-peer: Divider { }
+            if root.can-manage-peer: MenuItem {
+                text: root.selected-peer-admin ? @tr("Remove as administrator") : @tr("Make administrator");
+                clicked => {
+                    root.set-admin(root.selected-peer-net-id, root.selected-peer-id, !root.selected-peer-admin);
+                    root.close-menus();
+                }
+            }
+            if root.can-manage-peer: MenuItem {
+                text: @tr("Remove from network…");
+                danger: true;
+                clicked => {
+                    root.pending-net-id = root.selected-peer-net-id;
+                    root.pending-net-name = root.selected-peer-net-name;
+                    root.pending-peer-id = root.selected-peer-id;
+                    root.pending-peer-name = root.selected-peer-alias;
+                    root.close-menus();
+                    root.show-kick-dialog = true;
                 }
             }
         }
@@ -1556,6 +1861,14 @@ export component AppWindow inherits Window {
             x: max(4px, min(root.context-x + self.width > root.width - 4px ? root.context-x - self.width : root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y + self.height > root.height - 4px ? root.context-y - self.height : root.context-y, root.height - self.height - 4px));
             width: 175px;
+            if root.selected-net-chat: MenuItem {
+                text: @tr("Chat");
+                clicked => {
+                    root.open-chat(true, root.selected-net-id, root.selected-net-name);
+                    root.close-menus();
+                }
+            }
+            if root.selected-net-chat: Divider { }
             MenuItem {
                 text: @tr("Network properties…");
                 clicked => {
@@ -1571,6 +1884,13 @@ export component AppWindow inherits Window {
                 }
             }
             Divider { }
+            if root.selected-net-id != "": MenuItem {
+                text: root.selected-net-disabled ? @tr("Enable network") : @tr("Disable network");
+                clicked => {
+                    root.set-network-enabled(root.selected-net-id, root.selected-net-disabled);
+                    root.close-menus();
+                }
+            }
             if !root.selected-net-last-admin: MenuItem {
                 text: @tr("Leave network");
                 clicked => {
@@ -1609,6 +1929,13 @@ export component AppWindow inherits Window {
                 clicked => {
                     root.close-menus();
                     root.open-join-dialog();
+                }
+            }
+            if root.phase == 2: MenuItem {
+                text: @tr("Public networks…");
+                clicked => {
+                    root.close-menus();
+                    root.open-public();
                 }
             }
         }
@@ -1697,6 +2024,40 @@ export component AppWindow inherits Window {
                 placeholder-text: @tr("Password (if required)");
                 accepted => { root.submit-join(); }
             }
+        }
+    }
+
+    if root.show-public-dialog: Dialog {
+        title: @tr("Join “{}”?", root.pending-net-name);
+        error: root.dialog-error;
+        accept-text: root.dialog-busy ? @tr("Joining...") : @tr("Join");
+        accept-enabled: !root.dialog-busy;
+        focus-self: true;
+        cancelled => { root.close-dialogs(); }
+        accepted => { root.join-network(root.pending-net-name, "", true); }
+        Text {
+            text: @tr("Anyone can be in a public network, and they reach the programs open on this computer. Settings can close ports to them.");
+            color: Theme.dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.show-kick-dialog: Dialog {
+        title: @tr("Remove “{}”?", root.pending-peer-name);
+        accept-text: @tr("Remove");
+        danger: true;
+        focus-self: true;
+        cancelled => { root.close-dialogs(); }
+        accepted => {
+            root.kick-member(root.pending-net-id, root.pending-peer-id);
+            root.close-dialogs();
+        }
+        Text {
+            text: @tr("They leave “{}”, and can come back with the password.", root.pending-net-name);
+            color: Theme.dim;
+            font-size: 12px;
+            wrap: word-wrap;
         }
     }
 
@@ -1911,7 +2272,7 @@ export component AppWindow inherits Window {
                 wrap: word-wrap;
             }
             Text {
-                text: @tr("Do you want to download and install the update now?");
+                text: @tr("The app restarts by itself, and the VPN stays as it is.");
                 color: Theme.dim;
                 font-size: 12px;
                 wrap: word-wrap;

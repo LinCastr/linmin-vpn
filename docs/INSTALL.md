@@ -73,7 +73,8 @@ under [Any distribution](#any-distribution).
 
 ## Arch
 
-Until the package is in the AUR, build it from this repository:
+The package is not in the AUR: new accounts there have been closed since the attacks of
+June 2026. Build it from this repository, with the same recipe:
 
 ```bash
 git clone https://github.com/LinCastr/linmin-vpn.git && cd linmin-vpn/packaging/arch && makepkg -si

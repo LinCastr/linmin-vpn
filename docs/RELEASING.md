@@ -43,12 +43,38 @@ still comes from Famatech.
    Without a tag it builds and compares everything and publishes nothing.
 4. Push the tag `v<version>`; the workflow publishes the files. Then merge, with a merge
    commit, so that the tag stays in `main`.
-5. AUR: copy `PKGBUILD`, `.SRCINFO` and `linmin-vpn.install` from `packaging/arch/` to
+5. AUR, once somebody of the project has an account there (as of December 2026 the AUR
+   takes no new ones): copy `PKGBUILD`, `.SRCINFO` and `linmin-vpn.install` from `packaging/arch/` to
    the AUR repository (`ssh://aur@aur.archlinux.org/linmin-vpn.git`), run `makepkg` there
    to try it against the new tag, and push.
 
-## Another runtime version
+## Another runtime or Radmin version
 
-`linmin-supervisor runtime build APPIMAGE DIR` unpacks and trims an upstream AppImage
-and checks it against `crates/linmin-supervisor/runtime.lock`. Update the pins there and run the Wine
-tests; the top of `crates/linmin-supervisor/tests/wine.rs` says how.
+Radmin updates itself on users' machines, whatever `runtime.lock` pins. The Upstream
+workflow looks for new versions every Monday, runs the Wine tests with them and opens an
+issue with the result. By hand:
+
+```sh
+packaging/check-upstream.sh find       # pinned and newest
+packaging/check-upstream.sh try DIR    # pins the newest here, and tests it
+```
+
+The tests are offline. Before a release with new pins, connect to a Windows peer too.
+
+`linmin-supervisor runtime build APPIMAGE DIR` unpacks and trims the pinned AppImage and
+checks it against `crates/linmin-supervisor/runtime.lock`; `runtime pin` does the same
+with another one and prints its pins. The top of
+`crates/linmin-supervisor/tests/wine.rs` says how to run the tests alone.
+
+## Screenshots
+
+The ones in the README show made-up people, from a stand-in for the supervisor. Give it
+and the app a runtime and a configuration directory of their own:
+
+```sh
+export WAYLAND_DISPLAY=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
+export XDG_RUNTIME_DIR=/tmp/demo XDG_CONFIG_HOME=/tmp/demo
+mkdir -pm 700 /tmp/demo && tools/demo_supervisor.py VERSION &
+LINMIN_SNAPSHOT=chat.png LINMIN_SNAPSHOT_LIVE=1 LINMIN_SNAPSHOT_DELAY=2500 LINMIN_SNAPSHOT_AFTER=1500 \
+    LINMIN_SNAPSHOT_SIZE=330x500 LINMIN_SNAPSHOT_CLICK=271,171 target/debug/linmin-vpn
+```

@@ -1,16 +1,13 @@
 //! Service -> GUI state: networks and their member nodes, built from events.
 //!
-//! The service sends a full-state event (type 34) after connect, then a stream
-//! of deltas (NetworksChanged 7, latency tick 28, connect progress 5, per-node
-//! updates). This module turns those event bodies into a flat, UI-ready model.
+//! The service sends a full-state event (type 34) after connect, then what
+//! changes. This module turns those event bodies into a flat, UI-ready model.
 //!
-//! The exact nesting of the full-state tree is only partly pinned down in
-//! `docs/PROTOCOL.md`, so parsing is deliberately structural rather than
-//! position-based: any container carrying a network GUID + name is read as a
-//! network, and any container carrying a node id is read as a node. This stays
-//! correct even if the wrapper container tags differ from a given capture, but
-//! it still needs validating against a real event-34 capture.
+//! Parsing is structural rather than position-based: any container carrying a
+//! network GUID + name is read as a network, and any container carrying a node
+//! id and a name as a node.
 
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 
 use linmin_ipc as ipc;
@@ -19,10 +16,26 @@ use crate::proto::{Attr, Value};
 
 // Event types (attribute 0301). Separate number space from command codes.
 pub mod event {
-    pub const FULL_STATE: u32 = 34;
-    pub const NETWORKS_CHANGED: u32 = 7;
     pub const CONNECT_PROGRESS: u32 = 5;
+    pub const NETWORKS_ACQUIRED: u32 = 6;
+    pub const NETWORKS_CHANGED: u32 = 7;
+    pub const NODE_CONNECTED: u32 = 8;
+    pub const NODE_DISCONNECTED: u32 = 9;
+    pub const NODE_CHANNEL_CHANGED: u32 = 23;
+    pub const NODE_CONNECTION_REPLACED: u32 = 27;
     pub const LATENCY_TICK: u32 = 28;
+    pub const FULL_STATE: u32 = 34;
+}
+
+/// The records inside [`tag::CHANGES`].
+mod change {
+    pub const ROLE: u16 = 0x1318;
+    pub const NODE_REMOVED: u16 = 0x131d;
+    pub const NODE_ADDED: u16 = 0x131e;
+    pub const ALIAS: u16 = 0x132d;
+    pub const NETWORK_DELETED: u16 = 0x132e;
+    pub const ADDRESS: u16 = 0x1342;
+    pub const ONLINE: u16 = 0x1366;
 }
 
 // Attribute tags read from events. Tag meanings and nesting were confirmed
@@ -40,11 +53,22 @@ mod tag {
     pub const CONNECT_STATE: u16 = 0x0312;
     pub const NET_PROP_C: u16 = 0x0323; // block joining for new members
     pub const VERSION: u16 = 0x01ed; // "2.1.1"
-    pub const RTT: u16 = 0x03a0;
+    pub const NODE_FLAGS: u16 = 0x03a0; // bit 0: online, as Radmin's servers see it
     pub const LATENCY: u16 = 0x034d;
-    pub const MEMBER_COUNT: u16 = 0x03a3;
+    pub const CHANNEL_RTT: u16 = 0x01f1;
+    pub const NET_FLAGS: u16 = 0x03a3; // see `net_flag`
+    pub const CHAT: u16 = 0x0381;
+    pub const CHANGES: u16 = 0x131f;
     pub const CHANNEL: u16 = 0x1266; // present when a peer has an active connection
     pub const MEMBER_REF: u16 = 0x1324; // network membership entry (node id + kind only)
+}
+
+/// Bits of `03a3`. A service that does not send it sends `0308` and `0323`.
+mod net_flag {
+    pub const ALLOW_WITHOUT_PASSWORD: u32 = 1;
+    pub const BLOCK_NEW_MEMBERS: u32 = 2;
+    pub const DISABLED: u32 = 0x10;
+    pub const NO_CHAT: u32 = 0x20;
 }
 
 /// A single peer in a network. Identity comes from the network's membership
@@ -54,9 +78,10 @@ pub struct Node {
     pub id: u64,
     pub alias: String,
     pub ipv4: Option<Ipv4Addr>,
-    /// Heuristic: the service does not send a plain online flag here, so a node
-    /// counts as online when it has an active channel or a measured rtt.
-    pub online: bool,
+    /// Radmin's servers say it is there.
+    pub reachable: bool,
+    /// This machine has a tunnel to it.
+    pub connected: bool,
     pub rtt_ms: Option<u32>,
     pub version: Option<String>,
     /// Role in the network this node is listed under (see [`role`]).
@@ -71,14 +96,21 @@ pub mod role {
 }
 
 impl Node {
+    /// Either sign will do: the servers may take a while to notice a change.
+    pub fn online(&self) -> bool {
+        self.reachable || self.connected
+    }
+
     fn to_ipc(&self) -> ipc::Node {
         ipc::Node {
             id: self.id,
             alias: self.alias.clone(),
             ip: self.ipv4,
-            online: self.online,
+            online: self.online(),
             rtt_ms: self.rtt_ms,
             applicant: self.is_applicant(),
+            admin: self.role == Some(role::ADMIN),
+            unread: 0,
         }
     }
 
@@ -104,6 +136,10 @@ impl Network {
             props_known: self.has_prop_a || self.has_prop_c,
             can_delete: self.can_delete(),
             last_admin: self.is_last_admin(),
+            admin: self.self_role == Some(role::ADMIN),
+            disabled: self.disabled,
+            chat: self.chat.is_some(),
+            unread: 0,
             nodes: self.nodes.iter().map(Node::to_ipc).collect(),
         }
     }
@@ -112,7 +148,7 @@ impl Network {
     /// delete the network instead.
     pub fn is_last_admin(&self) -> bool {
         self.self_role == Some(role::ADMIN)
-            && !self.nodes.iter().any(|n| n.role == Some(role::ADMIN))
+            && !self.nodes.iter().any(|n| n.id != self.self_id && n.role == Some(role::ADMIN))
     }
 }
 
@@ -121,7 +157,6 @@ impl Network {
 pub struct Network {
     pub guid: [u8; 16],
     pub name: String,
-    pub members: u32,
     pub allow_without_password: bool,
     pub block_new_members: bool,
     pub nodes: Vec<Node>,
@@ -129,6 +164,11 @@ pub struct Network {
     pub has_prop_c: bool,
     /// This machine's own role in the network.
     pub self_role: Option<u32>,
+    pub self_id: u64,
+    /// This machine stays a member, but has no connection to the others.
+    pub disabled: bool,
+    /// Its chat, unless it has none.
+    pub chat: Option<u64>,
 }
 
 /// The whole picture the UI draws.
@@ -137,10 +177,13 @@ pub struct State {
     pub networks: Vec<Network>,
     /// This machine's own alias, from the self node.
     pub self_alias: String,
+    pub self_id: u64,
     /// Self power flag from the full-state event, if seen.
     pub power: Option<bool>,
     /// Latest connect-progress state code (event 5 or the self node), if any.
     pub connect_state: Option<u32>,
+    /// Something changed in a way only a new full state shows for sure.
+    pub stale: bool,
 }
 
 impl State {
@@ -152,21 +195,32 @@ impl State {
         };
         match ev {
             event::FULL_STATE => {
-                let next = parse_full_state(attrs);
+                let mut next = parse_full_state(attrs);
+                next.keep_latencies(self);
                 let changed = next != *self;
                 *self = next;
                 changed
             }
-            event::NETWORKS_CHANGED => {
-                let mut details = std::collections::HashMap::new();
-                collect_node_details(attrs, &mut details);
-                let mut incoming = Vec::new();
-                collect_networks(attrs, &details, &mut incoming);
-                let mut changed = false;
-                for n in incoming {
-                    changed |= self.upsert_network(n);
-                }
-                changed
+            event::NETWORKS_ACQUIRED | event::NETWORKS_CHANGED => {
+                self.stale |= ev == event::NETWORKS_ACQUIRED;
+                self.apply_changes(attrs)
+            }
+            event::NODE_CONNECTED | event::NODE_CHANNEL_CHANGED | event::NODE_CONNECTION_REPLACED => {
+                // The first of them may bring the network's news along.
+                let changed = self.apply_changes(attrs);
+                let Some(id) = find_u64(attrs, tag::NODE_ID) else { return changed };
+                let rtt = channel_rtt(attrs);
+                self.on_node(id, |n| {
+                    n.connected = true;
+                    n.rtt_ms = rtt.or(n.rtt_ms);
+                }) | changed
+            }
+            event::NODE_DISCONNECTED => {
+                let Some(id) = find_u64(attrs, tag::NODE_ID) else { return false };
+                self.on_node(id, |n| {
+                    n.connected = false;
+                    n.rtt_ms = None;
+                })
             }
             event::LATENCY_TICK => {
                 let (Some(id), Some(ms)) =
@@ -174,7 +228,10 @@ impl State {
                 else {
                     return false;
                 };
-                self.set_node_rtt(id, ms)
+                self.on_node(id, |n| {
+                    n.connected |= ms > 0;
+                    n.rtt_ms = Some(ms).filter(|ms| *ms > 0);
+                })
             }
             event::CONNECT_PROGRESS => {
                 let s = find_u32(attrs, tag::CONNECT_STATE);
@@ -186,58 +243,162 @@ impl State {
         }
     }
 
-    /// Inserts a network or replaces the existing one with the same GUID.
-    fn upsert_network(&mut self, mut net: Network) -> bool {
-        if let Some(slot) = self.networks.iter_mut().find(|n| n.guid == net.guid) {
-            // Se o delta recebido (ex: NETWORKS_CHANGED 0x1329) vier sem lista de nós,
-            // preserva os nós já conhecidos.
-            if net.nodes.is_empty() && !slot.nodes.is_empty() {
-                net.nodes = std::mem::take(&mut slot.nodes);
+    /// Changes a node in every network it is in. Returns whether that did anything.
+    fn on_node(&mut self, id: u64, change: impl Fn(&mut Node)) -> bool {
+        let (mut known, mut changed) = (id == self.self_id, false);
+        for node in self.networks.iter_mut().flat_map(|n| &mut n.nodes).filter(|n| n.id == id) {
+            let before = node.clone();
+            change(node);
+            known = true;
+            changed |= *node != before;
+        }
+        self.stale |= !known;
+        changed
+    }
+
+    fn known_nodes(&self) -> HashMap<u64, Node> {
+        self.networks.iter().flat_map(|n| &n.nodes).map(|n| (n.id, n.clone())).collect()
+    }
+
+    /// The full state comes without most latencies; they follow seconds later.
+    pub fn keep_latencies(&mut self, old: &State) {
+        let known = old.known_nodes();
+        for node in self.networks.iter_mut().flat_map(|n| &mut n.nodes) {
+            if node.connected && node.rtt_ms.is_none() {
+                node.rtt_ms = known.get(&node.id).and_then(|n| n.rtt_ms);
             }
-            // Se o membro count vier zerado no delta, preserva o anterior
-            if net.members == 0 && slot.members > 0 {
-                net.members = slot.members;
+        }
+    }
+
+    /// Applies networks and change records, wherever they are in the event.
+    fn apply_changes(&mut self, attrs: &[Attr]) -> bool {
+        let mut details = HashMap::new();
+        collect_node_details(attrs, &mut details);
+        for (id, node) in self.known_nodes() {
+            details.entry(id).or_insert(node);
+        }
+        let mut incoming = Vec::new();
+        collect_networks(attrs, &details, self.self_id, &mut incoming);
+        let mut changed = false;
+        for n in incoming {
+            changed |= self.upsert_network(n);
+        }
+        for a in attrs.iter().filter(|a| a.tag == tag::CHANGES) {
+            let Value::Container(records) = &a.value else { continue };
+            for record in records {
+                if let Value::Container(fields) = &record.value {
+                    changed |= self.apply_change(record.tag, fields);
+                }
             }
-            // Se as propriedades não vierem no novo registro, preserva as anteriores
-            if !net.has_prop_a && slot.has_prop_a {
-                net.allow_without_password = slot.allow_without_password;
-                net.has_prop_a = true;
+        }
+        changed
+    }
+
+    fn apply_change(&mut self, kind: u16, fields: &[Attr]) -> bool {
+        // What only touches a node is all there is to it.
+        let node = find_u64(fields, tag::NODE_ID).unwrap_or_default();
+        match kind {
+            change::ONLINE => {
+                let online = is_online(fields);
+                return self.on_node(node, |n| n.reachable = online);
             }
-            if net.self_role.is_none() {
-                net.self_role = slot.self_role;
+            change::ALIAS => {
+                let Some(alias) = find_str(fields, tag::ALIAS) else { return false };
+                if node == self.self_id {
+                    self.self_alias = alias.clone();
+                }
+                return self.on_node(node, |n| n.alias = alias.clone());
             }
-            if !net.has_prop_c && slot.has_prop_c {
-                net.block_new_members = slot.block_new_members;
-                net.has_prop_c = true;
+            change::ADDRESS => {
+                let ip = ipv4(fields);
+                return self.on_node(node, |n| n.ipv4 = ip.or(n.ipv4));
             }
-            if *slot == net {
-                return false;
+            _ => {}
+        }
+        // Who is in which network: show it now, and let the full state confirm it.
+        self.stale = true;
+        let Some(Value::Guid(guid)) = value_of(fields, tag::NET_GUID) else { return false };
+        let itself = kind == change::NODE_REMOVED && node == self.self_id;
+        if kind == change::NETWORK_DELETED || itself {
+            let before = self.networks.len();
+            self.networks.retain(|n| n.guid != *guid);
+            return self.networks.len() != before;
+        }
+        let known = self.known_nodes().remove(&node);
+        let self_id = self.self_id;
+        let Some(net) = self.networks.iter_mut().find(|n| n.guid == *guid) else { return false };
+        let at = net.nodes.iter().position(|n| n.id == node);
+        match (kind, at) {
+            (change::NODE_REMOVED, Some(i)) => {
+                net.nodes.remove(i);
             }
-            *slot = net;
-        } else {
-            self.networks.push(net);
+            (change::NODE_ADDED, None) if node != 0 => {
+                let mut new = known.unwrap_or_else(|| parse_node_detail(fields));
+                new.role = find_u32(fields, tag::ROLE);
+                net.nodes.push(new);
+            }
+            (change::ROLE, _) => {
+                let Some(role) = find_u32(fields, tag::ROLE) else { return false };
+                if node == self_id {
+                    net.self_role = Some(role);
+                }
+                if let Some(i) = at {
+                    net.nodes[i].role = Some(role);
+                }
+            }
+            // A network record (`1329`) went in with the networks.
+            _ => return false,
         }
         true
     }
 
-    /// Marks an applicant as a member right after approving it, so the UI does
-    /// not keep showing it as pending until the next full state.
-    pub fn mark_approved(&mut self, net: [u8; 16], node: u64) -> bool {
-        let Some(n) = self
-            .networks
-            .iter_mut()
-            .find(|n| n.guid == net)
-            .and_then(|n| n.nodes.iter_mut().find(|x| x.id == node))
-        else {
-            return false;
+    /// Inserts a network or replaces the one with the same GUID. What the new
+    /// record leaves out stays as it was.
+    fn upsert_network(&mut self, mut net: Network) -> bool {
+        self.stale = true;
+        let Some(slot) = self.networks.iter_mut().find(|n| n.guid == net.guid) else {
+            self.networks.push(net);
+            return true;
         };
-        let changed = n.role != Some(role::MEMBER);
-        n.role = Some(role::MEMBER);
+        if net.nodes.is_empty() {
+            net.nodes = slot.nodes.clone();
+        }
+        if !net.has_prop_a && slot.has_prop_a {
+            net.allow_without_password = slot.allow_without_password;
+            net.has_prop_a = true;
+        }
+        if !net.has_prop_c && slot.has_prop_c {
+            net.block_new_members = slot.block_new_members;
+            net.has_prop_c = true;
+        }
+        net.self_role = net.self_role.or(slot.self_role);
+        net.chat = net.chat.or(slot.chat);
+        let changed = *slot != net;
+        *slot = net;
         changed
     }
 
-    /// Atualiza manualmente as propriedades de uma rede conhecida (ex: após salvar
-    /// no modal de propriedades ou a partir do cache de configurações).
+    /// Shows a role right after the service accepted it.
+    pub fn set_role(&mut self, net: [u8; 16], node: u64, role: u32) {
+        let net = self.networks.iter_mut().find(|n| n.guid == net);
+        if let Some(n) = net.and_then(|n| n.nodes.iter_mut().find(|x| x.id == node)) {
+            n.role = Some(role);
+        }
+    }
+
+    pub fn remove_node(&mut self, net: [u8; 16], node: u64) {
+        if let Some(net) = self.networks.iter_mut().find(|n| n.guid == net) {
+            net.nodes.retain(|n| n.id != node);
+        }
+    }
+
+    pub fn set_disabled(&mut self, net: [u8; 16], disabled: bool) {
+        if let Some(net) = self.networks.iter_mut().find(|n| n.guid == net) {
+            net.disabled = disabled;
+        }
+    }
+
+    /// Shows new properties right after they were sent.
     pub fn update_network_props(
         &mut self,
         guid: [u8; 16],
@@ -260,21 +421,6 @@ impl State {
         }
         false
     }
-
-    fn set_node_rtt(&mut self, node_id: u64, ms: u32) -> bool {
-        for net in &mut self.networks {
-            if let Some(node) = net.nodes.iter_mut().find(|n| n.id == node_id) {
-                let online = ms > 0;
-                if node.rtt_ms == Some(ms) && node.online == online {
-                    return false;
-                }
-                node.rtt_ms = Some(ms);
-                node.online = online;
-                return true;
-            }
-        }
-        false
-    }
 }
 
 /// Builds the full state from an event-34 body.
@@ -285,34 +431,36 @@ impl State {
 /// node id). Networks are matched by GUID + name. The function gathers a node
 /// detail map, then fills each network's membership with those details.
 fn parse_full_state(attrs: &[Attr]) -> State {
-    let mut details = std::collections::HashMap::new();
+    let mut details = HashMap::new();
     collect_node_details(attrs, &mut details);
 
-    let mut networks = Vec::new();
-    collect_networks(attrs, &details, &mut networks);
+    // This machine is the one container carrying a power flag.
+    let mut state = State::default();
+    find_self(attrs, &mut state);
+    collect_networks(attrs, &details, state.self_id, &mut state.networks);
+    state
+}
 
-    // Self alias/power/connect-state live on the self node, the one container
-    // carrying a power flag.
-    let mut self_fields = SelfFields::default();
-    find_self(attrs, &mut self_fields);
+/// The latency inside the channel record, when it has one.
+fn channel_rtt(attrs: &[Attr]) -> Option<u32> {
+    let Some(Value::Container(channel)) = value_of(attrs, tag::CHANNEL) else { return None };
+    find_u32(channel, tag::CHANNEL_RTT).or(find_u32(channel, tag::LATENCY)).filter(|ms| *ms > 0)
+}
 
-    State {
-        networks,
-        self_alias: self_fields.alias,
-        power: self_fields.power,
-        connect_state: self_fields.connect_state,
+fn is_online(attrs: &[Attr]) -> bool {
+    find_u32(attrs, tag::NODE_FLAGS).is_some_and(|flags| flags & 1 != 0)
+}
+
+/// The first `0305` is the IPv4 address; a later one repeats it as IPv6.
+fn ipv4(attrs: &[Attr]) -> Option<Ipv4Addr> {
+    match value_of(attrs, tag::ADDR) {
+        Some(Value::U32(v)) => Some(Ipv4Addr::from(*v)),
+        _ => None,
     }
 }
 
-#[derive(Default)]
-struct SelfFields {
-    alias: String,
-    power: Option<bool>,
-    connect_state: Option<u32>,
-}
-
 /// Collects node-detail records: any container with both a node id and an alias.
-fn collect_node_details(attrs: &[Attr], out: &mut std::collections::HashMap<u64, Node>) {
+fn collect_node_details(attrs: &[Attr], out: &mut HashMap<u64, Node>) {
     for a in attrs {
         let Value::Container(children) = &a.value else {
             continue;
@@ -332,17 +480,11 @@ fn parse_node_detail(children: &[Attr]) -> Node {
         node.id = *id;
     }
     node.alias = find_str(children, tag::ALIAS).unwrap_or_default();
-    node.rtt_ms = find_u32(children, tag::RTT);
+    node.rtt_ms = channel_rtt(children);
     node.version = find_str(children, tag::VERSION);
-    // The first 0x305 is the IPv4 address as a u32; a later 0x305 repeats it as
-    // IPv6, which we ignore here.
-    if let Some(Value::U32(v)) = value_of(children, tag::ADDR) {
-        node.ipv4 = Some(Ipv4Addr::from(*v));
-    }
-    // Um nó só é considerado online se possuir um canal de comunicação ativo
-    // (tag CHANNEL 0x1266) ou uma latência medida maior que zero. Nós offline
-    // vêm sem canal e com rtt zerado/ausente.
-    node.online = has_tag(children, tag::CHANNEL) || node.rtt_ms.map_or(false, |ms| ms > 0);
+    node.ipv4 = ipv4(children);
+    node.reachable = is_online(children);
+    node.connected = has_tag(children, tag::CHANNEL);
     node
 }
 
@@ -350,7 +492,8 @@ fn parse_node_detail(children: &[Attr]) -> Node {
 /// resolving each membership id against the node-detail map.
 fn collect_networks(
     attrs: &[Attr],
-    details: &std::collections::HashMap<u64, Node>,
+    details: &HashMap<u64, Node>,
+    self_id: u64,
     out: &mut Vec<Network>,
 ) {
     for a in attrs {
@@ -358,24 +501,32 @@ fn collect_networks(
             continue;
         };
         if has_tag(children, tag::NET_GUID) && has_tag(children, tag::NET_NAME) {
-            out.push(parse_network(children, details));
+            out.push(Network { self_id, ..parse_network(children, details) });
         } else {
-            collect_networks(children, details, out);
+            collect_networks(children, details, self_id, out);
         }
     }
 }
 
-fn parse_network(children: &[Attr], details: &std::collections::HashMap<u64, Node>) -> Network {
+fn parse_network(children: &[Attr], details: &HashMap<u64, Node>) -> Network {
     let mut net = Network::default();
     if let Some(Value::Guid(g)) = value_of(children, tag::NET_GUID) {
         net.guid = *g;
     }
     net.name = find_str(children, tag::NET_NAME).unwrap_or_default();
-    net.members = find_u32(children, tag::MEMBER_COUNT).unwrap_or(0);
-    net.has_prop_a = has_tag(children, tag::NET_PROP_A);
-    net.allow_without_password = find_bool(children, tag::NET_PROP_A).unwrap_or(false);
-    net.has_prop_c = has_tag(children, tag::NET_PROP_C);
-    net.block_new_members = find_bool(children, tag::NET_PROP_C).unwrap_or(false);
+    // Radmin's window reads the loose flags only when this one is missing or 0.
+    let flags = find_u32(children, tag::NET_FLAGS).filter(|flags| *flags != 0);
+    let prop = |bit, loose| match flags {
+        Some(flags) => Some(flags & bit != 0),
+        None => find_bool(children, loose).or(has_tag(children, tag::NET_FLAGS).then_some(false)),
+    };
+    let allow = prop(net_flag::ALLOW_WITHOUT_PASSWORD, tag::NET_PROP_A);
+    let block = prop(net_flag::BLOCK_NEW_MEMBERS, tag::NET_PROP_C);
+    (net.has_prop_a, net.allow_without_password) = (allow.is_some(), allow.unwrap_or(false));
+    (net.has_prop_c, net.block_new_members) = (block.is_some(), block.unwrap_or(false));
+    let flags = flags.unwrap_or(0);
+    net.disabled = flags & net_flag::DISABLED != 0;
+    net.chat = find_u64(children, tag::CHAT).filter(|id| *id != 0 && flags & net_flag::NO_CHAT == 0);
     net.self_role = find_u32(children, tag::ROLE);
     for a in children {
         if a.tag != tag::MEMBER_REF {
@@ -396,15 +547,16 @@ fn parse_network(children: &[Attr], details: &std::collections::HashMap<u64, Nod
     net
 }
 
-/// Finds the self node — the one container carrying a power flag — and reads its
-/// alias, power and connect state.
-fn find_self(attrs: &[Attr], out: &mut SelfFields) {
+/// Finds the self node, the one container carrying a power flag, and reads its
+/// id, alias, power and connect state.
+fn find_self(attrs: &[Attr], out: &mut State) {
     for a in attrs {
         let Value::Container(children) = &a.value else {
             continue;
         };
         if has_tag(children, tag::POWER) {
-            out.alias = find_str(children, tag::ALIAS).unwrap_or_default();
+            out.self_id = find_u64(children, tag::NODE_ID).unwrap_or_default();
+            out.self_alias = find_str(children, tag::ALIAS).unwrap_or_default();
             if let Some(Value::Bool(b)) = value_of(children, tag::POWER) {
                 out.power = Some(*b);
             }
@@ -468,8 +620,8 @@ mod tests {
                 Attr::str(tag::ALIAS, "DESKTOP-EXAMPLE"),
                 Attr::str(tag::VERSION, "2.1.1"),
                 Attr::new(tag::ADDR, Value::U32(u32::from(Ipv4Addr::new(26, 1, 2, 3)))),
-                Attr::u32(tag::RTT, 75),
-                Attr::container(tag::CHANNEL, vec![]),
+                Attr::u32(tag::NODE_FLAGS, 1),
+                Attr::container(tag::CHANNEL, vec![Attr::u32(tag::CHANNEL_RTT, 75)]),
             ],
         );
         let network = Attr::container(
@@ -477,10 +629,9 @@ mod tests {
             vec![
                 Attr::guid(tag::NET_GUID, [0x33; 16]),
                 Attr::u32(0x030a, 2),
-                Attr::u32(tag::MEMBER_COUNT, 1),
+                Attr::u32(tag::NET_FLAGS, net_flag::ALLOW_WITHOUT_PASSWORD),
+                Attr::new(tag::CHAT, Value::U64(900)),
                 Attr::str(tag::NET_NAME, "Friends"),
-                Attr::bool(tag::NET_PROP_A, true),
-                Attr::bool(tag::NET_PROP_C, false),
                 member_ref(1),
                 member_ref(10),
             ],
@@ -516,7 +667,8 @@ mod tests {
         assert_eq!(st.networks.len(), 1);
         let net = &st.networks[0];
         assert_eq!(net.name, "Friends");
-        assert_eq!(net.members, 1);
+        assert!(!net.disabled);
+        assert_eq!(net.chat, Some(900));
         assert_eq!(net.allow_without_password, true);
         assert_eq!(net.block_new_members, false);
         assert_eq!(net.nodes.len(), 2);
@@ -530,7 +682,7 @@ mod tests {
         assert_eq!(peer.ipv4, Some(Ipv4Addr::new(26, 1, 2, 3)));
         assert_eq!(peer.version.as_deref(), Some("2.1.1"));
         assert_eq!(peer.rtt_ms, Some(75));
-        assert!(peer.online);
+        assert!(peer.online());
         assert_eq!(peer.role, Some(1));
         assert!(!peer.is_applicant());
         assert_eq!(net.self_role, Some(2));
@@ -583,6 +735,96 @@ mod tests {
         assert!(!st.apply(&full_state_event()));
     }
 
+    fn two_networks() -> State {
+        let mut st = State::default();
+        st.apply(&full_state_event());
+        let mut other = st.networks[0].clone();
+        other.guid = [0x44; 16];
+        st.networks.push(other);
+        st.stale = false;
+        st
+    }
+
+    fn about(ev: u32, node: u64) -> Vec<Attr> {
+        vec![Attr::u32(tag::EVENT, ev), Attr::new(tag::NODE_ID, Value::U64(node))]
+    }
+
+    fn changes(records: Vec<Attr>) -> Vec<Attr> {
+        vec![Attr::u32(tag::EVENT, event::NETWORKS_CHANGED), Attr::container(tag::CHANGES, records)]
+    }
+
+    #[test]
+    fn a_friend_leaves_and_comes_back_in_every_network() {
+        let mut st = two_networks();
+        let online = |st: &State| st.networks.iter().map(|n| n.nodes[1].online()).collect::<Vec<_>>();
+        // The tunnel breaks first; the servers notice later.
+        assert!(st.apply(&about(event::NODE_DISCONNECTED, 10)));
+        assert_eq!(st.networks[1].nodes[1].rtt_ms, None);
+        assert_eq!(online(&st), [true, true]);
+        let flags = |v| changes(vec![Attr::container(change::ONLINE, vec![Attr::new(tag::NODE_ID, Value::U64(10)), Attr::u32(tag::NODE_FLAGS, v)])]);
+        // Other bits say other things.
+        assert!(st.apply(&flags(0x0e)));
+        assert_eq!(online(&st), [false, false]);
+        let mut back = about(event::NODE_CHANNEL_CHANGED, 10);
+        back.push(Attr::container(tag::CHANNEL, vec![Attr::u32(tag::CHANNEL_RTT, 40)]));
+        assert!(st.apply(&back));
+        assert_eq!(online(&st), [true, true]);
+        assert_eq!(st.networks[1].nodes[1].rtt_ms, Some(40));
+        assert!(!st.stale);
+        // Somebody unknown: only a full state can tell who.
+        st.apply(&about(event::NODE_CONNECTED, 77));
+        assert!(st.stale);
+    }
+
+    #[test]
+    fn members_come_and_go() {
+        let guid = Attr::guid(tag::NET_GUID, [0x33; 16]);
+        let id = |n| Attr::new(tag::NODE_ID, Value::U64(n));
+        let mut st = two_networks();
+        let added = vec![guid.clone(), id(11), Attr::str(tag::ALIAS, "NEW"), Attr::u32(tag::ROLE, role::APPLICANT)];
+        assert!(st.apply(&changes(vec![Attr::container(change::NODE_ADDED, added)])));
+        assert!(st.networks[0].nodes[2].is_applicant() && st.networks[0].nodes[2].alias == "NEW");
+        let admin = vec![guid.clone(), id(11), id(1), Attr::u32(tag::ROLE, role::ADMIN)];
+        assert!(st.apply(&changes(vec![Attr::container(change::ROLE, admin)])));
+        assert!(!st.networks[0].is_last_admin());
+        assert!(st.apply(&changes(vec![Attr::container(change::NODE_REMOVED, vec![guid.clone(), id(10), id(1)])])));
+        assert_eq!(st.networks[0].nodes.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 11]);
+        assert_eq!(st.networks[1].nodes.len(), 2);
+        assert!(st.stale);
+        // Out goes this machine, and the network with it.
+        assert!(st.apply(&changes(vec![Attr::container(change::NODE_REMOVED, vec![guid, id(1), id(11)])])));
+        assert_eq!(st.networks.len(), 1);
+    }
+
+    #[test]
+    fn a_new_full_state_keeps_the_last_latency() {
+        let mut st = State::default();
+        st.apply(&full_state_event());
+        let mut again = full_state_event();
+        fn forget(attrs: &mut [Attr]) {
+            for a in attrs {
+                if let Value::Container(ch) = &mut a.value {
+                    ch.retain(|c| c.tag != tag::CHANNEL_RTT);
+                    forget(ch);
+                }
+            }
+        }
+        forget(&mut again);
+        assert!(!st.apply(&again));
+        assert_eq!(st.networks[0].nodes[1].rtt_ms, Some(75));
+    }
+
+    #[test]
+    fn network_flags_win_over_the_loose_ones() {
+        let read = |extra: Vec<Attr>| parse_network(&extra, &HashMap::new());
+        let chat = Attr::new(tag::CHAT, Value::U64(5));
+        let net = read(vec![Attr::u32(tag::NET_FLAGS, 0x32), Attr::bool(tag::NET_PROP_A, true), chat.clone()]);
+        assert!(net.disabled && net.block_new_members && !net.allow_without_password && net.chat.is_none());
+        let net = read(vec![Attr::u32(tag::NET_FLAGS, 0), Attr::bool(tag::NET_PROP_A, true), chat]);
+        assert!(!net.disabled && net.allow_without_password && net.has_prop_c && net.chat == Some(5));
+        assert!(!read(vec![]).has_prop_a);
+    }
+
     #[test]
     fn networks_changed_delta_preserves_existing_nodes_and_props() {
         let mut st = State::default();
@@ -590,7 +832,7 @@ mod tests {
         assert_eq!(st.networks[0].nodes.len(), 2);
         assert_eq!(st.networks[0].allow_without_password, true);
 
-        // Simula evento 7 NETWORKS_CHANGED com atributos da rede atualizados mas SEM MEMBER_REF
+        // A network record without its members.
         let net_delta = Attr::container(
             0x1329,
             vec![
@@ -604,9 +846,7 @@ mod tests {
         ];
 
         assert!(st.apply(&delta_event));
-        // O nome atualizou
         assert_eq!(st.networks[0].name, "Renamed network");
-        // Os nós existentes e as propriedades foram preservados
         assert_eq!(st.networks[0].nodes.len(), 2);
         assert_eq!(st.networks[0].allow_without_password, true);
     }

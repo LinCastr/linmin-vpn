@@ -88,10 +88,12 @@ fn a_fresh_supervisor_reports_off_and_a_missing_runtime() {
 #[test]
 fn network_commands_need_a_connection() {
     let s = Supervisor::start("offline");
-    let join = Request::JoinNetwork { name: "room".into(), password: "secret".into() };
+    let join = Request::JoinNetwork { name: "room".into(), password: "secret".into(), public: false };
     assert_eq!(fault(s.call(&join)), FaultCode::NotConnected);
     let leave = Request::LeaveNetwork { id: NetworkId([1; 16]) };
     assert_eq!(fault(s.call(&leave)), FaultCode::NotConnected);
+    let chat = Request::Chat { with: linmin_ipc::ChatWith::Node(1) };
+    assert_eq!(fault(s.call(&chat)), FaultCode::NotConnected);
 }
 
 #[test]

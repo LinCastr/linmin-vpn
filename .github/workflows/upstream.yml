@@ -1,0 +1,93 @@
+# Radmin updates itself on users' machines, and its old installers may go away.
+# Once a week this looks for both, tries the new version with the Wine tests
+# (offline: nothing registers with Radmin) and opens an issue with the result.
+name: Upstream
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: upstream
+
+jobs:
+  find:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+      installer: ${{ steps.find.outputs.installer }}
+      newer: ${{ steps.find.outputs.newer }}
+      dead: ${{ steps.find.outputs.dead }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: find
+        run: packaging/check-upstream.sh find | tee -a "$GITHUB_OUTPUT"
+
+  try:
+    needs: find
+    if: needs.find.outputs.newer == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bubblewrap dbus-daemon gcc-mingw-w64-i686-win32 iproute2 iptables \
+            libfontconfig1-dev libxkbcommon-dev nftables pkg-config
+      - name: Install the pinned Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Try the new version
+        run: packaging/check-upstream.sh try "$RUNNER_TEMP/upstream"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime.lock
+          path: ${{ runner.temp }}/upstream/runtime.lock
+
+  report:
+    needs: [find, try]
+    if: always() && (needs.find.result == 'failure' || needs.find.outputs.dead != '' || needs.find.outputs.newer == 'true')
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, once for each version and result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.find.outputs.version }}
+          INSTALLER: ${{ needs.find.outputs.installer }}
+          DEAD: ${{ needs.find.outputs.dead }}
+          FOUND: ${{ needs.find.result }}
+          TRIED: ${{ needs.try.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          report() {
+            if gh issue list --state all --limit 500 --json title --jq '.[].title' | grep -Fxq "$1"; then
+              echo "already reported: $1"
+            else
+              gh issue create --title "$1" --body "$2"$'\n\n'"$RUN"
+            fi
+          }
+          if [ "$FOUND" = failure ]; then
+            report "The upstream check cannot find Radmin's versions" \
+              "Its website or the runtime's releases changed; see packaging/check-upstream.sh."
+            exit
+          fi
+          if [ -n "$DEAD" ]; then
+            report "New installations fail: a pinned download is gone" "Not available: $DEAD"
+          fi
+          name="${INSTALLER##*/}, runtime $VERSION"
+          case $TRIED in
+            success) report "Upstream update works: $name" \
+              "The Wine tests pass with it. The run has the runtime.lock that pins it; try it with a Windows peer before a release." ;;
+            failure | cancelled) report "Upstream update FAILS: $name" \
+              "The Wine tests fail with it. Radmin updates itself, so users may meet this version soon." ;;
+          esac

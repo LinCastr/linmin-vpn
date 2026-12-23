@@ -75,15 +75,19 @@ in a 0700 directory and the peer's uid is checked as well.
 | `install_runtime` | fetch and verify the pinned runtime | at once; progress is in the snapshot |
 | `create_network`, `join_network` | Radmin commands 2 and 3 | after the service replies (15 s limit) |
 | `update_network`, `leave_network`, `delete_network`, `approve_join`, `rename` | commands 14, 5, 15, 10, 18 | once written to the pipe |
-| `open_radmin_window` | runs `RvRvpnGui.exe` and stands the native client down | |
+| `kick_member`, `set_admin`, `set_network_enabled` | commands 6, 16 and 17, 8 | after the service replies |
+| `public_networks` | command 19 | names and member counts |
+| `chat`, `send_chat` | command 29, the messages of a network or a person; reading marks them as read ([PROTOCOL.md](../PROTOCOL.md)) | the messages |
+| `open_radmin_window` | runs `RvRvpnGui.exe` and stands the native client down; refused when Radmin's own update took that program away, which it does under Wine | |
 | `shutdown` | exit, refused while the VPN is on | |
 
 ## Radmin pipe
 
 - One GUI client at a time. The supervisor either holds the pipe or lends it to
   Radmin's own window, never both.
-- The full state (event 34) comes only right after a client connects, so the
-  supervisor reconnects every 20 s, or after 4 s if the list came empty.
+- The full state (event 34) comes only right after a client connects. Events keep
+  it current; the supervisor also reconnects every 20 s, after 4 s if the list came
+  empty, and after 2 s when an event says that something changed but not what.
 - `UpdateVisibleNodes` (command 20) goes out every 3 s, as the original does.
 
 ## Authentication

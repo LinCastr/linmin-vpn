@@ -4,7 +4,10 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use linmin_ipc::{self as ipc, Display, Extra, Fault, FaultCode, Finding, Health, Log, Phase, Request, Response, Runtime, Snapshot, Step};
+use linmin_ipc::{
+    self as ipc, ChatWith, Display, Extra, Fault, FaultCode, Finding, Health, Log, Message, Phase, PublicNetwork, Request,
+    Response, Runtime, Snapshot, Step,
+};
 
 use crate::{setup, tr};
 
@@ -52,6 +55,20 @@ pub fn fetch() -> Result<Snapshot, Fault> {
 
 pub fn send(req: &Request) -> Result<(), Fault> {
     ipc::call(req).map(|_| ())
+}
+
+pub fn chat(with: ChatWith) -> Result<Vec<Message>, Fault> {
+    match ipc::call(&Request::Chat { with })? {
+        Response::Chat(messages) => Ok(messages),
+        other => Err(Fault::new(FaultCode::Internal, format!("unexpected answer: {other:?}"))),
+    }
+}
+
+pub fn public_networks(filter: String) -> Result<Vec<PublicNetwork>, Fault> {
+    match ipc::call(&Request::PublicNetworks { filter })? {
+        Response::PublicNetworks(found) => Ok(found),
+        other => Err(Fault::new(FaultCode::Internal, format!("unexpected answer: {other:?}"))),
+    }
 }
 
 /// Moves the Radmin installation aside, or back. Deleting an old one may take a while.
@@ -260,6 +277,10 @@ pub fn describe(f: &Fault) -> String {
             "This Radmin version is not supported: {m}",
             "Esta versão do Radmin não é compatível: {m}"
         ),
+        FaultCode::WindowMissing => tr!(
+            "Radmin removed its own window when it updated itself. The VPN does not need it.",
+            "O Radmin apagou a própria janela ao se atualizar. A VPN não precisa dela."
+        ),
         FaultCode::BadRequest | FaultCode::Internal => m.clone(),
     }
 }
@@ -348,6 +369,10 @@ fn service_error(code: u32) -> String {
         1024 => tr!(
             "Virtual network limit has been reached",
             "Limite de redes virtuais atingido"
+        ),
+        1035 => tr!(
+            "You are sending messages too fast",
+            "Você está enviando mensagens rápido demais"
         ),
         _ => tr!("Service returned error {code}", "O serviço retornou o erro {code}"),
     }
