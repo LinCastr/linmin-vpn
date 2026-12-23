@@ -59,22 +59,24 @@ struct NetInfo {
     peers: [PeerInfo],
 }
 
+// The window is a mid grey. The list lies in a darker panel, and what is above
+// the window (cards, menus, buttons) is lighter. Same values as `theme.rs`.
 export global Theme {
-    in-out property <color> bg: #121418;
-    in-out property <color> sidebar: #0d0f12;
-    in-out property <color> surface: #181b20;
-    in-out property <color> raised: #1d2026;
-    in-out property <color> hover: #1e2228;
-    in-out property <color> line: #24282f;
-    in-out property <color> text: #e4e6ea;
-    in-out property <color> dim: #8a919b;
-    in-out property <color> faint: #5c636d;
-    in-out property <color> accent: #4d8eff;
-    in-out property <color> on-accent: #ffffff;
-    in-out property <color> warn: #e0b04a;
-    in-out property <color> error: #e5534b;
+    in-out property <color> bg: #35373b;
+    in-out property <color> sidebar: #2a2c30;
+    in-out property <color> surface: #404349;
+    in-out property <color> raised: #4a4e56;
+    in-out property <color> hover: #555a63;
+    in-out property <color> line: #565a62;
+    in-out property <color> text: #f2f3f5;
+    in-out property <color> dim: #cbcfd6;
+    in-out property <color> faint: #b2b8c1;
+    in-out property <color> accent: #80b4ff;
+    in-out property <color> on-accent: #10151d;
+    in-out property <color> warn: #f0c060;
+    in-out property <color> error: #ff8a80;
     // Online signal; semantic like warn/error, so it keeps its hue on wallust.
-    in-out property <color> ok: #27c93f;
+    in-out property <color> ok: #4cd964;
 }
 
 // 4 barrinhas de sinal (Theme.ok) para nós online
@@ -828,9 +830,9 @@ export component AppWindow inherits Window {
             if !root.show-page: Rectangle {
                 height: 20px;
                 border-radius: 10px;
-                background: root.update-available ? (upd-ta.has-hover ? #22c55e28 : #22c55e14) : (upd-ta.has-hover ? Theme.raised : transparent);
+                background: root.update-available ? Theme.ok.with-alpha(upd-ta.has-hover ? 0.2 : 0.1) : (upd-ta.has-hover ? Theme.raised : transparent);
                 border-width: 1px;
-                border-color: root.update-available ? #22c55e70 : (upd-ta.has-hover ? Theme.line : transparent);
+                border-color: root.update-available ? Theme.ok.with-alpha(0.5) : (upd-ta.has-hover ? Theme.line : transparent);
                 HorizontalLayout {
                     padding-left: 7px;
                     padding-right: 7px;
@@ -1013,7 +1015,8 @@ export component AppWindow inherits Window {
                 // Lista de Redes com fundo para clique direito vazio
                 Rectangle {
                     vertical-stretch: 1;
-                    background: transparent;
+                    background: Theme.sidebar;
+                    border-radius: 6px;
 
                     // Clique direito na área vazia da lista abre menu de criar/entrar
                     empty-ta := TouchArea {
@@ -1084,7 +1087,10 @@ export component AppWindow inherits Window {
                     }
 
                     if root.networks.length > 0: ScrollView {
-                        vertical-stretch: 1;
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height - 8px;
                         VerticalLayout {
                             spacing: 6px;
                             for net in root.networks: VerticalLayout {
@@ -1381,10 +1387,8 @@ export component AppWindow inherits Window {
             Text { text: root.chat-name; color: Theme.dim; font-size: 12px; overflow: elide; }
             Rectangle {
                 vertical-stretch: 1;
-                background: Theme.surface;
+                background: Theme.sidebar;
                 border-radius: 6px;
-                border-width: 1px;
-                border-color: Theme.line;
                 if root.chat-lines.length == 0: Text {
                     width: parent.width - 32px;
                     text: root.chat-note;
