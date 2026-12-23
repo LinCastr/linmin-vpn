@@ -1,8 +1,19 @@
 /target
+
+# Notes and settings of AI coding agents
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+/PROJETO.md
 /RESUMO.md
-/.serena
 /HANDOFF.md
 /.claude
+/.codex
+/.cursor
+/.gemini
+/.serena
+
 spy.log
 spy.txt
 /extracted_icon_raw.bin
