@@ -56,8 +56,12 @@ install -m 0755 "${new}/bin/linmin-vpn" "${bin_dir}/linmin-vpn"
 install -m 0644 "${new}/share/icons/hicolor/256x256/apps/linmin-vpn.png" "$icon_dir/"
 install -m 0644 "${new}/share/applications/linmin-vpn.desktop" "$app_dir/"
 sed -i "s|^Exec=.*|Exec=${bin_dir}/linmin-vpn|" "${app_dir}/linmin-vpn.desktop"
-command -v update-desktop-database >/dev/null && update-desktop-database "$app_dir" 2>/dev/null || true
-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "${icon_dir%/256x256/apps}" 2>/dev/null || true
+if command -v update-desktop-database >/dev/null; then
+  update-desktop-database "$app_dir" 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null; then
+  gtk-update-icon-cache -q "${icon_dir%/256x256/apps}" 2>/dev/null || true
+fi
 
 # Runtime dependencies are only reported, never installed behind your back.
 missing=()
