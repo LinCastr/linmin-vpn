@@ -10,6 +10,7 @@ Start with `linmin-vpn check`, or System → Check connection. It names most pro
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Friends see you, but not your game | firewall, or the game listens elsewhere | Settings → Network → "Open the firewall for games". Then have them join by your 26.x address |
+| "Friends cannot reach" names your game in the check | it listens on `127.0.0.1` or on the home network's address only | set its server address to `0.0.0.0`, or leave it empty |
 | The game does not show up in the LAN list | it announces itself by broadcast on another interface | Settings → Network → "Send LAN searches to the VPN", or join by address |
 | Joining works, then freezes when loading | large packets get lost on the way | "Fix for now" in the connection check lowers the MTU |
 | High ping, "through Radmin's servers" | both routers block direct connections | turn on UPnP in one of the two routers |

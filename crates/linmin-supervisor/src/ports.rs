@@ -1,12 +1,15 @@
-//! Which ports the Radmin service listens on.
+//! Who listens where: the ports of the Radmin service, and the programs that
+//! peers cannot reach.
 //!
 //! Wine keeps every socket in `wineserver`, so its descriptors matched against
-//! the kernel's socket tables give the answer, without asking Radmin.
+//! the kernel's socket tables give Radmin's ports, without asking Radmin.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
+
+use linmin_ipc::Listener;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Protocol {
@@ -26,12 +29,84 @@ impl Protocol {
 /// Ports peers could reach Radmin on, sorted.
 pub fn of_radmin(prefix: &Path) -> Vec<(Protocol, u16)> {
     let inodes = sockets_of_wineserver(prefix);
-    let read = |name: &str| fs::read_to_string(format!("/proc/net/{name}")).unwrap_or_default();
-    let mut ports = parse(&read("tcp"), Protocol::Tcp, &inodes);
-    ports.extend(parse(&read("udp"), Protocol::Udp, &inodes));
+    let mut ports = radmins(&table("tcp"), Protocol::Tcp, &inodes);
+    ports.extend(radmins(&table("udp"), Protocol::Udp, &inodes));
     ports.sort();
     ports.dedup();
     ports
+}
+
+/// The user's programs that wait for connections on an address that peers cannot
+/// use: this machine's own (`127.0.0.1`) or the one on the local network.
+pub fn out_of_reach(prefix: &Path) -> Vec<Listener> {
+    let mut owners: HashMap<u64, i32> = HashMap::new();
+    for pid in processes().filter(|&pid| !serves(pid, prefix)) {
+        for inode in sockets(pid) {
+            // Of a game under Wine or Proton both the game and `wineserver`
+            // hold the socket; the game's name says more.
+            let owner = owners.entry(inode).or_insert(pid);
+            if name(*owner) == "wineserver" {
+                *owner = pid;
+            }
+        }
+    }
+    let waiting: Vec<(Listener, bool)> =
+        [("tcp", Protocol::Tcp), ("tcp6", Protocol::Tcp), ("udp", Protocol::Udp), ("udp6", Protocol::Udp)]
+            .into_iter()
+            .flat_map(|(file, protocol)| parse(&table(file), protocol))
+            .filter_map(|s| {
+                let program = name(*owners.get(&s.inode)?);
+                let reachable = reachable(s.address);
+                Some((Listener { program, port: s.port, address: s.address }, reachable))
+            })
+            .collect();
+    only_unreachable(waiting, &random_ports())
+}
+
+fn only_unreachable(waiting: Vec<(Listener, bool)>, random: &std::ops::RangeInclusive<u16>) -> Vec<Listener> {
+    let elsewhere: HashSet<(String, u16)> =
+        waiting.iter().filter(|(_, reachable)| *reachable).map(|(l, _)| (l.program.clone(), l.port)).collect();
+    let mut found: Vec<Listener> = waiting
+        .into_iter()
+        .filter(|(l, reachable)| {
+            // Ports below 1024 stay closed to peers anyway. A port the system
+            // picked is how programs talk to themselves; nobody could join there.
+            !reachable
+                && l.port >= 1024
+                && !random.contains(&l.port)
+                && !l.address.is_multicast()
+                && !elsewhere.contains(&(l.program.clone(), l.port))
+        })
+        .map(|(l, _)| l)
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Whether a peer's packet can arrive at a socket bound to this address.
+fn reachable(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(ip) => ip.is_unspecified() || ip.octets()[0] == 26,
+        // Also takes IPv4, unless a program asks otherwise. Radmin's own IPv6
+        // addresses are private ones.
+        IpAddr::V6(ip) => ip.is_unspecified() || ip.is_unique_local(),
+    }
+}
+
+/// Where the kernel takes a port from when a program does not name one.
+fn random_ports() -> std::ops::RangeInclusive<u16> {
+    let text = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap_or_default();
+    let mut ends = text.split_whitespace().filter_map(|n| n.parse().ok());
+    ends.next().unwrap_or(32768)..=ends.next().unwrap_or(60999)
+}
+
+fn table(name: &str) -> String {
+    fs::read_to_string(format!("/proc/net/{name}")).unwrap_or_default()
+}
+
+fn name(pid: i32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
 }
 
 pub fn processes() -> impl Iterator<Item = i32> {
@@ -40,32 +115,38 @@ pub fn processes() -> impl Iterator<Item = i32> {
 
 /// The `wineserver` processes that serve this prefix.
 pub fn wineservers(prefix: &Path) -> Vec<i32> {
+    processes().filter(|&pid| name(pid) == "wineserver" && serves(pid, prefix)).collect()
+}
+
+/// Whether a process runs in this prefix.
+fn serves(pid: i32, prefix: &Path) -> bool {
     let ours = format!("WINEPREFIX={}", prefix.display());
-    let is_ours = |pid: &i32| {
-        fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "wineserver")
-            && fs::read(format!("/proc/{pid}/environ"))
-                .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == ours.as_bytes()))
-    };
-    processes().filter(is_ours).collect()
+    fs::read(format!("/proc/{pid}/environ"))
+        .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == ours.as_bytes()))
 }
 
 fn sockets_of_wineserver(prefix: &Path) -> HashSet<u64> {
-    let mut inodes = HashSet::new();
-    for pid in wineservers(prefix) {
-        for fd in fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten() {
-            let inode: Option<u64> = fs::read_link(fd.path()).ok().and_then(|target| {
-                target.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
-            });
-            inodes.extend(inode);
-        }
-    }
-    inodes
+    wineservers(prefix).into_iter().flat_map(sockets).collect()
 }
 
-/// Reads a `/proc/net/{tcp,udp}` table. Only sockets that wait for others:
+/// The sockets a process holds, by inode. None if it is another user's.
+fn sockets(pid: i32) -> Vec<u64> {
+    let fds = fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten();
+    fds.filter_map(|fd| fs::read_link(fd.path()).ok()?.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok())
+        .collect()
+}
+
+/// A socket that waits for others.
+struct Waiting {
+    address: IpAddr,
+    port: u16,
+    inode: u64,
+}
+
+/// Reads a `/proc/net/{tcp,udp}{,6}` table. Only sockets that wait for others:
 /// listening for TCP, not connected for UDP.
-fn parse(table: &str, protocol: Protocol, inodes: &HashSet<u64>) -> Vec<(Protocol, u16)> {
-    let waiting = match protocol {
+fn parse(table: &str, protocol: Protocol) -> Vec<Waiting> {
+    let state = match protocol {
         Protocol::Tcp => "0A",
         Protocol::Udp => "07",
     };
@@ -75,13 +156,36 @@ fn parse(table: &str, protocol: Protocol, inodes: &HashSet<u64>) -> Vec<(Protoco
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
             let (address, port) = f.get(1)?.split_once(':')?;
-            let address = Ipv4Addr::from(u32::from_str_radix(address, 16).ok()?.to_le_bytes());
-            let port = u16::from_str_radix(port, 16).ok()?;
-            let inode: u64 = f.get(9)?.parse().ok()?;
-            // Not the ones only this machine or the VPN itself can reach.
-            let outside = !address.is_loopback() && address.octets()[0] != 26;
-            (f[3] == waiting && outside && port >= 1024 && inodes.contains(&inode)).then_some((protocol, port))
+            let waiting = Waiting {
+                address: parse_address(address)?,
+                port: u16::from_str_radix(port, 16).ok()?,
+                inode: f.get(9)?.parse().ok()?,
+            };
+            (f[3] == state).then_some(waiting)
         })
+        .collect()
+}
+
+/// Groups of 8 hex digits, each a word in the machine's byte order.
+fn parse_address(hex: &str) -> Option<IpAddr> {
+    let word = |i: usize| Some(u32::from_str_radix(hex.get(i * 8..(i + 1) * 8)?, 16).ok()?.to_ne_bytes());
+    if hex.len() == 8 {
+        return Some(Ipv4Addr::from(word(0)?).into());
+    }
+    let mut octets = [0; 16];
+    for (i, chunk) in octets.chunks_mut(4).enumerate() {
+        chunk.copy_from_slice(&word(i)?);
+    }
+    Some(Ipv6Addr::from(octets).to_canonical())
+}
+
+fn radmins(table: &str, protocol: Protocol, inodes: &HashSet<u64>) -> Vec<(Protocol, u16)> {
+    // Not the ones only this machine or the VPN itself can reach.
+    let outside = |ip: IpAddr| matches!(ip, IpAddr::V4(ip) if !ip.is_loopback() && ip.octets()[0] != 26);
+    parse(table, protocol)
+        .into_iter()
+        .filter(|s| outside(s.address) && s.port >= 1024 && inodes.contains(&s.inode))
+        .map(|s| (protocol, s.port))
         .collect()
 }
 
@@ -100,7 +204,59 @@ mod tests {
    5: 00000000:0087 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 15 1
 ";
         let inodes = (11..=15).collect();
-        assert_eq!(parse(table, Protocol::Tcp, &inodes), [(Protocol::Tcp, 50000)]);
+        assert_eq!(radmins(table, Protocol::Tcp, &inodes), [(Protocol::Tcp, 50000)]);
+    }
+
+    #[test]
+    fn reads_both_kinds_of_address() {
+        let ip = |hex: &str| parse_address(hex).unwrap().to_string();
+        assert_eq!(ip("0A01A8C0"), "192.168.1.10");
+        assert_eq!(ip("00000000000000000000000000000000"), "::");
+        assert_eq!(ip("00000000000000000000000001000000"), "::1");
+        assert_eq!(ip("0000000000000000FFFF00000100007F"), "127.0.0.1");
+        assert_eq!(parse_address("0100"), None);
+        assert_eq!(parse_address("0000000000000000"), None);
+    }
+
+    #[test]
+    fn only_programs_that_peers_cannot_reach_are_named() {
+        let waiting = |program: &str, port, address: &str| {
+            let address: IpAddr = address.parse().unwrap();
+            (Listener { program: program.into(), port, address }, reachable(address))
+        };
+        let all = vec![
+            waiting("java", 25565, "127.0.0.1"),
+            waiting("java", 25565, "::1"),
+            waiting("lan-only", 7777, "192.168.1.10"),
+            // Everywhere, or on the VPN.
+            waiting("terraria", 7777, "0.0.0.0"),
+            waiting("valheim", 2456, "::"),
+            waiting("zomboid", 16261, "26.1.2.3"),
+            // On this machine's address too, but not only there.
+            waiting("terraria", 7777, "127.0.0.1"),
+            // Not something to join.
+            waiting("editor", 40000, "127.0.0.1"),
+            waiting("cups", 631, "127.0.0.1"),
+            waiting("browser", 5353, "224.0.0.251"),
+        ];
+        let named: Vec<String> =
+            only_unreachable(all, &(32768..=60999)).iter().map(|l| format!("{} {}", l.program, l.address)).collect();
+        assert_eq!(named, ["java 127.0.0.1", "java ::1", "lan-only 192.168.1.10"]);
+    }
+
+    #[test]
+    fn finds_this_very_program() {
+        let random = random_ports();
+        let Some(socket) = (20000..random.start().to_owned())
+            .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+        else {
+            return;
+        };
+        let port = socket.local_addr().unwrap().port();
+        let found = |port| out_of_reach(Path::new("/nonexistent")).iter().any(|l| l.port == port);
+        assert!(found(port));
+        drop(socket);
+        assert!(!found(port));
     }
 
     /// Plays wineserver for the test below.

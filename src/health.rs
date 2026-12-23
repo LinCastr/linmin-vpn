@@ -1,6 +1,6 @@
 //! Words for the health check: one line per finding, and what to do about it.
 
-use linmin_ipc::{Channel, Extra, Fault, FaultCode, Finding, Health, Nat, PeerHealth, Runtime, Verdict};
+use linmin_ipc::{Channel, Extra, Fault, FaultCode, Finding, Health, Listener, Nat, PeerHealth, Runtime, Verdict};
 
 use crate::backend::describe;
 use crate::tr;
@@ -22,7 +22,7 @@ pub fn lines(health: &Health) -> Vec<Line> {
 
 pub fn summary(health: &Health) -> String {
     match health.verdict() {
-        Verdict::Good => tr!("Everything looks right.", "Está tudo certo."),
+        Verdict::Good | Verdict::Note => tr!("Everything looks right.", "Está tudo certo."),
         Verdict::Warning if health.findings.contains(&Finding::VpnOff) => {
             tr!("Turn the VPN on for the full check.", "Ligue a VPN para a verificação completa.")
         }
@@ -131,7 +131,39 @@ fn finding(f: &Finding) -> (String, String) {
             ),
         ),
         Finding::Nat(nat) => describe_nat(*nat),
+        Finding::OutOfReach(listeners) => {
+            let programs = programs(listeners);
+            (
+                tr!("Friends cannot reach: {programs}", "Amigos não alcançam: {programs}"),
+                tr!(
+                    "Normal for most programs. If your game is here, have it listen on all addresses (0.0.0.0).",
+                    "Normal para a maioria. Se o seu jogo está aqui, faça ele escutar em todos os endereços (0.0.0.0)."
+                ),
+            )
+        }
     }
+}
+
+/// `java (25565), steam (8080, 27060)`, and how many more there are.
+fn programs(listeners: &[Listener]) -> String {
+    const MOST: usize = 6;
+    let mut ports: std::collections::BTreeMap<&str, std::collections::BTreeSet<u16>> = Default::default();
+    for l in listeners {
+        ports.entry(&l.program).or_default().insert(l.port);
+    }
+    let more = ports.len().saturating_sub(MOST);
+    let mut parts: Vec<String> = ports
+        .iter()
+        .take(MOST)
+        .map(|(program, ports)| {
+            let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+            format!("{program} ({})", ports.join(", "))
+        })
+        .collect();
+    if more > 0 {
+        parts.push(tr!("{more} more", "mais {more}"));
+    }
+    parts.join(", ")
 }
 
 fn describe_nat(nat: Nat) -> (String, String) {
@@ -232,6 +264,18 @@ mod tests {
         assert_eq!(found.verdict(), Verdict::Bad);
         assert_eq!(found.better_mtu(), Some(1380));
         assert!(found.tunable());
+    }
+
+    #[test]
+    fn a_program_out_of_reach_is_a_note_not_a_fault() {
+        let on = |program: &str, port| Listener { program: program.into(), port, address: [127, 0, 0, 1].into() };
+        let mut listeners = vec![on("java", 25565), on("steam", 27060), on("steam", 8080)];
+        let found = health(vec![Finding::Nat(Nat::Friendly), Finding::OutOfReach(listeners.clone())], vec![]);
+        assert_eq!(found.verdict(), Verdict::Note);
+        assert_eq!(summary(&found), summary(&health(vec![], vec![])));
+        assert!(lines(&found)[1].title.ends_with("java (25565), steam (8080, 27060)"));
+        listeners.extend((0..10).map(|i| on(&format!("x{i}"), 2000)));
+        assert!(programs(&listeners).ends_with(", 6 more"));
     }
 
     #[test]
