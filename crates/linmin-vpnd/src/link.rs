@@ -12,9 +12,9 @@ pub const DEV: &str = "radminvpn0";
 /// Radmin gives every machine an address in here.
 pub const NETWORK: &str = "26.0.0.0/8";
 /// Where some games (Minecraft) announce themselves on the LAN.
-const DISCOVERY_GROUP: &str = "224.0.2.60/32";
-/// Where the rest do. Only on request: these also carry other traffic.
-const BROADCAST: [&str; 2] = ["255.255.255.255/32", "224.0.0.0/4"];
+pub const DISCOVERY_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 2, 60);
+/// Of [`NETWORK`]. How the rest do; see `searches.rs`.
+pub const BROADCAST: Ipv4Addr = Ipv4Addr::new(26, 255, 255, 255);
 
 pub const MTU_RANGE: std::ops::RangeInclusive<u32> = 576..=1500;
 
@@ -23,7 +23,11 @@ fn sysfs(attribute: &str) -> Option<String> {
 }
 
 pub fn exists_now() -> bool {
-    sysfs("ifindex").is_some()
+    index().is_some()
+}
+
+pub fn index() -> Option<i32> {
+    sysfs("ifindex")?.parse().ok()
 }
 
 /// Whether some process holds the interface.
@@ -66,7 +70,7 @@ fn configure(uid: u32, mac: &str) -> Result<()> {
     // Peers answer from addresses the strict reverse path check would drop.
     sysctl("rp_filter", "0")?;
     sysctl("accept_local", "1")?;
-    run("ip", &["route", "replace", DISCOVERY_GROUP, "dev", DEV])
+    discovery()
 }
 
 fn sysctl(name: &str, value: &str) -> Result<()> {
@@ -80,8 +84,12 @@ pub fn add_v4(ip: Ipv4Addr) -> Result<()> {
     }
     run("ip", &["addr", "replace", &format!("{ip}/8"), "dev", DEV])?;
     // The kernel dropped it if there was no address for a moment.
-    run("ip", &["route", "replace", DISCOVERY_GROUP, "dev", DEV])?;
+    discovery()?;
     route()
+}
+
+fn discovery() -> Result<()> {
+    run("ip", &["route", "replace", &format!("{DISCOVERY_GROUP}/32"), "dev", DEV])
 }
 
 /// Puts the route to the peers back in first place.
@@ -127,19 +135,6 @@ pub fn set_mtu(mtu: u32) -> Result<()> {
         bail!("the MTU must be between {} and {}", MTU_RANGE.start(), MTU_RANGE.end());
     }
     run("ip", &["link", "set", DEV, "mtu", &mtu.to_string()])
-}
-
-/// Sends the LAN discovery broadcasts of games to the VPN instead of the LAN.
-pub fn set_broadcast(on: bool) -> Result<()> {
-    for route in BROADCAST {
-        if on {
-            run("ip", &["route", "replace", route, "dev", DEV, "metric", "0"])?;
-        } else {
-            // Fails when there is nothing to remove, which is the goal.
-            let _ = run("ip", &["route", "del", route, "dev", DEV]);
-        }
-    }
-    Ok(())
 }
 
 /// Addresses, routes and settings go with the interface.

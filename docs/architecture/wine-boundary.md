@@ -144,5 +144,5 @@ and flush all addresses. The host parses those and refuses the rest.
 
 LAN discovery relies on the TAP having multicast and allmulticast on, reverse-path
 filtering off, and a /32 route to 224.0.2.60 (Minecraft).
-Broadcast and general multicast stay on the default route, unless the user sends
-them to the VPN in the settings.
+Broadcast and general multicast stay on the default route. A switch in the settings
+sends copies to the VPN ([network-service.md](network-service.md#lan-searches)).

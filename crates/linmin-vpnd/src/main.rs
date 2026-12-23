@@ -11,6 +11,7 @@ mod install;
 mod link;
 mod polkit;
 mod run;
+mod searches;
 
 use std::process::ExitCode;
 

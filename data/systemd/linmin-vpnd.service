@@ -9,12 +9,13 @@ BusName=io.github.lincastr.LinminVpn1
 ExecStart=/usr/lib/linmin-vpn/linmin-vpnd
 ExecStopPost=/usr/lib/linmin-vpn/linmin-vpnd cleanup
 
-# Interfaces, routes and firewall rules. NET_RAW is only for systems that still
-# use the legacy iptables, which opens a raw socket to talk to the kernel.
+# Interfaces, routes and firewall rules. NET_RAW is for copying LAN searches to
+# the VPN, if the user turns that on, and for the legacy iptables, which opens a
+# raw socket to talk to the kernel.
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=yes
-RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
-# It talks to the kernel and the bus, never to a network.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_PACKET
+# It opens no connection and takes none.
 IPAddressDeny=any
 
 # The one device it needs.

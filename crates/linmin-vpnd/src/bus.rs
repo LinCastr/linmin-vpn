@@ -14,6 +14,7 @@ use zbus::fdo::{self, DBusProxy};
 use zbus::message::Header;
 use zbus::zvariant::{OwnedValue, Value};
 
+use crate::searches::{Address, Copier};
 use crate::{firewall, link, polkit};
 
 const NAME: &str = "io.github.lincastr.LinminVpn1";
@@ -33,7 +34,10 @@ struct State {
 struct Session {
     owner: String,
     firewall: Option<firewall::Opened>,
-    broadcast: bool,
+    /// Radmin's, for `searches`.
+    address: Address,
+    /// Copies LAN searches to the VPN while it is there.
+    searches: Option<Copier>,
     priority: bool,
 }
 
@@ -95,7 +99,13 @@ impl Daemon {
             }
             end(&mut s, &self.tools);
             link::open(uid, &mac).map_err(failed)?;
-            s.session = Some(Session { owner: sender.clone(), firewall: None, broadcast: false, priority: false });
+            s.session = Some(Session {
+                owner: sender.clone(),
+                firewall: None,
+                address: Address::default(),
+                searches: None,
+                priority: false,
+            });
         }
         // It may have left during the password dialog, before there was a
         // session for `watch_owner` to end.
@@ -111,10 +121,8 @@ impl Daemon {
         self.own(&header, |session| match ip {
             IpAddr::V4(ip) => {
                 link::add_v4(ip)?;
-                // Flushing the old address took these routes along.
-                if session.broadcast {
-                    link::set_broadcast(true)?;
-                }
+                session.address.set(Some(ip));
+                // Flushing the old address took this route along.
                 if session.priority {
                     link::prioritize(true)?;
                 }
@@ -125,7 +133,10 @@ impl Daemon {
     }
 
     fn flush_addresses(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
-        self.own(&header, |_| link::flush())
+        self.own(&header, |session| {
+            session.address.set(None);
+            link::flush()
+        })
     }
 
     /// Opens or closes the firewall for Radmin peers and says which firewall
@@ -195,8 +206,7 @@ impl Daemon {
                 link::set_mtu(mtu)?;
             }
             if let Some(on) = broadcast {
-                link::set_broadcast(on)?;
-                session.broadcast = on;
+                session.searches = if on { Some(Copier::start(session.address.clone())?) } else { None };
             }
             if let Some(on) = priority {
                 link::route()?;
@@ -223,7 +233,7 @@ impl Daemon {
         if let Some(session) = &s.session {
             let firewall = session.firewall.as_ref().map(firewall::Opened::describe);
             out.insert("firewall".into(), firewall.unwrap_or_default().into());
-            out.insert("lan_broadcast".into(), session.broadcast.into());
+            out.insert("lan_broadcast".into(), session.searches.is_some().into());
             out.insert("mtu".into(), link::mtu().unwrap_or_default().into());
         }
         out
