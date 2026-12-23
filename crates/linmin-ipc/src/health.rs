@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Extra, Fault, Runtime};
+use crate::{Extra, Fault, FaultCode, Runtime};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Health {
@@ -47,11 +47,16 @@ pub enum Finding {
     /// Programs that wait for connections where peers cannot reach them. For
     /// most that is on purpose; for a game it is not.
     OutOfReach(Vec<Listener>),
+    /// Programs that peers can connect to: the game, and maybe more than that.
+    WithinReach(Vec<Listener>),
+    /// The ports the user wants closed to peers.
+    Blocked(Extra),
 }
 
 /// A program that waits for connections on some address of this machine.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Listener {
+    /// Empty when it is another user's, such as a system service's.
     pub program: String,
     pub port: u16,
     pub address: IpAddr,
@@ -101,6 +106,15 @@ pub enum Channel {
 pub struct Ping {
     pub average_ms: f32,
     pub loss_percent: u8,
+    /// How much one answer's time differs from the next one's, on average.
+    #[serde(default)]
+    pub jitter_ms: f32,
+}
+
+/// The average difference between neighbours.
+pub fn jitter(times: &[f32]) -> f32 {
+    let steps = times.len().saturating_sub(1).max(1);
+    times.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>() / steps as f32
 }
 
 impl Finding {
@@ -122,7 +136,10 @@ impl Finding {
             Self::Firewall(_) | Self::PortMapping(_) => Warning,
             Self::Nat(Nat::None | Nat::Friendly) => Good,
             Self::Nat(_) => Warning,
-            Self::OutOfReach(_) => Note,
+            Self::OutOfReach(_) | Self::WithinReach(_) => Note,
+            Self::Blocked(Extra::Active(_)) => Good,
+            Self::Blocked(Extra::Off | Extra::Working) => Warning,
+            Self::Blocked(Extra::Failed(_)) => Bad,
         }
     }
 
@@ -130,6 +147,8 @@ impl Finding {
     pub fn tunable(&self) -> bool {
         match self {
             Self::Route { elsewhere } => elsewhere.is_some(),
+            // Refused once is not refused for good.
+            Self::Firewall(Extra::Failed(f)) => f.code == FaultCode::NotAuthorized,
             Self::Firewall(e) | Self::PortMapping(e) => *e == Extra::Off,
             _ => false,
         }
@@ -137,11 +156,16 @@ impl Finding {
 }
 
 impl PeerHealth {
+    /// Games cope with a delay better than with one that keeps changing.
+    pub fn unsteady(&self) -> bool {
+        self.ping.is_some_and(|p| p.jitter_ms > 30.0)
+    }
+
     pub fn verdict(&self) -> Verdict {
         let lossy = self.ping.is_some_and(|p| p.loss_percent > 5);
         if self.path_mtu.is_some() || lossy {
             Verdict::Bad
-        } else if self.channel == Some(Channel::Relay) || (self.ping.is_none() && self.rtt_ms.is_none()) {
+        } else if self.unsteady() || self.channel == Some(Channel::Relay) || (self.ping.is_none() && self.rtt_ms.is_none()) {
             Verdict::Warning
         } else {
             Verdict::Good

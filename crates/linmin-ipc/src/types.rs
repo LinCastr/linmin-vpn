@@ -42,6 +42,18 @@ pub enum Request {
     DeleteNetwork { id: NetworkId },
     ApproveJoin { id: NetworkId, node: u64 },
     Rename { alias: String },
+    /// One ping, for a front end that shows them live.
+    Ping { ip: Ipv4Addr },
+    /// What the last session and the Radmin service wrote. Has names and addresses.
+    Logs,
+    /// Starts over with a fresh Radmin installation, made on the next start. Only
+    /// with the VPN off. The old one is kept for [`Request::UndoReset`].
+    ResetRadmin {
+        /// Stay the same machine to Radmin, with its name and networks.
+        keep_identity: bool,
+    },
+    /// Brings back what the last reset put aside, in place of what is there now.
+    UndoReset,
     /// Opens Radmin's own window. The service takes one GUI client at a time, so
     /// the native client stands down until that window closes.
     OpenRadminWindow { display: Display },
@@ -50,7 +62,7 @@ pub enum Request {
 }
 
 /// What a session does besides connecting. All of it is undone at the end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
     /// Let Radmin peers through the local firewall.
@@ -59,11 +71,13 @@ pub struct Options {
     pub port_mapping: bool,
     /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,
+    /// Ports of this machine that stay closed to peers, whatever the firewall says.
+    pub blocked_ports: Vec<u16>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { firewall: true, port_mapping: true, lan_broadcast: false }
+        Self { firewall: true, port_mapping: true, lan_broadcast: false, blocked_ports: Vec::new() }
     }
 }
 
@@ -78,6 +92,13 @@ pub enum Extra {
     Active(String),
     /// The VPN works without it, but maybe not as well.
     Failed(Fault),
+}
+
+/// The end of a log file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Log {
+    pub name: String,
+    pub text: String,
 }
 
 /// The X display for the one feature that needs it. The cookie travels by value
@@ -95,6 +116,9 @@ pub enum Response {
     Hello { version: String },
     Snapshot(Box<Snapshot>),
     Health(Health),
+    /// How long the answer took, in milliseconds; `None` when none came in time.
+    Ping(Option<f32>),
+    Logs(Vec<Log>),
     /// The request was accepted and has nothing to return.
     Done,
     Error(Fault),
@@ -232,6 +256,13 @@ pub struct Snapshot {
     pub notices: Vec<Notice>,
     pub firewall: Extra,
     pub port_mapping: Extra,
+    /// Whether [`Options::blocked_ports`] are closed. A supervisor from before
+    /// they existed says nothing, which reads as `Off`.
+    #[serde(default)]
+    pub blocked: Extra,
+    /// There is something for [`Request::UndoReset`] to bring back.
+    #[serde(default)]
+    pub can_undo_reset: bool,
     /// Log file of the current or last session.
     pub log: String,
 }

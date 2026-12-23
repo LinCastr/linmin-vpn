@@ -8,6 +8,8 @@ mod backend;
 mod health;
 mod i18n;
 mod notify;
+mod ping;
+mod report;
 mod setup;
 mod theme;
 mod update;
@@ -19,10 +21,11 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use linmin_ipc::{Fault, Notice, Finding, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
+use linmin_ipc::{Extra, Fault, Health, Notice, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -367,6 +370,10 @@ fn copy_text(text: &str) -> bool {
     false
 }
 
+fn open_file(path: &std::path::Path) {
+    let _ = Command::new("xdg-open").arg(path).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+}
+
 fn color(c: theme::Rgb) -> slint::Color {
     let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     slint::Color::from_rgb_u8(b(c.0), b(c.1), b(c.2))
@@ -412,6 +419,11 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::ZERO, move || weak.unwrap().invoke_check_health());
     }
+    // LINMIN_PING=ADDRESS opens the page that pings it.
+    if let Ok(ip) = std::env::var("LINMIN_PING") {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::ZERO, move || weak.unwrap().invoke_ping_peer(ip.into(), "ANA".into()));
+    }
     let weak = ui.as_weak();
     // The pipe client needs a moment to spawn Wine and receive the first state;
     // LINMIN_SNAPSHOT_DELAY (ms) lets a test wait for it.
@@ -449,6 +461,13 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
                         ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
                         ui.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
                     }
+                    continue;
+                }
+                // "scroll:40" moves the page under the middle of the window up by as much.
+                if let Some(Ok(by)) = click.strip_prefix("scroll:").map(str::parse::<f32>) {
+                    let size = ui.window().size().to_logical(ui.window().scale_factor());
+                    let position = slint::LogicalPosition::new(size.width / 2.0, size.height / 2.0);
+                    ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -by });
                     continue;
                 }
                 // "hover:x,y" only moves the pointer, to check hover states.
@@ -505,6 +524,7 @@ fn refresh_setup(ui: &AppWindow) {
     ui.set_open_firewall(cfg.network.firewall);
     ui.set_port_mapping(cfg.network.port_mapping);
     ui.set_lan_broadcast(cfg.network.lan_broadcast);
+    ui.set_blocked_ports(port_list(&cfg.network.blocked_ports).into());
     ui.set_autostart(cfg.autostart);
     ui.set_connect_on_login(cfg.connect_on_login);
     ui.set_language(match cfg.language.as_str() {
@@ -598,15 +618,127 @@ fn start_vpn(ui: &AppWindow) {
     });
 }
 
+fn port_list(ports: &[u16]) -> String {
+    ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
+}
+
+/// `8080, 8096`, with commas or spaces. The network service takes this many.
+fn parse_ports(text: &str) -> Option<Vec<u16>> {
+    let words = text.split([',', ';', ' ']).filter(|w| !w.is_empty());
+    let mut ports = words.map(|w| w.parse().ok().filter(|&p| p > 0)).collect::<Option<Vec<u16>>>()?;
+    ports.sort();
+    ports.dedup();
+    (ports.len() <= 64).then_some(ports)
+}
+
+/// The last check, for the fixes and the report.
+static FOUND: Mutex<Option<Health>> = Mutex::new(None);
+
+/// Counts up to end the pings that run.
+static PINGS: AtomicU64 = AtomicU64::new(0);
+
+/// Pings a friend and shows the answers until the page closes.
+fn run_pings(ui: &AppWindow, ip: std::net::Ipv4Addr, name: SharedString) {
+    let turn = PINGS.fetch_add(1, Ordering::Relaxed) + 1;
+    let show = move |ui: &AppWindow, history: &ping::History| {
+        ui.set_ping_now(history.now().into());
+        ui.set_ping_summary(history.summary().into());
+        ui.set_ping_scale(ping::milliseconds(history.scale()).into());
+        let bars: Vec<PingBar> = history
+            .bars()
+            .map(|b| PingBar { height: b.unwrap_or(1.0), lost: b.is_none() })
+            .collect();
+        ui.set_ping_bars(ModelRc::new(VecModel::from(bars)));
+        let radmins = backend::latest()
+            .iter()
+            .flat_map(|s| s.networks.iter().flatten())
+            .flat_map(|n| &n.nodes)
+            .find(|n| n.ip == Some(ip))
+            .and_then(|n| n.rtt_ms)
+            .filter(|&ms| ms > 0);
+        ui.set_ping_note(
+            match (history.silent(), radmins) {
+                (false, _) => String::new(),
+                (true, Some(ms)) => tr!(
+                    "No answer: Windows ignores pings by default. Radmin itself measures {ms} ms.",
+                    "Sem resposta: o Windows ignora pings por padrão. O próprio Radmin mede {ms} ms."
+                ),
+                (true, None) => tr!(
+                    "No answer. Windows ignores pings by default, so this alone is not a problem.",
+                    "Sem resposta. O Windows ignora pings por padrão, então só isso não é um problema."
+                ),
+            }
+            .into(),
+        );
+    };
+    ui.set_ping_name(name);
+    show(ui, &ping::History::default());
+    ui.set_show_ping(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let mut history = ping::History::default();
+        while PINGS.load(Ordering::Relaxed) == turn {
+            let started = std::time::Instant::now();
+            let answer = backend::ping(ip);
+            let failed = answer.is_err();
+            if let Ok(answer) = &answer {
+                history.push(*answer);
+            }
+            let copy = ping::History::clone(&history);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if PINGS.load(Ordering::Relaxed) != turn {
+                    return;
+                }
+                match answer {
+                    // Nobody looks at a window in the tray.
+                    _ if !ui.window().is_visible() => ui.invoke_close_ping(),
+                    Ok(_) => show(&ui, &copy),
+                    Err(f) => ui.set_ping_note(backend::describe(&f).into()),
+                }
+            });
+            if failed {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1).saturating_sub(started.elapsed()));
+        }
+    });
+}
+
+/// Moves the Radmin installation aside, or back.
+fn change_radmin(ui: &AppWindow, request: Request, done: String) {
+    if ui.get_busy() {
+        return;
+    }
+    ui.set_busy(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = backend::change_radmin(&request);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_busy(false);
+            match result {
+                Ok(()) => toast(&ui, done),
+                Err(f) => toast_error(&ui, backend::describe(&f)),
+            }
+        });
+    });
+}
+
 /// Runs the health check, or the fixes and then the check, and shows the result.
-fn run_check(ui: &AppWindow, tune: bool) {
+fn run_check(ui: &AppWindow, fix: bool) {
     if ui.get_checking() {
         return;
     }
     ui.set_checking(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let result = backend::check(if tune { &Request::Tune } else { &Request::CheckHealth });
+        let last = FOUND.lock().unwrap().clone();
+        let result = match last.filter(|_| fix) {
+            Some(last) => backend::fix(&last),
+            None => backend::check(&Request::CheckHealth),
+        };
+        if let Ok(found) = &result {
+            *FOUND.lock().unwrap() = Some(found.clone());
+        }
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_checking(false);
             match result {
@@ -621,8 +753,8 @@ fn run_check(ui: &AppWindow, tune: bool) {
                         .collect();
                     ui.set_health_lines(ModelRc::new(VecModel::from(lines)));
                     ui.set_health_summary(health::summary(&found).into());
-                    // The fixes belong to a session.
-                    ui.set_health_tunable(found.tunable() && !found.findings.contains(&Finding::VpnOff));
+                    ui.set_health_fixable(backend::fixable(&found));
+                    refresh_setup(&ui);
                 }
                 Err(f) => toast_error(&ui, backend::describe(&f)),
             }
@@ -630,7 +762,8 @@ fn run_check(ui: &AppWindow, tune: bool) {
     });
 }
 
-/// `linmin-vpn up|down|status|check|tune|install-service|remove-service` for scripts.
+/// `linmin-vpn up|down|status|check|tune|report|reset-radmin|undo-reset|install-service|remove-service`
+/// for scripts.
 fn cli(args: &[String]) -> Option<i32> {
     let command = args.first()?;
     i18n::apply_text(&setup::load().language);
@@ -638,8 +771,15 @@ fn cli(args: &[String]) -> Option<i32> {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(),
-        "check" => cli_check(&Request::CheckHealth),
-        "tune" => cli_check(&Request::Tune),
+        "check" => cli_check(false),
+        "tune" => cli_check(true),
+        "report" => backend::ready().map_err(|f| f.to_string()).map(|()| print!("{}", report::text(None))),
+        "reset-radmin" => match args.get(1).map(String::as_str) {
+            None => cli_reset(&Request::ResetRadmin { keep_identity: true }),
+            Some("--new-identity") => cli_reset(&Request::ResetRadmin { keep_identity: false }),
+            Some(other) => Err(format!("reset-radmin takes --new-identity or nothing, not {other}")),
+        },
+        "undo-reset" => cli_reset(&Request::UndoReset),
         "install-service" | "install-helper" => cli_service(true),
         "remove-service" | "remove-helper" => cli_service(false),
         "--version" => {
@@ -658,8 +798,12 @@ fn cli(args: &[String]) -> Option<i32> {
 }
 
 /// Prints the health check; fails when something is broken, for scripts.
-fn cli_check(req: &Request) -> Result<(), String> {
-    let found = backend::check(req).map_err(|f| backend::describe(&f))?;
+fn cli_check(fix: bool) -> Result<(), String> {
+    let mut found = backend::check(&Request::CheckHealth);
+    if fix {
+        found = found.and_then(|found| backend::fix(&found));
+    }
+    let found = found.map_err(|f| backend::describe(&f))?;
     for line in health::lines(&found) {
         let mark = match line.verdict {
             Verdict::Good => "ok  ",
@@ -692,6 +836,10 @@ fn no_sandbox() -> String {
 }
 
 /// Starts the VPN and stays until it is up, so scripts can rely on the result.
+fn cli_reset(request: &Request) -> Result<(), String> {
+    backend::ready().and_then(|()| backend::change_radmin(request)).map_err(|f| backend::describe(&f))
+}
+
 fn cli_up() -> Result<(), String> {
     let text = |f: Fault| f.to_string();
     backend::ready().map_err(text)?;
@@ -751,7 +899,7 @@ fn cli_status() -> Result<(), String> {
         "{}",
         serde_json::json!({
             "phase": phase, "detail": detail, "ip": snap.ip,
-            "firewall": snap.firewall, "port_mapping": snap.port_mapping, "peers": snap.seen, "networks": snap.networks,
+            "firewall": snap.firewall, "port_mapping": snap.port_mapping, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
         })
     );
     Ok(())
@@ -850,7 +998,8 @@ fn main() {
         ui.set_available_version("v0.1.2".into());
         ui.set_show_update_dialog(true);
     }
-    if !snapshot {
+    // LINMIN_SNAPSHOT_LIVE=1 shows the supervisor's state in a snapshot too.
+    if !snapshot || std::env::var("LINMIN_SNAPSHOT_LIVE").is_ok() {
         backend::start_polling();
     }
 
@@ -1073,36 +1222,79 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
-        ui.on_ping_peer(move |ip| {
+        ui.on_ping_peer(move |ip, name| {
+            if let Ok(ip) = ip.parse() {
+                run_pings(&weak.unwrap(), ip, name);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_close_ping(move || {
+            PINGS.fetch_add(1, Ordering::Relaxed);
+            weak.unwrap().set_show_ping(false);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_save_report(move || {
             let ui = weak.unwrap();
-            let ip_str = ip.to_string();
-            toast(&ui, format!("Ping {ip_str}…"));
-            let weak_thread = ui.as_weak();
+            if ui.get_checking() {
+                return;
+            }
+            ui.set_checking(true);
+            let weak = ui.as_weak();
             std::thread::spawn(move || {
-                let out = Command::new("ping")
-                    .args(["-c", "1", "-W", "2", &ip_str])
-                    .output();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = weak_thread.upgrade() {
-                        if let Ok(res) = out {
-                            if res.status.success() {
-                                let stdout = String::from_utf8_lossy(&res.stdout);
-                                if let Some(t) = stdout
-                                    .lines()
-                                    .find(|l| l.contains("time="))
-                                    .and_then(|l| l.split("time=").nth(1))
-                                {
-                                    toast(&ui, format!("{ip_str} · {t}"));
-                                    return;
-                                }
-                                toast(&ui, tr!("{} is online", "{} está online", ip_str));
-                            } else {
-                                toast_error(&ui, tr!("{} did not respond to ping", "{} não respondeu ao ping", ip_str));
-                            }
+                let last = FOUND.lock().unwrap().clone();
+                let result = report::save(last);
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_checking(false);
+                    match result {
+                        Ok(path) => {
+                            // To be read before it goes anywhere.
+                            open_file(&path);
+                            let path = path.display();
+                            toast(&ui, tr!("Saved: {path}", "Salvo: {path}"));
                         }
+                        Err(e) => toast_error(&ui, tr!("Could not save the report: {e}", "Não foi possível salvar o relatório: {e}")),
                     }
                 });
             });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_reset_radmin(move |keep_identity| {
+            let done = tr!("Done. Radmin is installed again on the next start.", "Pronto. O Radmin será reinstalado ao ligar.");
+            change_radmin(&weak.unwrap(), Request::ResetRadmin { keep_identity }, done);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_undo_reset(move || {
+            let done = tr!("The previous installation is back", "A instalação anterior voltou");
+            change_radmin(&weak.unwrap(), Request::UndoReset, done);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_set_blocked_ports(move |text| {
+            let ui = weak.unwrap();
+            let Some(ports) = parse_ports(&text) else {
+                toast_error(&ui, tr!("Up to 64 port numbers, like 8080, 8096", "Até 64 números de porta, como 8080, 8096"));
+                return false;
+            };
+            let mut c = setup::load();
+            c.network.blocked_ports = ports;
+            if let Err(e) = setup::save(&c) {
+                toast_error(&ui, e.to_string());
+                return false;
+            }
+            refresh_setup(&ui);
+            if let Err(f) = backend::send(&Request::Configure(c.network)) {
+                toast_error(&ui, backend::describe(&f));
+            }
+            true
         });
     }
     {
@@ -1246,7 +1438,7 @@ fn main() {
     }
     ui.on_open_log(|| {
         let Some(log) = backend::latest().map(|s| s.log).filter(|l| !l.is_empty()) else { return };
-        let _ = Command::new("xdg-open").arg(log).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        open_file(log.as_ref());
     });
     {
         let weak = ui.as_weak();
@@ -1395,6 +1587,14 @@ fn main() {
             }
             ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());
             ui.set_port_mapping_status(backend::describe_extra(&snap.port_mapping).into());
+            let wanted = !ui.get_blocked_ports().is_empty();
+            let blocked = backend::describe_blocked(&snap.blocked, wanted, snap.phase == Phase::On);
+            // The user counts on this one: say it wherever they are.
+            if matches!(snap.blocked, Extra::Failed(_)) && ui.get_blocked_status() != blocked {
+                toast_error(&ui, tr!("Blocked ports: {blocked}", "Portas bloqueadas: {blocked}"));
+            }
+            ui.set_blocked_status(blocked.into());
+            ui.set_can_undo_reset(snap.can_undo_reset);
             if !snap.alias.is_empty() && snap.alias != last_alias {
                 last_alias = snap.alias.clone();
                 ui.set_self_alias(snap.alias.clone().into());
@@ -1463,5 +1663,20 @@ fn main() {
     let _ = slint::run_event_loop_until_quit();
     if !snapshot {
         let _ = std::fs::remove_file(&sock);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ports_as_people_write_them() {
+        assert_eq!(parse_ports("8096, 8080 8080;22"), Some(vec![22, 8080, 8096]));
+        assert_eq!(parse_ports(" "), Some(vec![]));
+        for bad in ["0", "70000", "80-90", "http"] {
+            assert_eq!(parse_ports(bad), None, "{bad}");
+        }
+        assert_eq!(parse_ports(&port_list(&(1..=65).collect::<Vec<_>>())), None);
     }
 }

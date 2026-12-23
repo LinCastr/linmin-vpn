@@ -15,6 +15,7 @@ mod pipe;
 mod ports;
 mod probe;
 mod proto;
+mod reset;
 mod runtime;
 mod sandbox;
 mod server;

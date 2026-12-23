@@ -1,4 +1,4 @@
-import { ScrollView, LineEdit } from "std-widgets.slint";
+import { ScrollView, LineEdit, Palette } from "std-widgets.slint";
 
 struct PeerInfo {
     alias: string,
@@ -15,6 +15,11 @@ struct HealthLine {
     verdict: int, // 0 good, 1 note, 2 warning, 3 bad
     title: string,
     advice: string,
+}
+
+struct PingBar {
+    height: float, // 0 to 1
+    lost: bool,
 }
 
 struct NetInfo {
@@ -427,6 +432,8 @@ export component AppWindow inherits Window {
     min-height: 400px;
     background: Theme.bg;
     default-font-size: 13px;
+    // Text fields follow the system otherwise, and this window is always dark.
+    init => { Palette.color-scheme = ColorScheme.dark; }
 
     // 0 off, 1 starting, 2 on, 3 stopping, 4 failed
     in property <int> phase;
@@ -500,9 +507,16 @@ export component AppWindow inherits Window {
     in property <bool> checking;
     in property <[HealthLine]> health-lines;
     in property <string> health-summary;
-    in property <bool> health-tunable;
+    in property <bool> health-fixable;
+    in-out property <bool> show-ping;
+    in property <string> ping-name;
+    in property <string> ping-now;
+    in property <string> ping-summary;
+    in property <string> ping-scale;
+    in property <string> ping-note;
+    in property <[PingBar]> ping-bars;
     /// Any page over the main one.
-    property <bool> show-page: root.show-settings || root.show-health;
+    property <bool> show-page: root.show-settings || root.show-health || root.show-ping;
     in property <int> theme-mode;
     in property <bool> wallust-available;
     in property <int> language;
@@ -513,6 +527,12 @@ export component AppWindow inherits Window {
     in property <bool> port-mapping;
     in property <string> port-mapping-status;
     in property <bool> lan-broadcast;
+    in property <string> blocked-ports;
+    in property <string> blocked-status;
+    in property <bool> can-undo-reset;
+    in-out property <bool> show-reset-dialog: false;
+    in-out property <bool> show-undo-dialog: false;
+    in-out property <bool> reset-keep: true;
 
     // Update
     in-out property <bool> update-available: false;
@@ -532,7 +552,14 @@ export component AppWindow inherits Window {
     callback rename-self(string) -> bool;
     callback copy(string);
     callback toggle-network(string);
-    callback ping-peer(string);
+    // (address, name)
+    callback ping-peer(string, string);
+    callback close-ping;
+    callback save-report;
+    // Whether to keep the identity.
+    callback reset-radmin(bool);
+    callback undo-reset;
+    callback set-blocked-ports(string) -> bool;
     // (network id, node id)
     callback approve-join(string, string);
     callback download;
@@ -575,6 +602,8 @@ export component AppWindow inherits Window {
         root.show-rename-dialog = false;
         root.show-props-dialog = false;
         root.show-update-dialog = false;
+        root.show-reset-dialog = false;
+        root.show-undo-dialog = false;
         root.dialog-error = "";
         root.dialog-busy = false;
     }
@@ -738,7 +767,7 @@ export component AppWindow inherits Window {
                 }
             }
             if root.show-page: Text {
-                text: root.show-health ? @tr("Check connection") : @tr("Settings");
+                text: root.show-ping ? @tr("Ping") : root.show-health ? @tr("Check connection") : @tr("Settings");
                 font-size: 13px;
                 font-weight: 600;
                 color: Theme.text;
@@ -757,7 +786,7 @@ export component AppWindow inherits Window {
                 }
                 TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { root.show-settings = false; root.show-health = false; }
+                    clicked => { root.show-settings = false; root.show-health = false; root.close-ping(); }
                 }
             }
         }
@@ -1108,11 +1137,29 @@ export component AppWindow inherits Window {
         if root.show-health: VerticalLayout {
             vertical-stretch: 1;
             spacing: 10px;
-            Text {
-                text: root.checking ? @tr("Checking…") : root.health-summary;
-                color: Theme.dim;
-                font-size: 12px;
-                wrap: word-wrap;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: root.checking ? @tr("Checking…") : root.health-summary;
+                    color: Theme.dim;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+                // A file for bug reports.
+                VerticalLayout {
+                    alignment: start;
+                    Text {
+                        text: @tr("Save report");
+                        color: root.checking ? Theme.faint : report-ta.has-hover ? Theme.accent.brighter(25%) : Theme.accent;
+                        font-size: 12px;
+                        report-ta := TouchArea {
+                            enabled: !root.checking;
+                            mouse-cursor: pointer;
+                            clicked => { root.save-report(); }
+                        }
+                    }
+                }
             }
             ScrollView {
                 vertical-stretch: 1;
@@ -1150,13 +1197,61 @@ export component AppWindow inherits Window {
                     enabled: !root.checking;
                     clicked => { root.check-health(); }
                 }
-                if root.health-tunable: Button {
-                    text: @tr("Fix for now");
+                if root.health-fixable: Button {
+                    text: @tr("Fix");
                     primary: true;
                     enabled: !root.checking;
                     clicked => { root.tune(); }
                 }
             }
+        }
+
+        // Ping Page --------------------------------------------------------
+        if root.show-ping: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 6px;
+            Text { text: root.ping-name; color: Theme.dim; font-size: 12px; overflow: elide; }
+            Text { text: root.ping-now; color: Theme.text; font-size: 28px; font-weight: 600; }
+            Text { text: root.ping-summary; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+            Rectangle { height: 8px; }
+            if root.ping-note == "": VerticalLayout {
+                spacing: 4px;
+                vertical-stretch: 0;
+                alignment: start;
+                Text { text: root.ping-scale; color: Theme.faint; font-size: 11px; }
+                Divider { }
+                // One bar a second, the newest at the right.
+                plot := Rectangle {
+                    height: 110px;
+                    property <length> step: self.width / 40;
+                    for bar[i] in root.ping-bars: Rectangle {
+                        x: plot.width - (root.ping-bars.length - i) * plot.step;
+                        width: plot.step - 2px;
+                        height: plot.height * bar.height;
+                        y: plot.height - self.height;
+                        border-top-left-radius: 2px;
+                        border-top-right-radius: 2px;
+                        background: bar.lost ? Theme.error.with-alpha(0.45) : Theme.accent;
+                    }
+                }
+                Divider { }
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: @tr("40 s ago"); color: Theme.faint; font-size: 11px; }
+                    Text { text: @tr("now"); color: Theme.faint; font-size: 11px; }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle { width: 8px; height: 8px; border-radius: 2px; background: Theme.error.with-alpha(0.45); }
+                    }
+                    Text { text: @tr("Lost"); color: Theme.dim; font-size: 11px; }
+                }
+            }
+            if root.ping-note != "": Text { text: root.ping-note; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+            Rectangle { vertical-stretch: 1; }
         }
 
         // Settings Page ----------------------------------------------------
@@ -1245,6 +1340,29 @@ export component AppWindow inherits Window {
                     }
                 }
                 Row {
+                    title: @tr("Ports closed to friends");
+                    hint: root.blocked-status != "" ? root.blocked-status
+                        : @tr("For servers that are not games, such as 8080. Works with any firewall.");
+                }
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-bottom: 6px;
+                    spacing: 8px;
+                    blocked-edit := LineEdit {
+                        height: 30px;
+                        horizontal-stretch: 1;
+                        text: root.blocked-ports;
+                        placeholder-text: @tr("None");
+                        accepted => { if root.set-blocked-ports(self.text) { self.text = root.blocked-ports; } }
+                    }
+                    Button {
+                        text: @tr("Save");
+                        enabled: blocked-edit.text != root.blocked-ports;
+                        clicked => { if root.set-blocked-ports(blocked-edit.text) { blocked-edit.text = root.blocked-ports; } }
+                    }
+                }
+                Row {
                     title: @tr("Network service");
                     hint: root.service-state == 3 ? @tr("Installed by the system.")
                         : root.service-state == 2 ? @tr("Only changes the VPN interface.")
@@ -1274,6 +1392,25 @@ export component AppWindow inherits Window {
                         text: @tr("Open");
                         enabled: root.phase == 2;
                         clicked => { root.open-radmin(); }
+                    }
+                }
+                Row {
+                    title: @tr("Reset Radmin");
+                    hint: root.phase == 0 || root.phase == 4 ? @tr("Installs it again, for when it stops working.")
+                        : @tr("Turn the VPN off first.");
+                    Button {
+                        text: @tr("Reset…");
+                        enabled: (root.phase == 0 || root.phase == 4) && root.runtime-ready && !root.busy;
+                        clicked => { root.reset-keep = true; root.show-reset-dialog = true; }
+                    }
+                }
+                if root.can-undo-reset: Row {
+                    title: @tr("Previous Radmin installation");
+                    hint: @tr("Kept from before the reset.");
+                    Button {
+                        text: @tr("Restore…");
+                        enabled: (root.phase == 0 || root.phase == 4) && !root.busy;
+                        clicked => { root.show-undo-dialog = true; }
                     }
                 }
             }
@@ -1408,7 +1545,7 @@ export component AppWindow inherits Window {
             MenuItem {
                 text: @tr("Ping");
                 clicked => {
-                    root.ping-peer(root.selected-peer-ip);
+                    root.ping-peer(root.selected-peer-ip, root.selected-peer-alias);
                     root.close-menus();
                 }
             }
@@ -1592,6 +1729,62 @@ export component AppWindow inherits Window {
         }
         Text {
             text: @tr("The network will be permanently deleted for all members.");
+            color: Theme.dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.show-reset-dialog: Dialog {
+        title: @tr("Reset Radmin?");
+        accept-text: @tr("Reset");
+        danger: true;
+        focus-self: true;
+        cancelled => { root.close-dialogs(); }
+        accepted => {
+            root.reset-radmin(root.reset-keep);
+            root.close-dialogs();
+        }
+        Text {
+            text: @tr("The next start installs it again and takes a little longer. The current installation is kept, so you can go back.");
+            color: Theme.dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: space-between;
+            Text {
+                text: @tr("Keep my name and networks");
+                color: Theme.text;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Switch {
+                checked: root.reset-keep;
+                toggled => { root.reset-keep = !root.reset-keep; }
+            }
+        }
+        if !root.reset-keep: Text {
+            text: @tr("Radmin will see a new computer: another address, and you have to join your networks again.");
+            color: Theme.warn;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.show-undo-dialog: Dialog {
+        title: @tr("Go back to the previous installation?");
+        accept-text: @tr("Restore");
+        danger: true;
+        focus-self: true;
+        cancelled => { root.close-dialogs(); }
+        accepted => {
+            root.undo-reset();
+            root.close-dialogs();
+        }
+        Text {
+            text: @tr("The current one is deleted. If it has another identity, the networks you joined with it are lost.");
             color: Theme.dim;
             font-size: 12px;
             wrap: word-wrap;

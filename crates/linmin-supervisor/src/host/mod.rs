@@ -220,6 +220,7 @@ impl Host {
         if !self.prefix.has_radmin() {
             self.install_radmin()?;
         }
+        self.prefix.take_identity().map_err(&on_prefix)?;
         self.step(Step::PreparingPrefix);
         self.prefix.install_components(&self.components()).map_err(&on_prefix)?;
 
@@ -281,6 +282,7 @@ impl Host {
                 format!("the Radmin installer finished ({status}) without installing the service"),
             ));
         }
+        self.prefix.no_early_service().map_err(&failed)?;
         // The installer registered the NDIS driver; see `scrub_ndis_driver`.
         self.prefix.scrub_ndis_driver().map_err(&failed)
     }
