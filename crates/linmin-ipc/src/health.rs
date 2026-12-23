@@ -29,6 +29,8 @@ pub enum Finding {
     Runtime(Runtime),
     /// `linmin-vpnd` answers, or why it does not.
     NetworkService(Option<Fault>),
+    /// Whether Wine is kept apart from the user's files.
+    Isolation { active: bool },
     Interface { up: bool, mtu: u32 },
     /// This machine's address on the VPN interface.
     Address(Option<Ipv4Addr>),
@@ -97,6 +99,7 @@ impl Finding {
             Self::Runtime(Runtime::Installing { .. }) => Warning,
             Self::Runtime(_) => Bad,
             Self::NetworkService(fault) => if fault.is_none() { Good } else { Bad },
+            Self::Isolation { active } => if *active { Good } else { Warning },
             Self::Interface { up, .. } => if *up { Good } else { Bad },
             Self::Address(ip) => if ip.is_some() { Good } else { Bad },
             Self::RadminService { answers } => if *answers { Good } else { Bad },

@@ -127,7 +127,21 @@ impl ServiceState {
     }
 }
 
+/// Inside Flatpak: the host's files are out of sight and out of reach.
+pub fn in_flatpak() -> bool {
+    Path::new("/.flatpak-info").exists()
+}
+
+fn service_on_the_bus() -> bool {
+    let names = zbus::blocking::Connection::system()
+        .and_then(|bus| Ok(zbus::blocking::fdo::DBusProxy::new(&bus)?.list_activatable_names()?));
+    names.is_ok_and(|names| names.iter().any(|n| n.as_str() == "io.github.lincastr.LinminVpn1"))
+}
+
 pub fn service_state() -> ServiceState {
+    if in_flatpak() {
+        return if service_on_the_bus() { ServiceState::Packaged } else { ServiceState::Missing };
+    }
     if Path::new(PACKAGED).exists() {
         return ServiceState::Packaged;
     }
@@ -140,6 +154,12 @@ pub fn service_state() -> ServiceState {
 /// Installs or removes the service, with one administrator prompt. The program
 /// does that itself; no shell runs as root.
 pub fn set_service(install: bool) -> Result<()> {
+    if in_flatpak() {
+        bail!(crate::tr!(
+            "Flatpak apps cannot install it; see the Flatpak section of docs/INSTALL.md",
+            "aplicativos Flatpak não podem instalá-lo; veja a seção Flatpak de docs/INSTALL.md"
+        ));
+    }
     let program = linmin_ipc::find_component("linmin-vpnd")
         .or_else(|| Some(PathBuf::from(INSTALLED)).filter(|p| p.exists()))
         .context("linmin-vpnd is not installed next to linmin-vpn")?;

@@ -7,8 +7,10 @@ use std::path::Path;
 use std::process::Command;
 
 const SOURCE: &str = "../../bridge/rvrelay.c";
-/// Reproducible PE output: no link timestamp, no build paths.
-const FLAGS: [&str; 5] = ["-O2", "-s", "-Wl,--no-insert-timestamp", "-ffile-prefix-map=../../=", "-o"];
+/// No build paths in the output.
+const FLAGS: [&str; 3] = ["-O2", "-s", "-ffile-prefix-map=../../="];
+/// No link time either. An option of GNU ld, which zig does not use.
+const GNU_FLAGS: &[&str] = &["-Wl,--no-insert-timestamp"];
 
 fn main() {
     println!("cargo:rerun-if-changed={SOURCE}");
@@ -23,7 +25,8 @@ fn main() {
         ],
     };
     for cc in &compilers {
-        match Command::new(&cc[0]).args(&cc[1..]).args(FLAGS).arg(&out).arg(SOURCE).status() {
+        let linker = if cc[0].ends_with("zig") { &[] } else { GNU_FLAGS };
+        match Command::new(&cc[0]).args(&cc[1..]).args(FLAGS).args(linker).arg("-o").arg(&out).arg(SOURCE).status() {
             Ok(s) if s.success() => return,
             Ok(s) => panic!("{} failed to build rvrelay.exe ({s})", cc[0]),
             Err(e) if e.kind() == ErrorKind::NotFound => {}

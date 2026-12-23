@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            appstream bubblewrap dbus-daemon desktop-file-utils gcc-mingw-w64-i686-win32 gettext \
+            iproute2 iptables libfontconfig1-dev libxkbcommon-dev libxml2-utils nftables pkg-config shellcheck
+      - name: Install the pinned Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # The tests of the network service run it inside namespaces of their own.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --locked --workspace
+      - name: Data files
+        run: |
+          shellcheck install.sh packaging/*.sh packaging/*/*.sh
+          desktop-file-validate data/linmin-vpn.desktop
+          appstreamcli validate --no-net data/io.github.lincastr.linmin-vpn.metainfo.xml
+          xmllint --noout --nonet data/dbus/*.conf data/polkit/*.policy
+          msgfmt --check -o /dev/null lang/pt_BR/LC_MESSAGES/linmin-vpn.po
+          packaging/check-versions.sh
+
+  rpm:
+    runs-on: ubuntu-24.04
+    container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
+    steps:
+      - name: Install dependencies
+        run: dnf install -y git rpm-build rpmlint 'dnf-command(builddep)'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$PWD"
+          dnf builddep -y packaging/rpm/linmin-vpn.spec
+          packaging/rpm/build.sh
+      - name: Install
+        run: |
+          dnf install -y dist/*.rpm
+          linmin-vpn --version

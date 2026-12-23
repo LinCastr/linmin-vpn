@@ -16,12 +16,13 @@ const PACKAGED_DIR: &str = "/usr/lib/linmin-vpn";
 const LOCAL_DIR: &str = "/usr/local/libexec/linmin-vpn";
 const UNIT: &str = "linmin-vpnd.service";
 
-/// (where it goes, content). `{share}` is `/usr/share` or, where that is
-/// read-only (image-based systems), `/usr/local/share`.
+/// (where it goes, content). `{share}` is `/usr/share`, the only place older
+/// polkits read, or `/usr/local/share` where that is read-only (image-based
+/// systems).
 const FILES: [(&str, &str); 6] = [
     ("/etc/systemd/system/linmin-vpnd.service", include_str!("../../../data/systemd/linmin-vpnd.service")),
     (
-        "{share}/dbus-1/system-services/io.github.lincastr.LinminVpn1.service",
+        "/usr/local/share/dbus-1/system-services/io.github.lincastr.LinminVpn1.service",
         include_str!("../../../data/dbus/io.github.lincastr.LinminVpn1.service"),
     ),
     (
@@ -77,9 +78,11 @@ impl Layout {
         Ok(())
     }
 
-    fn remove(&self) {
+    /// `packaged`: what is in `/usr/share` belongs to a package now.
+    fn remove(&self, packaged: bool) {
         // Both places for `{share}`: the system may have changed since.
-        for share in ["/usr/share", "/usr/local/share"] {
+        let shares = ["/usr/local/share", "/usr/share"];
+        for share in &shares[..if packaged { 1 } else { 2 }] {
             for (path, _) in FILES.iter().chain([&PKLA]) {
                 let _ = fs::remove_file(self.root.join(path.replace("{share}", share).trim_start_matches('/')));
             }
@@ -108,6 +111,10 @@ fn put(path: &Path, content: &[u8], mode: u32) -> Result<()> {
     fs::rename(&fresh, path).with_context(at)
 }
 
+fn packaged() -> bool {
+    Path::new(PACKAGED_DIR).join("linmin-vpnd").exists()
+}
+
 fn need_root() -> Result<()> {
     if unsafe { libc::geteuid() } != 0 {
         bail!("run this as root, for example with pkexec or sudo");
@@ -117,7 +124,7 @@ fn need_root() -> Result<()> {
 
 pub fn install() -> Result<()> {
     need_root()?;
-    if Path::new(PACKAGED_DIR).join("linmin-vpnd").exists() {
+    if packaged() {
         bail!("a package already installed it in {PACKAGED_DIR}");
     }
     // The umask of whoever called must not decide who can read these files.
@@ -135,12 +142,14 @@ pub fn install() -> Result<()> {
     Ok(())
 }
 
+/// Removes what [`install`] and older versions put on the system, and nothing
+/// that a package owns: packages run this too, so that no old copy shadows them.
 pub fn uninstall() -> Result<()> {
     need_root()?;
     if exists("systemctl") {
         optional("systemctl", &["stop", UNIT]);
     }
-    Layout::system().remove();
+    Layout::system().remove(packaged());
     reload();
     Ok(())
 }
@@ -191,7 +200,9 @@ mod tests {
                 assert!(!written.contains(PACKAGED_DIR), "{}", path.display());
                 assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o644);
             }
-            layout.remove();
+            layout.remove(true);
+            assert_eq!(count_files(&root), if share == "/usr/share" { 1 } else { 0 });
+            layout.remove(false);
             assert_eq!(count_files(&root), 0);
         }
         fs::remove_dir_all(&root).unwrap();

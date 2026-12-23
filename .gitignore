@@ -10,3 +10,6 @@ spy.txt
 /test_*.png
 /graphify-out/
 /dist/
+/packaging/flatpak/cargo-sources.json
+/build-dir/
+/.flatpak-builder/
