@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use linmin_ipc::{Display, Fault, FaultCode, Step};
 
-use prefix::{LogState, Prefix, read_log};
+use prefix::{GUI, LogState, Prefix, read_log};
 use proto::{Config, Event, NetOp, Order};
 
 /// The first start on a slow connection takes a while to register.
@@ -479,7 +479,6 @@ impl Host {
     /// Radmin's own window. An open or hidden one is replaced: there is no Wine
     /// tray to bring a minimised one back from.
     fn open_window(self: &Arc<Self>, display: &Display) {
-        const GUI: &str = "RvRvpnGui.exe";
         const COOKIE: &str = "/tmp/linmin-xauthority";
         // Before the old one ends, so that its end is not taken for this one's.
         let number = self.windows.fetch_add(1, Ordering::SeqCst) + 1;

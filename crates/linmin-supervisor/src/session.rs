@@ -150,6 +150,9 @@ impl Session {
             }
             Request::InstallRuntime => self.install_runtime(),
             Request::OpenRadminWindow { display } => {
+                if !Prefix(runtime::prefix()).has_window() {
+                    return Err(Fault::new(FaultCode::WindowMissing, "Radmin's update removed its window"));
+                }
                 let mut s = self.inner.lock().unwrap();
                 // The service takes one pipe client: ours stands down first.
                 s.client = None;

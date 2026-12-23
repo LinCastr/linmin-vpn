@@ -277,6 +277,10 @@ pub fn describe(f: &Fault) -> String {
             "This Radmin version is not supported: {m}",
             "Esta versão do Radmin não é compatível: {m}"
         ),
+        FaultCode::WindowMissing => tr!(
+            "Radmin removed its own window when it updated itself. The VPN does not need it.",
+            "O Radmin apagou a própria janela ao se atualizar. A VPN não precisa dela."
+        ),
         FaultCode::BadRequest | FaultCode::Internal => m.clone(),
     }
 }

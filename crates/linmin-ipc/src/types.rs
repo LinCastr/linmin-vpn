@@ -184,6 +184,8 @@ pub enum FaultCode {
     /// The supervisor could not be found, started or reached.
     SupervisorUnavailable,
     BadRequest,
+    /// This Radmin installation has no window of its own (any more).
+    WindowMissing,
     /// The runtime has not been downloaded yet.
     RuntimeMissing,
     /// A runtime file does not match its pinned checksum.
