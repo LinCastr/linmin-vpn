@@ -24,6 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: find
+        # With pipefail, which the default shell lacks: a failed search must fail.
+        shell: bash
         run: packaging/check-upstream.sh find | tee -a "$GITHUB_OUTPUT"
 
   try:

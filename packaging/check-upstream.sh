@@ -20,7 +20,9 @@ pinned() { awk -v key="$1" -v field="$2" '$1 == key { print $field }' "$lock"; }
 # Sets version, appimage and installer. The names come from the network and end
 # up in files and issues, so they have to look like what they should be.
 newest() {
-    version=${UPSTREAM_VERSION:-$(get "https://api.github.com/repos/$repo/releases/latest" | sed -nE 's/^ *"tag_name": *"v([0-9.]+)".*/\1/p')}
+    # Not the API: it refuses GitHub's own runners without a token.
+    version=${UPSTREAM_VERSION:-$(get --head --output /dev/null --write-out '%{url_effective}' "https://github.com/$repo/releases/latest" |
+        sed -nE 's#.*/releases/tag/v([0-9.]+)$#\1#p')}
     [[ $version =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "no release found in $repo" >&2; return 1; }
     installer=${RADMIN_INSTALLER:-$(get https://www.radmin-vpn.com/ |
         grep -oE 'https://download\.radmin-vpn\.com/download/files/Radmin_VPN_[0-9.]+\.exe' | sort -Vu | tail -1)}
