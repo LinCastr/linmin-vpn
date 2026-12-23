@@ -10,10 +10,11 @@ pub mod proto;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -42,12 +43,26 @@ struct Host {
     /// Children that must not outlive the session.
     bridge: Mutex<Option<Child>>,
     stopping: AtomicBool,
+    /// Radmin windows opened so far. Only the last one matters.
+    windows: AtomicU32,
 }
 
 type HostResult<T = ()> = std::result::Result<T, Fault>;
 
 fn fault(code: FaultCode) -> impl Fn(anyhow::Error) -> Fault {
     move |e| Fault::new(code, format!("{e:#}"))
+}
+
+/// Writes a file that is ours alone. Without a sandbox `/tmp` is everyone's: a
+/// file someone else left there is never written to, nor trusted.
+fn put_private(path: &Path, content: &[u8], mode: u32) -> Result<()> {
+    let at = || path.display().to_string();
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).with_context(at),
+        _ => {}
+    }
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path).with_context(at)?;
+    file.write_all(content).with_context(at)
 }
 
 /// Entry point of `linmin-supervisor host`. Never returns.
@@ -66,6 +81,7 @@ pub fn main() -> ! {
         replies: Mutex::new(rx),
         bridge: Mutex::new(None),
         stopping: AtomicBool::new(false),
+        windows: AtomicU32::new(0),
     });
     {
         let host = Arc::clone(&host);
@@ -208,7 +224,7 @@ impl Host {
         self.prefix.install_components(&self.components()).map_err(&on_prefix)?;
 
         let mac = self.prefix.mac().map_err(&on_prefix)?;
-        fs::write(MAC_FILE, mac).map_err(|e| on_prefix(e.into()))?;
+        put_private(Path::new(MAC_FILE), &mac, 0o600).map_err(&on_prefix)?;
         self.step(Step::CreatingInterface);
         self.net(NetOp::Open { mac: prefix::format_mac(&mac) })?;
         self.start_bridge().map_err(fault(FaultCode::NetworkFailed))?;
@@ -322,8 +338,8 @@ impl Host {
     /// spaces, and the runtime may live in one.
     fn preload(&self, name: &str) -> Result<PathBuf> {
         let to = Path::new("/tmp").join(name);
-        let _ = fs::remove_file(&to);
-        fs::copy(self.components().join(name), &to).with_context(|| name.to_string())?;
+        let shim = fs::read(self.components().join(name)).with_context(|| name.to_string())?;
+        put_private(&to, &shim, 0o700)?;
         Ok(to)
     }
 
@@ -418,8 +434,7 @@ impl Host {
     /// Every connection to the relay socket gets its own `rvrelay.exe`, which
     /// ends with the connection.
     fn serve_relays(self: &Arc<Self>) -> Result<()> {
-        let _ = fs::remove_file(RELAY_FILE);
-        fs::write(RELAY_FILE, RELAY).context(RELAY_FILE)?;
+        put_private(Path::new(RELAY_FILE), RELAY, 0o700)?;
         let _ = fs::remove_file(&self.cfg.relay_socket);
         let listener = UnixListener::bind(&self.cfg.relay_socket).context("relay socket")?;
         let host = Arc::clone(self);
@@ -463,9 +478,14 @@ impl Host {
     /// tray to bring a minimised one back from.
     fn open_window(self: &Arc<Self>, display: &Display) {
         const GUI: &str = "RvRvpnGui.exe";
+        const COOKIE: &str = "/tmp/linmin-xauthority";
+        // Before the old one ends, so that its end is not taken for this one's.
+        let number = self.windows.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self.run_for(self.wine().args(["taskkill", "/F", "/IM", GUI]), Duration::from_secs(5));
-        let cookie = Path::new("/tmp/linmin-xauthority");
-        let _ = fs::write(cookie, &display.xauthority);
+        if let Err(e) = put_private(Path::new(COOKIE), &display.xauthority, 0o600) {
+            eprintln!("[!] {GUI}: {e:#}");
+            return self.emit(&Event::WindowClosed);
+        }
         let child = self
             .wine()
             // The session's own desktop started without a display, and a desktop
@@ -473,7 +493,7 @@ impl Host {
             .args(["explorer", "/desktop=root", GUI])
             .current_dir(self.prefix.radmin_dir())
             .env("DISPLAY", &display.name)
-            .env("XAUTHORITY", cookie)
+            .env("XAUTHORITY", COOKIE)
             .env("LIBGL_ALWAYS_SOFTWARE", "1")
             .env("GALLIUM_DRIVER", "llvmpipe")
             .spawn();
@@ -482,7 +502,9 @@ impl Host {
                 let host = Arc::clone(self);
                 std::thread::spawn(move || {
                     let _ = child.wait();
-                    host.emit(&Event::WindowClosed);
+                    if host.windows.load(Ordering::SeqCst) == number {
+                        host.emit(&Event::WindowClosed);
+                    }
                 });
             }
             Err(e) => {

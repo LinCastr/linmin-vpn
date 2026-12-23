@@ -254,6 +254,8 @@ impl Session {
         }
         if engine.window_open() {
             s.client = None;
+            // The service talks to that window now, not to us.
+            s.last_heard = Some(Instant::now());
             return;
         }
         if s.client.as_ref().is_some_and(|c| !c.is_alive()) {

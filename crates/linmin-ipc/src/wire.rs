@@ -1,6 +1,8 @@
 //! Framing: one JSON object per line, inside a version envelope.
 
 use std::io::{BufRead, BufReader, Error, ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -52,6 +54,23 @@ pub fn read_message<T: DeserializeOwned>(r: impl Read) -> Result<T, Fault> {
         ));
     }
     serde_json::from_str(&line).map_err(bad)
+}
+
+/// Whether the other end of a socket runs as this user. The socket lives in a 0700
+/// directory; this also holds if that ever fails.
+pub fn same_user(stream: &UnixStream) -> bool {
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        )
+    };
+    rc == 0 && cred.uid == unsafe { libc::getuid() }
 }
 
 #[cfg(test)]

@@ -21,6 +21,8 @@ pub struct Mapping {
     gateway: Gateway,
     local: IpAddr,
     ports: Vec<(Protocol, u16)>,
+    /// How many of `ports` the router accepted. The rest may be someone else's.
+    ours: usize,
 }
 
 impl From<Protocol> for PortMappingProtocol {
@@ -74,15 +76,15 @@ impl Mapping {
     pub fn open(gateway: Gateway, ports: Vec<(Protocol, u16)>) -> Result<Self, Fault> {
         let local = local_address(gateway.addr)
             .map_err(|e| Fault::new(FaultCode::PortMappingFailed, format!("local address: {e}")))?;
-        let me = Self { gateway, local, ports };
+        let mut me = Self { gateway, local, ports, ours: 0 };
         // On failure, dropping `me` removes the ones that did work.
         me.renew()?;
         Ok(me)
     }
 
     /// Creates the mappings, or extends their lease.
-    pub fn renew(&self) -> Result<(), Fault> {
-        for &(protocol, port) in &self.ports {
+    pub fn renew(&mut self) -> Result<(), Fault> {
+        for (i, &(protocol, port)) in self.ports.iter().enumerate() {
             let add = |lease: Duration| {
                 let local = SocketAddr::new(self.local, port);
                 self.gateway.add_port(protocol.into(), port, local, lease.as_secs() as u32, NAME)
@@ -93,6 +95,7 @@ impl Mapping {
                 other => other,
             }
             .map_err(|e| Fault::new(FaultCode::PortMappingFailed, format!("{protocol:?} {port}: {e}")))?;
+            self.ours = self.ours.max(i + 1);
         }
         Ok(())
     }
@@ -114,7 +117,7 @@ impl Mapping {
 
 impl Drop for Mapping {
     fn drop(&mut self) {
-        for &(protocol, port) in &self.ports {
+        for &(protocol, port) in &self.ports[..self.ours] {
             if let Err(e) = self.gateway.remove_port(protocol.into(), port) {
                 eprintln!("linmin-supervisor: remove the {protocol:?} {port} mapping: {e}");
             }
@@ -148,7 +151,7 @@ radminvpn0\t0000001A\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0
     }
 
     /// A router on loopback, just complete enough for the real client.
-    fn router(only_permanent: bool) -> (SearchOptions, mpsc::Receiver<String>) {
+    fn router(only_permanent: bool, taken: Option<u16>) -> (SearchOptions, mpsc::Receiver<String>) {
         let http = TcpListener::bind("127.0.0.1:0").unwrap();
         let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = http.local_addr().unwrap().port();
@@ -200,6 +203,14 @@ radminvpn0\t0000001A\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0
                             "NewInternalClient", "NewEnabled", "NewPortMappingDescription", "NewLeaseDuration"]),
                         args(&["NewRemoteHost", "NewExternalPort", "NewProtocol"]),
                     )
+                } else if taken.is_some_and(|port| body.contains("AddPortMapping") && body.contains(&format!(">{port}<"))) {
+                    status = "500 Internal Server Error";
+                    "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><s:Fault>\
+                     <faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail>\
+                     <UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>718</errorCode>\
+                     <errorDescription>ConflictInMappingEntry</errorDescription></UPnPError></detail>\
+                     </s:Fault></s:Body></s:Envelope>"
+                        .into()
                 } else if only_permanent && body.contains(">3600<") {
                     status = "500 Internal Server Error";
                     "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><s:Fault>\
@@ -231,9 +242,9 @@ radminvpn0\t0000001A\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0
     #[test]
     fn maps_renews_and_removes() {
         for (only_permanent, lease) in [(false, 3600), (true, 0)] {
-            let (options, seen) = router(only_permanent);
+            let (options, seen) = router(only_permanent, None);
             let ports = vec![(Protocol::Tcp, 50000), (Protocol::Udp, 50000)];
-            let mapping = Mapping::open(search(options).unwrap(), ports).unwrap();
+            let mut mapping = Mapping::open(search(options).unwrap(), ports).unwrap();
             assert_eq!(mapping.describe(), "TCP 50000, UDP 50000");
             mapping.renew().unwrap();
             drop(mapping);
@@ -242,5 +253,13 @@ radminvpn0\t0000001A\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0
             let expected: Vec<String> = add.iter().chain(&add).chain(&remove).cloned().collect();
             assert_eq!(seen.try_iter().collect::<Vec<_>>(), expected);
         }
+    }
+    #[test]
+    fn a_mapping_that_is_taken_stays_with_its_owner() {
+        let (options, seen) = router(false, Some(50001));
+        let ports = vec![(Protocol::Tcp, 50000), (Protocol::Tcp, 50001), (Protocol::Tcp, 50002)];
+        assert!(Mapping::open(search(options).unwrap(), ports).is_err());
+        let expected = ["AddPortMapping TCP 50000 3600", "DeletePortMapping TCP 50000"];
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), expected);
     }
 }

@@ -16,7 +16,7 @@ mod wire;
 pub use client::{call, call_timeout, ensure_running, find_component, is_running};
 pub use health::*;
 pub use types::*;
-pub use wire::{MAX_LINE, read_message, write_message};
+pub use wire::{MAX_LINE, read_message, same_user, write_message};
 
 use std::path::PathBuf;
 

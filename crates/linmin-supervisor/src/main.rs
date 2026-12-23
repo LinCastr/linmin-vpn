@@ -8,6 +8,7 @@ mod engine;
 mod extras;
 mod health;
 mod host;
+mod legacy;
 mod msg;
 mod net;
 mod pipe;

@@ -17,7 +17,7 @@ use crate::extras::{self, Report};
 use crate::host::proto::{Config, Event, Order};
 use crate::net::Net;
 use crate::sandbox::{Isolation, Mounts, isolation};
-use crate::{net, runtime, sandbox};
+use crate::{legacy, net, runtime, sandbox};
 
 /// How long Wine gets to close before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(20);
@@ -158,6 +158,7 @@ impl Engine {
 
     /// The whole session. Returns when the host is gone and the system is clean.
     fn run(&self) -> Result<(), Fault> {
+        legacy::end(&runtime::data_dir().join("launcher.pid"), &runtime::prefix());
         if net::busy() {
             return Err(Fault::new(FaultCode::InterfaceBusy, format!("{} is in use", net::DEV)));
         }

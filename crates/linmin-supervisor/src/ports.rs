@@ -34,18 +34,25 @@ pub fn of_radmin(prefix: &Path) -> Vec<(Protocol, u16)> {
     ports
 }
 
-fn sockets_of_wineserver(prefix: &Path) -> HashSet<u64> {
+pub fn processes() -> impl Iterator<Item = i32> {
+    fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok())
+}
+
+/// The `wineserver` processes that serve this prefix.
+pub fn wineservers(prefix: &Path) -> Vec<i32> {
     let ours = format!("WINEPREFIX={}", prefix.display());
+    let is_ours = |pid: &i32| {
+        fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "wineserver")
+            && fs::read(format!("/proc/{pid}/environ"))
+                .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == ours.as_bytes()))
+    };
+    processes().filter(is_ours).collect()
+}
+
+fn sockets_of_wineserver(prefix: &Path) -> HashSet<u64> {
     let mut inodes = HashSet::new();
-    for process in fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let dir = process.path();
-        let is_ours = fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim() == "wineserver")
-            && fs::read(dir.join("environ"))
-                .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == ours.as_bytes()));
-        if !is_ours {
-            continue;
-        }
-        for fd in fs::read_dir(dir.join("fd")).into_iter().flatten().flatten() {
+    for pid in wineservers(prefix) {
+        for fd in fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten() {
             let inode: Option<u64> = fs::read_link(fd.path()).ok().and_then(|target| {
                 target.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
             });

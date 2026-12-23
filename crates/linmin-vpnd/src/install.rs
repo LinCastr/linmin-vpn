@@ -69,6 +69,11 @@ impl Layout {
             .collect()
     }
 
+    /// Whether [`install`] or an older version put a program here.
+    fn installed(&self) -> bool {
+        ["linmin-vpnd", "radmin-net"].iter().any(|file| self.path(LOCAL_DIR).join(file).exists())
+    }
+
     fn write(&self, binary: &Path) -> Result<()> {
         put(&self.path(LOCAL_DIR).join("linmin-vpnd"), &fs::read(binary)?, 0o755)?;
         for (path, text) in self.files() {
@@ -146,10 +151,16 @@ pub fn install() -> Result<()> {
 /// that a package owns: packages run this too, so that no old copy shadows them.
 pub fn uninstall() -> Result<()> {
     need_root()?;
+    let (layout, packaged) = (Layout::system(), packaged());
+    // Without a copy of ours, what is in /etc is the administrator's.
+    if packaged && !layout.installed() {
+        reload();
+        return Ok(());
+    }
     if exists("systemctl") {
         optional("systemctl", &["stop", UNIT]);
     }
-    Layout::system().remove(packaged());
+    layout.remove(packaged);
     reload();
     Ok(())
 }
@@ -190,6 +201,7 @@ mod tests {
         fs::write(root.join(&OLD_HELPER[1..]), "old").unwrap();
         for share in ["/usr/share", "/usr/local/share"] {
             let layout = Layout { root: root.clone(), share };
+            assert_eq!(layout.installed(), share == "/usr/share", "the old helper counts, once");
             layout.write(Path::new("/proc/self/exe")).unwrap();
             assert!(!root.join(&OLD_HELPER[1..]).exists());
             let files = layout.files();
@@ -200,7 +212,9 @@ mod tests {
                 assert!(!written.contains(PACKAGED_DIR), "{}", path.display());
                 assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o644);
             }
+            assert!(layout.installed());
             layout.remove(true);
+            assert!(!layout.installed());
             assert_eq!(count_files(&root), if share == "/usr/share" { 1 } else { 0 });
             layout.remove(false);
             assert_eq!(count_files(&root), 0);
