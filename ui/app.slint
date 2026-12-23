@@ -11,6 +11,12 @@ struct PeerInfo {
     applicant: bool,
 }
 
+struct HealthLine {
+    verdict: int, // 0 good, 1 warning, 2 bad
+    title: string,
+    advice: string,
+}
+
 struct NetInfo {
     name: string,
     // Hex GUID, used to address commands back to this network.
@@ -481,21 +487,32 @@ export component AppWindow inherits Window {
     in-out property <string> props-new-pw-confirm;
 
     // Setup
-    in property <bool> has-appimage;
-    in property <bool> has-local-copy;
+    in property <bool> runtime-ready;
     in property <bool> downloading;
     in property <float> download-progress;
     in property <string> download-text;
-    in property <int> helper-state; // 0 missing, 1 outdated, 2 ok
+    in property <int> service-state; // 0 missing, 1 outdated, 2 installed, 3 packaged
     in property <bool> busy;
 
     // Settings
     in-out property <bool> show-settings;
+    in-out property <bool> show-health;
+    in property <bool> checking;
+    in property <[HealthLine]> health-lines;
+    in property <string> health-summary;
+    in property <bool> health-tunable;
+    /// Any page over the main one.
+    property <bool> show-page: root.show-settings || root.show-health;
     in property <int> theme-mode;
     in property <bool> wallust-available;
     in property <int> language;
     in property <bool> autostart;
     in property <bool> connect-on-login;
+    in property <bool> open-firewall;
+    in property <string> firewall-status;
+    in property <bool> port-mapping;
+    in property <string> port-mapping-status;
+    in property <bool> lan-broadcast;
 
     // Update
     in-out property <bool> update-available: false;
@@ -519,12 +536,17 @@ export component AppWindow inherits Window {
     // (network id, node id)
     callback approve-join(string, string);
     callback download;
-    callback install-helper;
-    callback remove-helper;
+    callback install-service;
+    callback remove-service;
     callback set-theme(int);
     callback set-language(int);
     callback set-autostart(bool);
     callback set-connect-on-login(bool);
+    callback set-open-firewall(bool);
+    callback set-port-mapping(bool);
+    callback set-lan-broadcast(bool);
+    callback check-health;
+    callback tune;
     callback open-log;
     callback quit-app;
     callback check-for-updates;
@@ -625,7 +647,7 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             alignment: space-between;
             height: 22px;
-            if !root.show-settings: HorizontalLayout {
+            if !root.show-page: HorizontalLayout {
                 spacing: 14px;
                 Rectangle {
                     HorizontalLayout {
@@ -678,7 +700,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if !root.show-settings: Rectangle {
+            if !root.show-page: Rectangle {
                 height: 20px;
                 border-radius: 10px;
                 background: root.update-available ? (upd-ta.has-hover ? #22c55e28 : #22c55e14) : (upd-ta.has-hover ? Theme.raised : transparent);
@@ -715,14 +737,14 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.show-settings: Text {
-                text: @tr("Settings");
+            if root.show-page: Text {
+                text: root.show-health ? @tr("Check connection") : @tr("Settings");
                 font-size: 13px;
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
             }
-            if root.show-settings: Rectangle {
+            if root.show-page: Rectangle {
                 HorizontalLayout {
                     padding-left: 6px;
                     padding-right: 6px;
@@ -735,17 +757,17 @@ export component AppWindow inherits Window {
                 }
                 TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { root.show-settings = false; }
+                    clicked => { root.show-settings = false; root.show-health = false; }
                 }
             }
         }
 
         // Main Page --------------------------------------------------------
-        if !root.show-settings: VerticalLayout {
+        if !root.show-page: VerticalLayout {
             spacing: 12px;
             vertical-stretch: 1;
 
-            if !root.has-appimage: VerticalLayout {
+            if !root.runtime-ready: VerticalLayout {
                 spacing: 8px;
                 vertical-stretch: 0;
                 Text {
@@ -755,7 +777,6 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     text: root.downloading ? root.download-text
-                        : root.has-local-copy ? @tr("The file is already in your Downloads folder; nothing to download.")
                         : @tr("It runs the official Radmin VPN through Wine (radmin-vpn-linux, about 180 MB).");
                     color: Theme.dim;
                     font-size: 12px;
@@ -775,7 +796,7 @@ export component AppWindow inherits Window {
                 if !root.downloading: HorizontalLayout {
                     alignment: start;
                     Button {
-                        text: root.has-local-copy ? @tr("Install") : @tr("Download");
+                        text: @tr("Download");
                         primary: true;
                         clicked => { root.download(); }
                     }
@@ -783,7 +804,7 @@ export component AppWindow inherits Window {
             }
 
             // Identity Header Card (Power Button + Name + IP + Status Pill)
-            if root.has-appimage: Rectangle {
+            if root.runtime-ready: Rectangle {
                 vertical-stretch: 0;
                 background: Theme.surface;
                 border-radius: 6px;
@@ -801,7 +822,7 @@ export component AppWindow inherits Window {
                         PowerButton {
                             checked: root.phase == 2;
                             connecting: root.phase == 1;
-                            enabled: root.has-appimage && root.phase != 3;
+                            enabled: root.runtime-ready && root.phase != 3;
                             clicked => { root.toggle-vpn(); }
                         }
                     }
@@ -856,7 +877,7 @@ export component AppWindow inherits Window {
             }
 
             // Networks Section
-            if root.has-appimage: VerticalLayout {
+            if root.runtime-ready: VerticalLayout {
                 spacing: 6px;
                 vertical-stretch: 1;
 
@@ -1083,6 +1104,61 @@ export component AppWindow inherits Window {
             }
         }
 
+        // Health Page ------------------------------------------------------
+        if root.show-health: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 10px;
+            Text {
+                text: root.checking ? @tr("Checking…") : root.health-summary;
+                color: Theme.dim;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-right: 12px;
+                    spacing: 10px;
+                    alignment: start;
+                    opacity: root.checking ? 0.5 : 1;
+                    for line in root.health-lines: HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            padding-top: 5px;
+                            alignment: start;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: line.verdict == 0 ? Theme.ok : line.verdict == 1 ? Theme.warn : Theme.error;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text { text: line.title; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+                            if line.advice != "": Text { text: line.advice; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: @tr("Check again");
+                    enabled: !root.checking;
+                    clicked => { root.check-health(); }
+                }
+                if root.health-tunable: Button {
+                    text: @tr("Fix for now");
+                    primary: true;
+                    enabled: !root.checking;
+                    clicked => { root.tune(); }
+                }
+            }
+        }
+
         // Settings Page ----------------------------------------------------
         if root.show-settings: ScrollView {
             vertical-stretch: 1;
@@ -1134,23 +1210,57 @@ export component AppWindow inherits Window {
                     }
                 }
                 Divider { }
-                SectionLabel { text: @tr("PERMISSIONS"); }
+                SectionLabel { text: @tr("NETWORK"); }
                 Row {
-                    title: @tr("Turn on without a password");
-                    hint: root.helper-state == 2
-                        ? @tr("Only changes the VPN interface.")
+                    clickable: true;
+                    clicked => { root.set-open-firewall(!root.open-firewall); }
+                    title: @tr("Open the firewall for games");
+                    hint: root.firewall-status != "" ? root.firewall-status : @tr("Only for the VPN, while it is on.");
+                    Switch {
+                        passive: true;
+                        checked: root.open-firewall;
+                        toggled => { root.set-open-firewall(!root.open-firewall); }
+                    }
+                }
+                Row {
+                    clickable: true;
+                    clicked => { root.set-port-mapping(!root.port-mapping); }
+                    title: @tr("Open a port on the router");
+                    hint: root.port-mapping-status != "" ? root.port-mapping-status : @tr("Direct connections, less delay (UPnP).");
+                    Switch {
+                        passive: true;
+                        checked: root.port-mapping;
+                        toggled => { root.set-port-mapping(!root.port-mapping); }
+                    }
+                }
+                Row {
+                    clickable: true;
+                    clicked => { root.set-lan-broadcast(!root.lan-broadcast); }
+                    title: @tr("Send LAN searches to the VPN");
+                    hint: @tr("For games that do not find each other.");
+                    Switch {
+                        passive: true;
+                        checked: root.lan-broadcast;
+                        toggled => { root.set-lan-broadcast(!root.lan-broadcast); }
+                    }
+                }
+                Row {
+                    title: @tr("Network service");
+                    hint: root.service-state == 3 ? @tr("Installed by the system.")
+                        : root.service-state == 2 ? @tr("Only changes the VPN interface.")
                         : @tr("Asks for the admin password.");
-                    Button {
-                        text: root.helper-state == 2 ? @tr("Uninstall") : @tr("Allow");
+                    if root.service-state != 3: Button {
+                        text: root.service-state == 2 ? @tr("Uninstall")
+                            : root.service-state == 1 ? @tr("Update") : @tr("Allow");
                         enabled: !root.busy;
                         clicked => {
-                            if root.helper-state == 2 { root.remove-helper(); } else { root.install-helper(); }
+                            if root.service-state == 2 { root.remove-service(); } else { root.install-service(); }
                         }
                     }
                 }
                 Divider { }
                 Row {
-                    title: @tr("Launcher log");
+                    title: @tr("Session log");
                     Button {
                         text: @tr("Open");
                         clicked => { root.open-log(); }
@@ -1220,9 +1330,19 @@ export component AppWindow inherits Window {
                 }
             }
             MenuItem {
+                text: @tr("Check connection");
+                clicked => {
+                    root.close-menus();
+                    root.show-settings = false;
+                    root.show-health = true;
+                    root.check-health();
+                }
+            }
+            MenuItem {
                 text: @tr("Settings");
                 clicked => {
                     root.close-menus();
+                    root.show-health = false;
                     root.show-settings = true;
                 }
             }

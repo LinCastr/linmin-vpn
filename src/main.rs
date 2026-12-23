@@ -1,19 +1,16 @@
 //! linmin-vpn: a small native front end for Radmin VPN on Linux.
 //!
-//! It runs the radmin-vpn-linux AppImage without a terminal, keeps an icon in
-//! the system tray (StatusNotifierItem) and, after a one-time setup, never asks
-//! for the sudo password. Radmin's own window is still used for managing
-//! networks, since its service protocol is not public.
+//! This binary is only the interface: a window, a tray icon and a command line.
+//! Wine, the Radmin service and the network belong to `linmin-supervisor`, which
+//! it reaches through the typed requests in `linmin-ipc` and nothing else.
 
+mod backend;
+mod health;
 mod i18n;
-mod msg;
-mod pipe;
-mod proto;
+mod notify;
 mod setup;
-mod state;
 mod theme;
 mod update;
-mod vpn;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -22,10 +19,10 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
+use linmin_ipc::{Fault, Notice, Finding, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -63,10 +60,6 @@ fn socket_path() -> PathBuf {
 }
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
-/// Set while the user has opened Radmin's own Wine window. The service accepts
-/// one GUI client on the pipe, so the native pipe client stands down until the
-/// VPN is toggled off again.
-static WINE_GUI: AtomicBool = AtomicBool::new(false);
 /// False while no tray host exists (stock GNOME, or a bar not up yet).
 static TRAY_ONLINE: AtomicBool = AtomicBool::new(true);
 
@@ -74,7 +67,7 @@ static TRAY_ONLINE: AtomicBool = AtomicBool::new(true);
 
 struct Tray {
     ui: slint::Weak<AppWindow>,
-    phase: vpn::Phase,
+    phase: Phase,
     ip: String,
 }
 
@@ -151,7 +144,7 @@ impl ksni::Tray for Tray {
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::*;
-        let active = matches!(self.phase, vpn::Phase::On | vpn::Phase::Starting(_));
+        let active = matches!(self.phase, Phase::On | Phase::Starting(_));
         let mut items: Vec<ksni::MenuItem<Self>> = vec![
             StandardItem {
                 label: phase_text(&self.phase, &self.ip),
@@ -162,7 +155,7 @@ impl ksni::Tray for Tray {
             MenuItem::Separator,
             StandardItem {
                 label: if active { tr!("Turn off", "Desligar") } else { tr!("Turn on", "Ligar") },
-                enabled: self.phase != vpn::Phase::Stopping,
+                enabled: self.phase != Phase::Stopping,
                 activate: Box::new(|t: &mut Self| t.on_ui(|ui| ui.invoke_toggle_vpn())),
                 ..Default::default()
             }
@@ -184,7 +177,7 @@ impl ksni::Tray for Tray {
         items.extend([
             StandardItem {
                 label: tr!("Manage networks", "Gerenciar redes"),
-                enabled: self.phase == vpn::Phase::On,
+                enabled: self.phase == Phase::On,
                 activate: Box::new(|t: &mut Self| t.on_ui(|ui| ui.invoke_open_radmin())),
                 ..Default::default()
             }
@@ -203,8 +196,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: tr!("Quit", "Sair"),
                 activate: Box::new(|_: &mut Self| {
-                    QUITTING.store(true, Ordering::Relaxed);
-                    vpn::stop();
+                    quit_and_disconnect();
                 }),
                 ..Default::default()
             }
@@ -214,107 +206,37 @@ impl ksni::Tray for Tray {
     }
 }
 
-fn phase_text(p: &vpn::Phase, ip: &str) -> String {
+fn phase_text(p: &Phase, ip: &str) -> String {
     match p {
-        vpn::Phase::Off => tr!("Off", "Desligada"),
-        vpn::Phase::Starting(_) => tr!("Connecting…", "Conectando…"),
-        vpn::Phase::On => tr!("Connected — {ip}", "Conectada — {ip}"),
-        vpn::Phase::Stopping => tr!("Turning off…", "Desligando…"),
-        vpn::Phase::Failed(_) => tr!("Stopped unexpectedly", "Parou sozinha"),
+        Phase::Off => tr!("Off", "Desligada"),
+        Phase::Starting(_) => tr!("Connecting…", "Conectando…"),
+        Phase::On => tr!("Connected — {ip}", "Conectada — {ip}"),
+        Phase::Stopping => tr!("Turning off…", "Desligando…"),
+        Phase::Failed(_) => tr!("Stopped unexpectedly", "Parou sozinha"),
     }
 }
 
-// Pipe client lifecycle -------------------------------------------------------
-
-/// Keeps the native pipe client in step with the current phase and returns a
-/// live snapshot, or `None` when there is no live client this tick.
-///
-/// `code` is the phase code (2 = On). The client is connected lazily when the
-/// VPN is up and the Wine window is not in use, dropped when the VPN goes down,
-/// and reconnected if the relay dies.
-fn live_state(
-    cell: &Rc<RefCell<Option<Arc<pipe::Client>>>>,
-    code: i32,
-) -> Option<state::State> {
-    let on = code == 2;
-    // The Wine window was closed: take the pipe back.
-    if WINE_GUI.load(Ordering::Relaxed) && vpn::find_procs("RvRvpnGui.exe").is_empty() {
-        WINE_GUI.store(false, Ordering::Relaxed);
-    }
-    let wine_gui = WINE_GUI.load(Ordering::Relaxed);
-
-    // Drop the client when it should not be running or has died.
-    {
-        let mut slot = cell.borrow_mut();
-        let dead = slot.as_ref().map(|c| !c.is_alive()).unwrap_or(false);
-        if !on || wine_gui || dead {
-            slot.take();
-        }
-    }
-    if !on || wine_gui {
-        LAST_LIVE.with(|last| last.borrow_mut().take());
-        return None;
-    }
-    // Connect if we have no client yet.
-    if cell.borrow().is_none() {
-        match pipe::Client::connect_installed() {
-            Ok(c) => {
-                let c = Arc::new(c);
-                pipe::spawn_heartbeat(Arc::clone(&c));
-                let _ = c.switch_power(true);
-                *cell.borrow_mut() = Some(c);
-            }
-            // Leave the slot empty; the ARP fallback covers this tick and we
-            // retry on the next one.
-            Err(_) => return None,
-        }
-    }
-    let client = cell.borrow().as_ref().map(Arc::clone)?;
-    let snap = client.snapshot();
-    if snap.power == Some(false) {
-        let _ = client.switch_power(true);
-    }
-    // The service only sends the full state (event 34) right after a client
-    // connects, and not every later change arrives as an event we parse (a
-    // join request, or networks loaded after the client connected while the
-    // service was still starting). Reconnecting gets a fresh full state: soon
-    // when it came empty, and periodically otherwise.
-    let resync_after = if snap.networks.is_empty() {
-        PIPE_RESYNC_EMPTY
-    } else {
-        PIPE_RESYNC_PERIOD
-    };
-    if client.age() >= resync_after {
-        cell.borrow_mut().take();
-    }
-    LAST_LIVE.with(|last| {
-        let mut last = last.borrow_mut();
-        if !snap.networks.is_empty() {
-            *last = Some(snap.clone());
-            return Some(snap);
-        }
-        // A fresh client has not received its full state yet: keep showing
-        // the previous one instead of flashing the ARP fallback.
-        match last.as_ref() {
-            Some(prev) if client.age() < PIPE_RESYNC_EMPTY => Some(prev.clone()),
-            _ => Some(snap),
-        }
-    })
+/// Turns the VPN off; the status timer ends the event loop once it is down.
+fn quit_and_disconnect() {
+    QUITTING.store(true, Ordering::Relaxed);
+    std::thread::spawn(|| backend::send(&Request::Stop));
 }
 
-/// How long a pipe client may report no networks before it is reconnected.
-const PIPE_RESYNC_EMPTY: Duration = Duration::from_secs(4);
-/// How often a healthy pipe client is reconnected to refresh the full state.
-const PIPE_RESYNC_PERIOD: Duration = Duration::from_secs(20);
-
-thread_local! {
-    /// Last live snapshot that had networks, shown while a new client syncs.
-    static LAST_LIVE: RefCell<Option<state::State>> = const { RefCell::new(None) };
+/// The window was closed and there is no tray icon to come back from. The
+/// supervisor keeps the VPN up on its own, so only this process ends, and the
+/// user is told how to get back: opening the app again finds the same session.
+fn leave_without_tray() {
+    if matches!(backend::latest().map(|s| s.phase), Some(Phase::On | Phase::Starting(_))) {
+        notify::send(&tr!(
+            "The VPN is still on. Open Linmin VPN again to see it or turn it off.",
+            "A VPN continua ligada. Abra o Linmin VPN de novo para ver ou desligar."
+        ));
+    }
+    let _ = slint::quit_event_loop();
 }
 
-/// Converts a state::Node into the Slint PeerInfo struct.
-fn peer_info(node: &state::Node) -> PeerInfo {
-    let ip = node.ipv4.map(|a| a.to_string()).unwrap_or_default();
+fn peer_info(node: &linmin_ipc::Node) -> PeerInfo {
+    let ip = node.ip.map(|a| a.to_string()).unwrap_or_default();
     let alias = if node.alias.is_empty() {
         ip.clone()
     } else {
@@ -331,43 +253,38 @@ fn peer_info(node: &state::Node) -> PeerInfo {
         online: node.online,
         latency: latency.into(),
         id: node.id.to_string().into(),
-        applicant: node.is_applicant(),
+        applicant: node.applicant,
     }
 }
 
-/// Builds the network rows for the UI from a live snapshot, or a single
-/// fallback "network" from the ARP addresses when there is no live data yet.
-fn network_rows(live: Option<&state::State>, arp: &[String]) -> Vec<NetInfo> {
-    if let Some(st) = live.filter(|s| !s.networks.is_empty()) {
+/// Builds the network rows for the UI, or a single fallback "network" from the
+/// addresses the kernel has seen while the service has not sent its list.
+fn network_rows(snap: &Snapshot) -> Vec<NetInfo> {
+    if let Some(networks) = snap.networks.as_ref().filter(|n| !n.is_empty()) {
         let cache = setup::load_networks_cache();
-        return st
-            .networks
+        return networks
             .iter()
             .map(|net| {
                 let peers: Vec<PeerInfo> = net.nodes.iter().map(peer_info).collect();
-                let id_str = hex_guid(&net.guid);
-                let (allow_pw, block_new) = if net.has_prop_a || net.has_prop_c {
-                    (net.allow_without_password, net.block_new_members)
-                } else if let Some(saved) = cache.get(&id_str) {
-                    (saved.allow_without_password, saved.block_new_members)
-                } else {
-                    (net.allow_without_password, net.block_new_members)
-                };
+                let id = net.id.to_string();
+                let saved = cache.get(&id).filter(|_| !net.props_known);
                 NetInfo {
                     name: net.name.clone().into(),
-                    id: id_str.into(),
                     online: peers.iter().filter(|p| p.online).count() as i32,
                     total: peers.len() as i32,
                     collapsed: false,
-                    allow_without_password: allow_pw,
-                    block_new_members: block_new,
-                    can_delete: net.can_delete(),
-                    last_admin: net.is_last_admin(),
+                    allow_without_password: saved
+                        .map_or(net.allow_without_password, |s| s.allow_without_password),
+                    block_new_members: saved.map_or(net.block_new_members, |s| s.block_new_members),
+                    can_delete: net.can_delete,
+                    last_admin: net.last_admin,
+                    id: id.into(),
                     peers: ModelRc::from(Rc::new(VecModel::from(peers))),
                 }
             })
             .collect();
     }
+    let arp = &snap.seen;
     if arp.is_empty() {
         return Vec::new();
     }
@@ -376,8 +293,8 @@ fn network_rows(live: Option<&state::State>, arp: &[String]) -> Vec<NetInfo> {
     let peers: Vec<PeerInfo> = arp
         .iter()
         .map(|ip| PeerInfo {
-            alias: ip.clone().into(),
-            ip: ip.clone().into(),
+            alias: ip.to_string().into(),
+            ip: ip.to_string().into(),
             online: true,
             latency: SharedString::new(),
             id: SharedString::new(),
@@ -426,27 +343,6 @@ fn rows_signature(rows: &[NetInfo]) -> String {
         s.push(';');
     }
     s
-}
-
-/// Lower-case hex of a 16-byte network GUID, as the UI id.
-fn hex_guid(g: &[u8; 16]) -> String {
-    let mut s = String::with_capacity(32);
-    for b in g {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
-/// Parses a 32-char hex id back into a GUID. Returns None on a malformed id.
-fn parse_guid(s: &str) -> Option<[u8; 16]> {
-    if s.len() != 32 {
-        return None;
-    }
-    let mut g = [0u8; 16];
-    for (i, b) in g.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(g)
 }
 
 // Helpers ----------------------------------------------------------------------
@@ -509,6 +405,12 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
     let Ok(out) = std::env::var("LINMIN_SNAPSHOT") else { return false };
     if std::env::var("LINMIN_SETTINGS").is_ok() {
         ui.set_show_settings(true);
+    }
+    if std::env::var("LINMIN_HEALTH").is_ok() {
+        ui.set_show_health(true);
+        // Once the callbacks are in place.
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::ZERO, move || weak.unwrap().invoke_check_health());
     }
     let weak = ui.as_weak();
     // The pipe client needs a moment to spawn Wine and receive the first state;
@@ -594,13 +496,15 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
 
 fn refresh_setup(ui: &AppWindow) {
     let cfg = setup::load();
-    ui.set_has_appimage(setup::appimage(&cfg).is_some());
-    ui.set_has_local_copy(setup::appimage(&cfg).is_none() && setup::local_copy().is_some());
-    ui.set_helper_state(match setup::helper_state() {
-        setup::HelperState::Missing => 0,
-        setup::HelperState::Outdated => 1,
-        setup::HelperState::Ok => 2,
+    ui.set_service_state(match setup::service_state() {
+        setup::ServiceState::Missing => 0,
+        setup::ServiceState::Outdated => 1,
+        setup::ServiceState::Installed => 2,
+        setup::ServiceState::Packaged => 3,
     });
+    ui.set_open_firewall(cfg.network.firewall);
+    ui.set_port_mapping(cfg.network.port_mapping);
+    ui.set_lan_broadcast(cfg.network.lan_broadcast);
     ui.set_autostart(cfg.autostart);
     ui.set_connect_on_login(cfg.connect_on_login);
     ui.set_language(match cfg.language.as_str() {
@@ -608,6 +512,27 @@ fn refresh_setup(ui: &AppWindow) {
         "pt" => 2,
         _ => 0,
     });
+}
+
+/// Shows whether the runtime is there, on its way, or broken.
+fn show_runtime(ui: &AppWindow, runtime: &Runtime) {
+    ui.set_runtime_ready(matches!(runtime, Runtime::Ready { .. }));
+    ui.set_downloading(matches!(runtime, Runtime::Installing { .. }));
+    match runtime {
+        Runtime::Installing { total: 0, .. } => {
+            ui.set_download_progress(0.0);
+            ui.set_download_text(tr!("Preparing…", "Preparando…").into());
+        }
+        Runtime::Installing { done, total } => {
+            let mb = |b: &u64| *b as f64 / 1_048_576.0;
+            ui.set_download_progress(*done as f32 / *total as f32);
+            ui.set_download_text(
+                tr!("Downloading… {:.0} of {:.0} MB", "Baixando… {:.0} de {:.0} MB", mb(done), mb(total)).into(),
+            );
+        }
+        Runtime::Broken(f) => toast_error(ui, backend::describe(f)),
+        Runtime::Missing | Runtime::Ready { .. } => {}
+    }
 }
 
 fn toast(ui: &AppWindow, text: String) {
@@ -631,262 +556,204 @@ fn show_toast(ui: &AppWindow, text: String, error: bool) {
     });
 }
 
-/// Translates a Radmin service reply error (`0310`) or transport failure into a
-/// user-facing message for network dialogs.
-fn format_command_error(err: &pipe::CommandError) -> String {
-    match err {
-        pipe::CommandError::Service(1001) => tr!("ID banned", "ID banido"),
-        pipe::CommandError::Service(1002) => tr!(
-            "Invalid network name or password",
-            "Nome de rede ou senha inválidos"
-        ),
-        pipe::CommandError::Service(1004) => tr!(
-            "Cannot connect to Radmin server",
-            "Não foi possível conectar ao servidor do Radmin"
-        ),
-        pipe::CommandError::Service(1007) => tr!("Canceled", "Cancelado"),
-        pipe::CommandError::Service(1008) => tr!("Timed out", "Tempo esgotado"),
-        pipe::CommandError::Service(1009) => tr!(
-            "This network name has already been taken",
-            "Este nome de rede já está em uso"
-        ),
-        pipe::CommandError::Service(1012) => tr!(
-            "You cannot join this network without a password",
-            "Não é possível entrar nesta rede sem senha"
-        ),
-        pipe::CommandError::Service(1013) => tr!("Connection prohibited", "Conexão proibida"),
-        pipe::CommandError::Service(1014) => tr!(
-            "Service connection lost",
-            "Conexão com o serviço perdida"
-        ),
-        pipe::CommandError::Service(1015) => tr!(
-            "Password is too short",
-            "A senha é muito curta"
-        ),
-        pipe::CommandError::Service(1016) => tr!("Access denied", "Acesso negado"),
-        pipe::CommandError::Service(1017) => tr!(
-            "Invalid network name",
-            "Nome de rede inválido"
-        ),
-        pipe::CommandError::Service(1019) => tr!(
-            "Last administrator cannot leave the network",
-            "O último administrador não pode sair da rede"
-        ),
-        pipe::CommandError::Service(1020) => tr!(
-            "Network is closed to new members",
-            "A rede está fechada para novos membros"
-        ),
-        pipe::CommandError::Service(1021) => tr!(
-            "Network name collision",
-            "Conflito no nome da rede"
-        ),
-        pipe::CommandError::Service(1024) => tr!(
-            "Virtual network limit has been reached",
-            "Limite de redes virtuais atingido"
-        ),
-        pipe::CommandError::Service(code) => tr!(
-            "Service returned error {code}",
-            "O serviço retornou o erro {code}"
-        ),
-        pipe::CommandError::Timeout => tr!(
-            "Timed out waiting for the service",
-            "Tempo esgotado aguardando o serviço"
-        ),
-        pipe::CommandError::Disconnected => tr!(
-            "Lost connection to the service",
-            "Conexão com o serviço perdida"
-        ),
-        pipe::CommandError::Io(e) => tr!(
-            "Could not reach the service: {e}",
-            "Não foi possível falar com o serviço: {e}"
-        ),
-    }
-}
-
-fn helper_error(ui: &AppWindow, e: &anyhow::Error) {
+fn service_error(ui: &AppWindow, e: &anyhow::Error) {
     if e.to_string() == setup::CANCELLED {
         toast(ui, tr!("Cancelled", "Cancelado"));
     } else {
-        eprintln!("linmin-vpn: helper: {e:#}");
-        toast_error(ui, tr!("Helper setup failed: {e}", "Falha ao instalar o helper: {e}"));
+        eprintln!("linmin-vpn: network service: {e:#}");
+        toast_error(ui, tr!("Network service: {e}", "Serviço de rede: {e}"));
     }
 }
 
+/// Turns the VPN on, after installing the network service if it is missing. The
+/// supervisor may still be starting, and the user may have to type a password.
 fn start_vpn(ui: &AppWindow) {
-    vpn::clear_failure();
-    let cfg = setup::load();
-    let Some(app) = setup::appimage(&cfg) else {
-        toast_error(
-            ui,
-            tr!(
-                "Radmin VPN is not installed yet: download it in Settings",
-                "O Radmin VPN ainda não foi instalado: baixe em Configurações"
-            ),
-        );
-        return;
-    };
-    if setup::helper_state() != setup::HelperState::Ok {
-        ui.set_busy(true);
-        let weak = ui.as_weak();
-        std::thread::spawn(move || {
-            let result = setup::set_helper(true);
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    ui.set_busy(false);
-                    refresh_setup(&ui);
-                    if let Err(e) = result {
-                        helper_error(&ui, &e);
-                    } else {
-                        let helper = setup::helper_state() == setup::HelperState::Ok;
-                        if let Err(e) = vpn::start(&app, helper) {
-                            toast_error(&ui, tr!("Could not start: {e}", "Não foi possível ligar: {e}"));
-                        }
-                    }
-                }
-            });
-        });
+    enum Failure {
+        Service(anyhow::Error),
+        Vpn(Fault),
+    }
+    fn start() -> Result<(), Failure> {
+        backend::ready().map_err(Failure::Vpn)?;
+        if !setup::service_state().ready() {
+            setup::set_service(true).map_err(Failure::Service)?;
+        }
+        backend::send(&Request::Start(setup::load().network)).map_err(Failure::Vpn)
+    }
+    if ui.get_busy() {
         return;
     }
-    let helper = true;
-    if let Err(e) = vpn::start(&app, helper) {
-        toast_error(ui, tr!("Could not start: {e}", "Não foi possível ligar: {e}"));
+    ui.set_busy(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = start();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_busy(false);
+            refresh_setup(&ui);
+            match result {
+                Ok(()) => {}
+                Err(Failure::Service(e)) => service_error(&ui, &e),
+                Err(Failure::Vpn(f)) => toast_error(&ui, backend::describe(&f)),
+            }
+        });
+    });
+}
+
+/// Runs the health check, or the fixes and then the check, and shows the result.
+fn run_check(ui: &AppWindow, tune: bool) {
+    if ui.get_checking() {
+        return;
+    }
+    ui.set_checking(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = backend::check(if tune { &Request::Tune } else { &Request::CheckHealth });
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_checking(false);
+            match result {
+                Ok(found) => {
+                    let lines: Vec<HealthLine> = health::lines(&found)
+                        .into_iter()
+                        .map(|l| HealthLine {
+                            verdict: l.verdict as i32,
+                            title: l.title.into(),
+                            advice: l.advice.into(),
+                        })
+                        .collect();
+                    ui.set_health_lines(ModelRc::new(VecModel::from(lines)));
+                    ui.set_health_summary(health::summary(&found).into());
+                    // The fixes belong to a session.
+                    ui.set_health_tunable(found.tunable() && !found.findings.contains(&Finding::VpnOff));
+                }
+                Err(f) => toast_error(&ui, backend::describe(&f)),
+            }
+        });
+    });
+}
+
+/// `linmin-vpn up|down|status|check|tune|install-service|remove-service` for scripts.
+fn cli(args: &[String]) -> Option<i32> {
+    let command = args.first()?;
+    i18n::apply_text(&setup::load().language);
+    let result = match command.as_str() {
+        "up" => cli_up(),
+        "down" => cli_down(),
+        "status" => cli_status(),
+        "check" => cli_check(&Request::CheckHealth),
+        "tune" => cli_check(&Request::Tune),
+        "install-service" | "install-helper" => cli_service(true),
+        "remove-service" | "remove-helper" => cli_service(false),
+        "--version" => {
+            println!("linmin-vpn {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("linmin-vpn: {e}");
+            1
+        }
+    })
+}
+
+/// Prints the health check; fails when something is broken, for scripts.
+fn cli_check(req: &Request) -> Result<(), String> {
+    let found = backend::check(req).map_err(|f| backend::describe(&f))?;
+    for line in health::lines(&found) {
+        let mark = match line.verdict {
+            Verdict::Good => "ok  ",
+            Verdict::Warning => "warn",
+            Verdict::Bad => "BAD ",
+        };
+        println!("{mark}  {}", line.title);
+        if !line.advice.is_empty() {
+            println!("      {}", line.advice);
+        }
+    }
+    let summary = health::summary(&found);
+    if found.verdict() == Verdict::Bad {
+        return Err(summary);
+    }
+    println!("{summary}");
+    Ok(())
+}
+
+fn cli_service(install: bool) -> Result<(), String> {
+    setup::set_service(install).map_err(|e| format!("{e:#}"))?;
+    println!("linmin-vpn: network service {}", if install { "installed" } else { "removed" });
+    Ok(())
+}
+
+fn no_sandbox() -> String {
+    let advice = health::no_sandbox_advice();
+    tr!("Wine is running without isolation. {advice}", "O Wine está rodando sem isolamento. {advice}")
+}
+
+/// Starts the VPN and stays until it is up, so scripts can rely on the result.
+fn cli_up() -> Result<(), String> {
+    let text = |f: Fault| f.to_string();
+    backend::ready().map_err(text)?;
+    backend::send(&Request::Start(setup::load().network)).map_err(text)?;
+    let mut last = None;
+    loop {
+        let snap = backend::fetch().map_err(text)?;
+        match snap.phase {
+            Phase::On => {
+                if snap.notices.contains(&Notice::NoSandbox) {
+                    eprintln!("{}", no_sandbox());
+                }
+                return Ok(());
+            }
+            Phase::Failed(f) => return Err(f.to_string()),
+            Phase::Off | Phase::Stopping => return Err("turned off while connecting".into()),
+            Phase::Starting(step) if Some(step) != last => {
+                eprintln!("{}", backend::describe_step(step));
+                last = Some(step);
+            }
+            Phase::Starting(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
-/// `linmin-vpn up|down|status|install-helper` for scripts and testing.
-fn cli(args: &[String]) -> Option<i32> {
-    let cmd = args.first()?.as_str();
-    if !["up", "down", "status", "pipe-dump", "install-helper", "setup-helper", "remove-helper"].contains(&cmd) {
-        return None;
+fn cli_down() -> Result<(), String> {
+    if !linmin_ipc::is_running() {
+        return Ok(());
     }
-    i18n::apply_lang(&setup::load().language);
-    vpn::adopt();
-    match cmd {
-        // Live test harness: bring up the native pipe client through the relay,
-        // ping visible nodes, then print the parsed state. Not a user command.
-        "pipe-dump" => {
-            let relay = args
-                .get(1)
-                .map(PathBuf::from)
-                .unwrap_or_else(|| vpn::data_dir().join("rvrelay.exe"));
-            let secs: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(6);
-            let client = match pipe::Client::connect(&relay) {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("linmin-vpn: pipe connect: {e:#}");
-                    return Some(1);
-                }
-            };
-            std::thread::sleep(Duration::from_millis(500));
-            let _ = client.ping_visible_nodes();
-            // Optional write probe: `rename:<name>` sends ChangeAlias so the
-            // reply (result 0x310) can be observed under LINMIN_PIPE_RAW.
-            if args.iter().any(|a| a == "power:on" || a == "power:1") {
-                if let Err(e) = client.switch_power(true) {
-                    eprintln!("linmin-vpn: switch_power: {e:#}");
-                }
-            }
-            if let Some(rest) = args.get(3).and_then(|s| s.strip_prefix("rename:")) {
-                if let Err(e) = client.change_alias(rest) {
-                    eprintln!("linmin-vpn: rename: {e:#}");
-                }
-            }
-            let deadline = Instant::now() + Duration::from_secs(secs);
-            while Instant::now() < deadline && client.is_alive() {
-                std::thread::sleep(Duration::from_millis(250));
-            }
-            let st = client.snapshot();
-            let nets: Vec<_> = st
-                .networks
-                .iter()
-                .map(|n| {
-                    serde_json::json!({
-                        "name": n.name,
-                        "members": n.members,
-                        "nodes": n.nodes.iter().map(|x| serde_json::json!({
-                            "id": x.id, "alias": x.alias,
-                            "ip": x.ipv4.map(|a| a.to_string()),
-                            "online": x.online, "rtt_ms": x.rtt_ms,
-                        })).collect::<Vec<_>>(),
-                    })
-                })
-                .collect();
-            println!(
-                "{}",
-                serde_json::json!({
-                    "alive": client.is_alive(),
-                    "connect_state": st.connect_state,
-                    "networks": nets,
-                })
-            );
-            Some(0)
+    let text = |f: Fault| f.to_string();
+    backend::send(&Request::Stop).map_err(text)?;
+    for _ in 0..60 {
+        if matches!(backend::fetch().map_err(text)?.phase, Phase::Off | Phase::Failed(_)) {
+            return Ok(());
         }
-        "up" => {
-            let cfg = setup::load();
-            let Some(app) = setup::appimage(&cfg) else {
-                eprintln!("linmin-vpn: AppImage not installed (open the app to install it)");
-                return Some(1);
-            };
-            if setup::helper_state() != setup::HelperState::Ok {
-                eprintln!("linmin-vpn: helper is missing or outdated. Run 'linmin-vpn install-helper' to avoid sudo password prompts.");
-            }
-            if let Err(e) = vpn::start(&app, setup::helper_state() == setup::HelperState::Ok) {
-                eprintln!("linmin-vpn: {e:#}");
-                return Some(1);
-            }
-            Some(0)
-        }
-        "install-helper" | "setup-helper" => {
-            match setup::set_helper(true) {
-                Ok(_) => {
-                    println!("linmin-vpn: helper and polkit policy installed successfully");
-                    Some(0)
-                }
-                Err(e) => {
-                    eprintln!("linmin-vpn: failed to install helper: {e:#}");
-                    Some(1)
-                }
-            }
-        }
-        "remove-helper" => {
-            match setup::set_helper(false) {
-                Ok(_) => {
-                    println!("linmin-vpn: helper and polkit policy removed");
-                    Some(0)
-                }
-                Err(e) => {
-                    eprintln!("linmin-vpn: failed to remove helper: {e:#}");
-                    Some(1)
-                }
-            }
-        }
-        "down" => {
-            vpn::stop();
-            for _ in 0..30 {
-                if !vpn::running() {
-                    return Some(0);
-                }
-                vpn::status();
-                std::thread::sleep(Duration::from_secs(1));
-            }
-            Some(1)
-        }
-        _ => {
-            let st = vpn::status();
-            let (phase, detail) = match &st.phase {
-                vpn::Phase::Off => ("off", String::new()),
-                vpn::Phase::Starting(s) => ("starting", s.clone()),
-                vpn::Phase::On => ("on", String::new()),
-                vpn::Phase::Stopping => ("stopping", String::new()),
-                vpn::Phase::Failed(s) => ("failed", s.clone()),
-            };
-            println!(
-                "{}",
-                serde_json::json!({ "phase": phase, "detail": detail, "ip": st.ip, "peers": st.peers })
-            );
-            Some(0)
-        }
+        std::thread::sleep(Duration::from_millis(500));
     }
+    Err("the VPN did not stop in time".into())
+}
+
+fn cli_status() -> Result<(), String> {
+    // No supervisor means nothing is running: report that without starting one.
+    let snap = if linmin_ipc::is_running() {
+        backend::fetch().map_err(|f| f.to_string())?
+    } else {
+        Snapshot::default()
+    };
+    let (phase, detail) = match &snap.phase {
+        Phase::Off => ("off", String::new()),
+        Phase::Starting(step) => ("starting", backend::describe_step(*step)),
+        Phase::On => ("on", String::new()),
+        Phase::Stopping => ("stopping", String::new()),
+        Phase::Failed(f) => ("failed", f.to_string()),
+    };
+    println!(
+        "{}",
+        serde_json::json!({
+            "phase": phase, "detail": detail, "ip": snap.ip,
+            "firewall": snap.firewall, "port_mapping": snap.port_mapping, "peers": snap.seen, "networks": snap.networks,
+        })
+    );
+    Ok(())
 }
 
 fn init_window() -> AppWindow {
@@ -982,7 +849,9 @@ fn main() {
         ui.set_available_version("v0.1.2".into());
         ui.set_show_update_dialog(true);
     }
-    vpn::adopt();
+    if !snapshot {
+        backend::start_polling();
+    }
 
     // At login the bar that hosts the tray (StatusNotifierWatcher) may start
     // after us; without assume_sni_available the spawn fails and the app would
@@ -990,19 +859,19 @@ fn main() {
     let tray = (!snapshot)
         .then(|| {
             ksni::blocking::TrayMethods::assume_sni_available(
-                Tray { ui: ui.as_weak(), phase: vpn::Phase::Off, ip: String::new() },
+                Tray { ui: ui.as_weak(), phase: Phase::Off, ip: String::new() },
                 true,
             )
+            // Flatpak does not let an app own the name the protocol asks for.
+            .disable_dbus_name(setup::in_flatpak())
             .spawn()
             .ok()
         })
         .flatten();
-    // Without a tray to come back from, closing the window has to quit.
     let has_tray = tray.is_some();
     ui.window().on_close_requested(move || {
         if !has_tray || !TRAY_ONLINE.load(Ordering::Relaxed) {
-            QUITTING.store(true, Ordering::Relaxed);
-            vpn::stop();
+            leave_without_tray();
         }
         slint::CloseRequestResponse::HideWindow
     });
@@ -1025,43 +894,32 @@ fn main() {
         });
     }
 
-    // The native pipe client, alive only while the VPN is up and the Wine
-    // window is not in use. Shared between the open-radmin callback and the
-    // status timer, both of which run on the event-loop thread.
-    let client_cell: Rc<RefCell<Option<Arc<pipe::Client>>>> = Rc::new(RefCell::new(None));
-
     // Callbacks ----------------------------------------------------------------
     {
         let weak = ui.as_weak();
         ui.on_toggle_vpn(move || {
             let ui = weak.unwrap();
-            match vpn::status().phase {
-                vpn::Phase::On | vpn::Phase::Starting(_) => vpn::stop(),
-                vpn::Phase::Stopping => {}
-                _ => {
-                    // A fresh connection drives the native pipe client, not the
-                    // Wine window from a previous session.
-                    WINE_GUI.store(false, Ordering::Relaxed);
-                    start_vpn(&ui);
+            match backend::latest().map(|s| s.phase) {
+                Some(Phase::On | Phase::Starting(_)) => {
+                    if let Err(f) = backend::send(&Request::Stop) {
+                        toast_error(&ui, backend::describe(&f));
+                    }
                 }
+                Some(Phase::Stopping) => {}
+                _ => start_vpn(&ui),
             }
         });
     }
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
         ui.on_open_radmin(move || {
-            // Free the pipe for the Wine GUI: stand the native client down first.
-            WINE_GUI.store(true, Ordering::Relaxed);
-            client_cell.borrow_mut().take();
-            if let Err(e) = vpn::open_radmin_window() {
-                toast_error(&weak.unwrap(), tr!("Could not open: {e}", "Não foi possível abrir: {e}"));
+            if let Err(f) = backend::send(&Request::OpenRadminWindow { display: backend::display() }) {
+                toast_error(&weak.unwrap(), backend::describe(&f));
             }
         });
     }
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
         ui.on_create_network(move |name, password, allow_without_password| {
             let ui = weak.unwrap();
             let fail = |msg: String| {
@@ -1083,15 +941,12 @@ fn main() {
                     "A senha precisa ter pelo menos 6 caracteres"
                 ));
             }
-            let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
-                return fail(tr!("Not connected", "Sem conexão"));
-            };
             ui.set_dialog_error("".into());
             ui.set_dialog_busy(true);
             let password = password.to_string();
             let weak = weak.clone();
             std::thread::spawn(move || {
-                let res = client.create_network(&name, &password, allow_without_password);
+                let res = backend::send(&Request::CreateNetwork { name, password, allow_without_password });
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     if !ui.get_show_create_dialog() {
@@ -1104,7 +959,7 @@ fn main() {
                             ui.set_dialog_error("".into());
                         }
                         Err(e) => {
-                            ui.set_dialog_error(format_command_error(&e).into());
+                            ui.set_dialog_error(backend::describe(&e).into());
                         }
                     }
                 });
@@ -1113,7 +968,6 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
         ui.on_join_network(move |name, password| {
             let ui = weak.unwrap();
             let fail = |msg: String| {
@@ -1123,15 +977,12 @@ fn main() {
             if name.is_empty() {
                 return fail(tr!("Network name is required", "Nome da rede é obrigatório"));
             }
-            let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
-                return fail(tr!("Not connected", "Sem conexão"));
-            };
             ui.set_dialog_error("".into());
             ui.set_dialog_busy(true);
             let password = password.to_string();
             let weak = weak.clone();
             std::thread::spawn(move || {
-                let res = client.join_network(&name, &password);
+                let res = backend::send(&Request::JoinNetwork { name, password });
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     if !ui.get_show_join_dialog() {
@@ -1144,7 +995,7 @@ fn main() {
                             ui.set_dialog_error("".into());
                         }
                         Err(e) => {
-                            ui.set_dialog_error(format_command_error(&e).into());
+                            ui.set_dialog_error(backend::describe(&e).into());
                         }
                     }
                 });
@@ -1153,7 +1004,6 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
         ui.on_update_network(
             move |id, name, allow_without_password, block_new_members, new_password| {
                 let ui = weak.unwrap();
@@ -1161,100 +1011,62 @@ fn main() {
                     ui.set_dialog_error(msg.into());
                     false
                 };
-                let name = name.trim();
+                let name = name.trim().to_string();
                 if name.is_empty() {
                     return fail(tr!("Network name is required", "Nome da rede é obrigatório"));
                 }
-                let Some(guid) = parse_guid(&id) else {
+                let Ok(guid) = id.parse::<NetworkId>() else {
                     return fail(tr!("Invalid network id", "ID de rede inválido"));
                 };
-                let new_pw = if new_password.is_empty() {
-                    None
-                } else {
-                    if new_password.chars().count() < 6 {
-                        return fail(tr!(
-                            "Password must have at least 6 characters",
-                            "A senha precisa ter pelo menos 6 caracteres"
-                        ));
-                    }
-                    Some(new_password.as_str())
-                };
-                let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
-                    return fail(tr!("Not connected", "Sem conexão"));
-                };
-                match client.update_network(
-                    guid,
+                if !new_password.is_empty() && new_password.chars().count() < 6 {
+                    return fail(tr!(
+                        "Password must have at least 6 characters",
+                        "A senha precisa ter pelo menos 6 caracteres"
+                    ));
+                }
+                let req = Request::UpdateNetwork {
+                    id: guid,
                     name,
                     allow_without_password,
                     block_new_members,
-                    new_pw,
-                ) {
+                    new_password: (!new_password.is_empty()).then(|| new_password.to_string()),
+                };
+                match backend::send(&req) {
                     Ok(()) => {
                         setup::save_network_cache(&id, allow_without_password, block_new_members);
                         true
                     }
-                    Err(e) => fail(tr!(
-                        "Could not update network: {e}",
-                        "Não foi possível atualizar a rede: {e}"
-                    )),
+                    Err(f) => fail(backend::describe(&f)),
                 }
             },
         );
     }
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
         ui.on_approve_join(move |net_id, node_id| {
             let ui = weak.unwrap();
-            let (Some(guid), Ok(node)) = (parse_guid(&net_id), node_id.parse::<u64>()) else {
-                return;
-            };
-            let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
-                toast_error(&ui, tr!("Not connected", "Sem conexão"));
-                return;
-            };
-            match client.approve_join(guid, node) {
+            let (Ok(id), Ok(node)) = (net_id.parse(), node_id.parse()) else { return };
+            match backend::send(&Request::ApproveJoin { id, node }) {
                 Ok(()) => toast(&ui, tr!("Approval sent", "Aprovação enviada")),
-                Err(e) => toast_error(
-                    &ui,
-                    tr!("Could not approve: {e}", "Não foi possível aprovar: {e}"),
-                ),
+                Err(f) => toast_error(&ui, backend::describe(&f)),
             }
         });
     }
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
         ui.on_leave_network(move |id| {
-            let ui = weak.unwrap();
-            let Some(guid) = parse_guid(&id) else { return };
-            let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
-                toast_error(&ui, tr!("Not connected", "Sem conexão"));
-                return;
-            };
-            if let Err(e) = client.leave_network(guid) {
-                toast_error(&ui, tr!("Could not leave: {e}", "Não foi possível sair: {e}"));
+            let Ok(id) = id.parse() else { return };
+            if let Err(f) = backend::send(&Request::LeaveNetwork { id }) {
+                toast_error(&weak.unwrap(), backend::describe(&f));
             }
         });
     }
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
         ui.on_delete_network(move |id| {
-            let ui = weak.unwrap();
-            let Some(guid) = parse_guid(&id) else { return };
-            let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
-                toast_error(&ui, tr!("Not connected", "Sem conexão"));
-                return;
-            };
-            if let Err(e) = client.delete_network(guid) {
-                toast_error(
-                    &ui,
-                    tr!(
-                        "Could not delete network: {e}",
-                        "Não foi possível excluir a rede: {e}"
-                    ),
-                );
+            let Ok(id) = id.parse() else { return };
+            if let Err(f) = backend::send(&Request::DeleteNetwork { id }) {
+                toast_error(&weak.unwrap(), backend::describe(&f));
             }
         });
     }
@@ -1300,7 +1112,6 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
         ui.on_rename_self(move |name| {
             let ui = weak.unwrap();
             let fail = |msg: String| {
@@ -1311,15 +1122,12 @@ fn main() {
             if name.is_empty() {
                 return fail(tr!("Name is required", "O nome é obrigatório"));
             }
-            let Some(client) = client_cell.borrow().as_ref().map(Arc::clone) else {
-                return fail(tr!("Not connected", "Sem conexão"));
-            };
-            match client.change_alias(name) {
+            match backend::send(&Request::Rename { alias: name.to_string() }) {
                 Ok(()) => {
                     ui.set_self_alias(name.into());
                     true
                 }
-                Err(e) => fail(tr!("Could not rename: {e}", "Não foi possível renomear: {e}")),
+                Err(f) => fail(backend::describe(&f)),
             }
         });
     }
@@ -1337,43 +1145,9 @@ fn main() {
     {
         let weak = ui.as_weak();
         ui.on_download(move || {
-            let ui = weak.unwrap();
-            ui.set_downloading(true);
-            ui.set_download_progress(0.0);
-            ui.set_download_text(tr!("Preparing…", "Preparando…").into());
-            let weak = ui.as_weak();
-            std::thread::spawn(move || {
-                let w = weak.clone();
-                let result = setup::fetch_appimage(move |done, total| {
-                    let w = w.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = w.upgrade() {
-                            let mb = |b: u64| b as f64 / 1_048_576.0;
-                            if total > 0 {
-                                ui.set_download_progress(done as f32 / total as f32);
-                            }
-                            ui.set_download_text(
-                                tr!(
-                                    "Downloading… {:.0} of {:.0} MB",
-                                    "Baixando… {:.0} de {:.0} MB",
-                                    mb(done),
-                                    mb(total)
-                                )
-                                .into(),
-                            );
-                        }
-                    });
-                });
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_downloading(false);
-                        if let Err(e) = result {
-                            toast_error(&ui, tr!("Download failed: {e}", "O download falhou: {e}"));
-                        }
-                        refresh_setup(&ui);
-                    }
-                });
-            });
+            if let Err(f) = backend::send(&Request::InstallRuntime) {
+                toast_error(&weak.unwrap(), backend::describe(&f));
+            }
         });
     }
     for install in [true, false] {
@@ -1383,12 +1157,12 @@ fn main() {
             ui.set_busy(true);
             let weak = ui.as_weak();
             std::thread::spawn(move || {
-                let result = setup::set_helper(install);
+                let result = setup::set_service(install);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_busy(false);
                         if let Err(e) = result {
-                            helper_error(&ui, &e);
+                            service_error(&ui, &e);
                         }
                         refresh_setup(&ui);
                     }
@@ -1396,9 +1170,9 @@ fn main() {
             });
         };
         if install {
-            ui.on_install_helper(cb);
+            ui.on_install_service(cb);
         } else {
-            ui.on_remove_helper(cb);
+            ui.on_remove_service(cb);
         }
     }
     {
@@ -1432,6 +1206,34 @@ fn main() {
             refresh_setup(&weak.unwrap());
         });
     }
+    for tune in [false, true] {
+        let weak = ui.as_weak();
+        let cb = move || run_check(&weak.unwrap(), tune);
+        if tune {
+            ui.on_tune(cb);
+        } else {
+            ui.on_check_health(cb);
+        }
+    }
+    // Saved, and applied at once when the VPN is on.
+    let set_network = |change: fn(&mut linmin_ipc::Options, bool)| {
+        let weak = ui.as_weak();
+        move |on| {
+            let ui = weak.unwrap();
+            let mut c = setup::load();
+            change(&mut c.network, on);
+            if let Err(e) = setup::save(&c) {
+                toast_error(&ui, e.to_string());
+            }
+            refresh_setup(&ui);
+            if let Err(f) = backend::send(&Request::Configure(c.network)) {
+                toast_error(&ui, backend::describe(&f));
+            }
+        }
+    };
+    ui.on_set_open_firewall(set_network(|o, on| o.firewall = on));
+    ui.on_set_port_mapping(set_network(|o, on| o.port_mapping = on));
+    ui.on_set_lan_broadcast(set_network(|o, on| o.lan_broadcast = on));
     {
         let weak = ui.as_weak();
         ui.on_set_connect_on_login(move |on| {
@@ -1442,11 +1244,8 @@ fn main() {
         });
     }
     ui.on_open_log(|| {
-        let _ = Command::new("xdg-open")
-            .arg(vpn::log_path())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let Some(log) = backend::latest().map(|s| s.log).filter(|l| !l.is_empty()) else { return };
+        let _ = Command::new("xdg-open").arg(log).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     });
     {
         let weak = ui.as_weak();
@@ -1564,19 +1363,21 @@ fn main() {
     let timer = slint::Timer::default();
     {
         let weak = ui.as_weak();
-        let client_cell = client_cell.clone();
-        let mut last: Option<vpn::Status> = None;
+        let mut last: Option<(Phase, String)> = None;
+        let mut last_runtime: Option<Runtime> = None;
         let mut last_palette = palette_mtime();
         let mut last_alias = String::new();
         let mut last_sig = String::new();
         let mut tick = 0u32;
         timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
             let Some(ui) = weak.upgrade() else { return };
-            if QUITTING.load(Ordering::Relaxed) && !vpn::running() {
+            let snap = backend::latest();
+            if QUITTING.load(Ordering::Relaxed)
+                && snap.as_ref().is_none_or(|s| matches!(s.phase, Phase::Off | Phase::Failed(_)))
+            {
                 let _ = slint::quit_event_loop();
                 return;
             }
-            let st = vpn::status();
             tick += 1;
             if tick % 3 == 0 {
                 let m = palette_mtime();
@@ -1585,25 +1386,21 @@ fn main() {
                     apply_theme(&ui);
                 }
             }
-            let code = match &st.phase {
-                vpn::Phase::Off => 0,
-                vpn::Phase::Starting(_) => 1,
-                vpn::Phase::On => 2,
-                vpn::Phase::Stopping => 3,
-                vpn::Phase::Failed(_) => 4,
-            };
-            // Networks come from the live pipe (named peers, per network) when
-            // connected, otherwise from the kernel's ARP table (IP only, no
-            // grouping). Refreshed every tick so latency and membership changes
-            // show even when the phase is steady.
-            let live = live_state(&client_cell, code);
-            if let Some(st) = &live {
-                if !st.self_alias.is_empty() && st.self_alias != last_alias {
-                    last_alias = st.self_alias.clone();
-                    ui.set_self_alias(st.self_alias.clone().into());
-                }
+            // Nothing known yet: the supervisor is still starting.
+            let Some(snap) = snap else { return };
+            if last_runtime.as_ref() != Some(&snap.runtime) {
+                show_runtime(&ui, &snap.runtime);
+                last_runtime = Some(snap.runtime.clone());
             }
-            let mut rows = network_rows(live.as_ref(), &st.peers);
+            ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());
+            ui.set_port_mapping_status(backend::describe_extra(&snap.port_mapping).into());
+            if !snap.alias.is_empty() && snap.alias != last_alias {
+                last_alias = snap.alias.clone();
+                ui.set_self_alias(snap.alias.clone().into());
+            }
+            // Refreshed every tick so latency and membership changes show even
+            // when the phase is steady.
+            let mut rows = network_rows(&snap);
             for row in &mut rows {
                 row.collapsed = collapsed.borrow().contains(&row.id);
             }
@@ -1612,37 +1409,47 @@ fn main() {
                 last_sig = sig;
                 networks_model.set_vec(rows);
             }
-            if last.as_ref() == Some(&st) {
+            let exposed = snap.notices.contains(&Notice::NoSandbox);
+            let ip = snap.ip.map(|ip| ip.to_string()).unwrap_or_default();
+            let now = (snap.phase, ip);
+            if last.as_ref() == Some(&now) {
                 return;
             }
-            let detail = match &st.phase {
-                vpn::Phase::Starting(s) | vpn::Phase::Failed(s) => s.clone(),
-                _ => String::new(),
+            let (phase, ip) = &now;
+            let (code, detail) = match phase {
+                Phase::Off => (0, String::new()),
+                Phase::Starting(step) => (1, backend::describe_step(*step)),
+                Phase::On => (2, String::new()),
+                Phase::Stopping => (3, String::new()),
+                Phase::Failed(f) => (4, backend::describe(f)),
             };
+            if exposed && *phase == Phase::On && !matches!(&last, Some((Phase::On, _))) {
+                toast_error(&ui, no_sandbox());
+            }
             ui.set_phase(code);
             ui.set_phase_detail(detail.into());
-            ui.set_ip(st.ip.clone().unwrap_or_default().into());
+            ui.set_ip(ip.into());
             if let Some(tray) = &tray {
-                let (phase, ip) = (st.phase.clone(), st.ip.clone().unwrap_or_default());
+                let (phase, ip) = now.clone();
                 tray.update(move |t| {
                     t.phase = phase;
                     t.ip = ip;
                 });
             }
-            last = Some(st);
+            last = Some(now);
         });
     }
 
     let cfg = setup::load();
-    // At login, give the session a moment (polkit agent, tray host) before
-    // connecting: installing or updating the helper needs the agent's dialog.
+    // At login, give the session a moment before connecting: the network may
+    // not be up yet, and a first authorization needs the desktop's dialog.
     let connect_timer = slint::Timer::default();
     if cfg.connect_on_login && !snapshot {
         let weak = ui.as_weak();
         let delay = if tray_only { Duration::from_secs(5) } else { Duration::ZERO };
         connect_timer.start(slint::TimerMode::SingleShot, delay, move || {
             if let Some(ui) = weak.upgrade()
-                && !vpn::running()
+                && backend::latest().is_none_or(|s| matches!(s.phase, Phase::Off | Phase::Failed(_)))
             {
                 start_vpn(&ui);
             }

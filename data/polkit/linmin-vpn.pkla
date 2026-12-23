@@ -1,0 +1,5 @@
+# The same as 50-linmin-vpn.rules, for polkit 0.105 (Ubuntu 22.04, Debian 11).
+[Linmin VPN for desktop administrators]
+Identity=unix-group:wheel;unix-group:sudo;unix-group:netdev
+Action=io.github.lincastr.linmin-vpn.network;io.github.lincastr.linmin-vpn.firewall
+ResultActive=yes

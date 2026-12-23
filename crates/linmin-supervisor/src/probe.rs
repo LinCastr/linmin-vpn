@@ -1,0 +1,270 @@
+//! Measurements that need no privilege: pings, path MTU, NAT type.
+
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
+use std::os::fd::FromRawFd;
+use std::time::{Duration, Instant};
+
+use linmin_ipc::{Nat, Ping};
+
+/// IPv4 header (20) and ICMP header (8).
+const OVERHEAD: u32 = 28;
+const PINGS: u16 = 10;
+/// No path has a smaller one (RFC 791 asks for 576 of every host).
+const MIN_MTU: u32 = 576;
+/// Asked only when the user runs a check. They learn this machine's public
+/// address and nothing else.
+pub const STUN_SERVERS: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];
+
+/// Unprivileged ICMP echo. Packets never get fragmented on the way.
+pub struct Pinger {
+    socket: UdpSocket,
+    sequence: u16,
+}
+
+impl Pinger {
+    pub fn new(to: Ipv4Addr) -> io::Result<Self> {
+        let kind = libc::SOCK_DGRAM | libc::SOCK_CLOEXEC;
+        let probe = libc::IP_PMTUDISC_PROBE;
+        // SAFETY: plain calls; the descriptor is owned right away. UdpSocket only
+        // stands for "a datagram socket": connect, send and recv are the same.
+        let socket = unsafe {
+            let fd = libc::socket(libc::AF_INET, kind, libc::IPPROTO_ICMP);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let socket = UdpSocket::from_raw_fd(fd);
+            let size = size_of_val(&probe) as libc::socklen_t;
+            if libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, (&raw const probe).cast(), size) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            socket
+        };
+        socket.connect((to, 0))?;
+        Ok(Self { socket, sequence: 0 })
+    }
+
+    /// Sends one packet of `size` bytes in total. `None` when it got lost, or
+    /// was too big to leave.
+    pub fn echo(&mut self, size: u32, timeout: Duration) -> Option<Duration> {
+        self.sequence += 1;
+        let mut packet = vec![0u8; (size - OVERHEAD + 8) as usize];
+        // Type 8, echo request. The kernel fills in checksum and id.
+        packet[0] = 8;
+        packet[6..8].copy_from_slice(&self.sequence.to_be_bytes());
+        let sent = Instant::now();
+        self.socket.send(&packet).ok()?;
+        let mut answer = [0u8; 2048];
+        loop {
+            let left = timeout.checked_sub(sent.elapsed()).filter(|d| !d.is_zero())?;
+            self.socket.set_read_timeout(Some(left)).ok()?;
+            let n = self.socket.recv(&mut answer).ok()?;
+            // A late answer to an earlier packet does not count.
+            if n >= 8 && answer[0] == 0 && answer[6..8] == self.sequence.to_be_bytes() {
+                return Some(sent.elapsed());
+            }
+        }
+    }
+
+    pub fn measure(&mut self) -> Option<Ping> {
+        let mut times = Vec::new();
+        for i in 0..PINGS {
+            // Silence at the start is silence: do not make the user wait for it.
+            if i == 3 && times.is_empty() {
+                return None;
+            }
+            times.extend(self.echo(OVERHEAD + 56, Duration::from_secs(1)));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let total: Duration = times.iter().sum();
+        Some(Ping {
+            average_ms: total.as_secs_f32() * 1000.0 / times.len() as f32,
+            loss_percent: (100 * (PINGS as usize - times.len()) / PINGS as usize) as u8,
+        })
+    }
+
+    /// The largest packet that gets through, if `mtu` does not. Only meaningful
+    /// towards a host that answers pings.
+    pub fn path_mtu(&mut self, mtu: u32) -> Option<u32> {
+        let mut passes = |size| (0..3).any(|_| self.echo(size, Duration::from_millis(700)).is_some());
+        // The small one again, so that a peer that just left is no black hole.
+        if passes(mtu) || !passes(MIN_MTU) {
+            return None;
+        }
+        let (mut good, mut bad) = (MIN_MTU, mtu);
+        while bad - good > 8 {
+            let middle = good.midpoint(bad);
+            if passes(middle) { good = middle } else { bad = middle }
+        }
+        Some(good)
+    }
+}
+
+/// The address a packet to `to` would leave from. Sends nothing.
+pub fn source_towards(to: Ipv4Addr) -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((to, 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// Asks two servers how they see the same socket. `router` is the outside
+/// address the router claims to have, when it said.
+pub fn nat(servers: [&str; 2], router: Option<IpAddr>) -> Nat {
+    let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else { return Nat::Unknown };
+    let seen = servers.map(|s| {
+        let server = s.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)?;
+        stun(&socket, server)
+    });
+    let [Some(first), Some(second)] = seen else { return Nat::Unknown };
+    let local = source_towards(*first.ip());
+    judge(first, second, local, router)
+}
+
+fn judge(first: SocketAddrV4, second: SocketAddrV4, local: Option<Ipv4Addr>, router: Option<IpAddr>) -> Nat {
+    if local == Some(*first.ip()) {
+        Nat::None
+    } else if first != second {
+        Nat::Strict
+    } else if router.is_some_and(|r| r != IpAddr::V4(*first.ip())) {
+        Nat::Double
+    } else {
+        Nat::Friendly
+    }
+}
+
+const STUN_COOKIE: [u8; 4] = 0x2112_a442u32.to_be_bytes();
+
+/// One STUN binding request (RFC 8489): our address as `server` sees it.
+fn stun(socket: &UdpSocket, server: SocketAddr) -> Option<SocketAddrV4> {
+    let mut request = [0u8; 20];
+    request[1] = 1;
+    request[4..8].copy_from_slice(&STUN_COOKIE);
+    // SAFETY: fills the 12 bytes it is given.
+    if unsafe { libc::getrandom(request[8..].as_mut_ptr().cast(), 12, 0) } != 12 {
+        return None;
+    }
+    for _ in 0..3 {
+        socket.send_to(&request, server).ok()?;
+        let deadline = Instant::now() + Duration::from_millis(700);
+        while let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
+            socket.set_read_timeout(Some(left)).ok()?;
+            let mut answer = [0u8; 548];
+            let Ok((n, from)) = socket.recv_from(&mut answer) else { break };
+            if from == server
+                && let Some(address) = parse_stun(&answer[..n], &request[8..])
+            {
+                return Some(address);
+            }
+        }
+    }
+    None
+}
+
+fn parse_stun(answer: &[u8], transaction: &[u8]) -> Option<SocketAddrV4> {
+    // Binding success, to our request.
+    if answer.get(..2)? != [1, 1] || answer.get(4..8)? != STUN_COOKIE || answer.get(8..20)? != transaction {
+        return None;
+    }
+    let mut rest = &answer[20..];
+    loop {
+        let kind = u16::from_be_bytes(rest.get(..2)?.try_into().ok()?);
+        let length = u16::from_be_bytes(rest.get(2..4)?.try_into().ok()?) as usize;
+        let value = rest.get(4..4 + length)?;
+        // XOR-MAPPED-ADDRESS, IPv4: hidden from routers that rewrite addresses.
+        if kind == 0x20 && length == 8 && value[1] == 1 {
+            let port = u16::from_be_bytes([value[2] ^ STUN_COOKIE[0], value[3] ^ STUN_COOKIE[1]]);
+            let ip: [u8; 4] = std::array::from_fn(|i| value[4 + i] ^ STUN_COOKIE[i]);
+            return Some(SocketAddrV4::new(ip.into(), port));
+        }
+        rest = rest.get(4 + length.next_multiple_of(4)..)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    /// Answers one client, claiming to see it at `address`.
+    fn stun_server(address: SocketAddrV4) -> String {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let name = socket.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            let mut request = [0u8; 64];
+            let (n, from) = socket.recv_from(&mut request).unwrap();
+            assert_eq!((n, &request[..4]), (20, &[0, 1, 0, 0][..]));
+            let mut answer = vec![1, 1, 0, 20];
+            answer.extend(&request[4..20]);
+            // Something else first, with padding: SOFTWARE "abc".
+            answer.extend([0x80, 0x22, 0, 3, b'a', b'b', b'c', 0]);
+            answer.extend([0, 0x20, 0, 8, 0, 1]);
+            answer.extend((address.port() ^ 0x2112).to_be_bytes());
+            answer.extend(address.ip().octets().iter().zip(STUN_COOKIE).map(|(a, b)| a ^ b));
+            // One that is not from this exchange must be ignored.
+            socket.send_to(&[0u8; 20], from).unwrap();
+            socket.send_to(&answer, from).unwrap();
+        });
+        name
+    }
+
+    #[test]
+    fn tells_nats_apart() {
+        let seen = |ports: [u16; 2], router: Option<&str>| {
+            let [a, b] = ports.map(|p| stun_server(SocketAddrV4::new([198, 51, 100, 7].into(), p)));
+            nat([&a, &b], router.map(|r| r.parse().unwrap()))
+        };
+        assert_eq!(seen([4000, 4000], None), Nat::Friendly);
+        assert_eq!(seen([4000, 4000], Some("198.51.100.7")), Nat::Friendly);
+        assert_eq!(seen([4000, 4000], Some("100.64.1.2")), Nat::Double);
+        assert_eq!(seen([4000, 4001], None), Nat::Strict);
+        let public = SocketAddrV4::new([198, 51, 100, 7].into(), 4000);
+        assert_eq!(judge(public, public, Some(*public.ip()), None), Nat::None);
+        assert_eq!(nat(["127.0.0.1:1", "127.0.0.1:1"], None), Nat::Unknown);
+    }
+
+    #[test]
+    fn damaged_stun_answers_are_ignored() {
+        let mut answer = vec![1, 1, 0, 8, 0x21, 0x12, 0xa4, 0x42];
+        answer.extend([7; 12]);
+        for tail in [&[][..], &[0, 0x20], &[0, 0x20, 0, 8, 0, 1], &[0, 0x20, 0xff, 0xff, 1]] {
+            assert_eq!(parse_stun(&[&answer[..], tail].concat(), &[7; 12]), None);
+        }
+    }
+
+    #[test]
+    fn measures_loss_and_black_holes() {
+        // In a network of its own, where it may set the MTU and drop packets.
+        let out = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--net", "sh", "-c"])
+            .arg(
+                "echo 0 0 >/proc/sys/net/ipv4/ping_group_range && ip link set lo mtu 1500 up && \
+                 nft add table ip t && nft 'add chain ip t i { type filter hook input priority 0; }' && \
+                 nft add rule ip t i ip daddr 127.0.0.2 meta length gt 1380 drop && \
+                 nft add rule ip t i ip daddr 127.0.0.3 drop && \
+                 exec \"$0\" --exact probe::tests::inside --ignored --nocapture",
+            )
+            .arg(std::env::current_exe().unwrap())
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "started by `measures_loss_and_black_holes`"]
+    fn inside() {
+        let mut good = Pinger::new(Ipv4Addr::LOCALHOST).unwrap();
+        assert_eq!(good.measure().unwrap().loss_percent, 0);
+        assert_eq!(good.path_mtu(1500), None);
+        let mut hole = Pinger::new([127, 0, 0, 2].into()).unwrap();
+        assert!(hole.measure().is_some());
+        let found = hole.path_mtu(1500).unwrap();
+        assert!((1372..=1380).contains(&found), "{found}");
+        let mut silent = Pinger::new([127, 0, 0, 3].into()).unwrap();
+        assert_eq!(silent.measure(), None);
+        assert_eq!(source_towards([26, 1, 1, 1].into()), None);
+    }
+}

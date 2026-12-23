@@ -13,6 +13,8 @@
 
 use std::net::Ipv4Addr;
 
+use linmin_ipc as ipc;
+
 use crate::proto::{Attr, Value};
 
 // Event types (attribute 0301). Separate number space from command codes.
@@ -69,6 +71,17 @@ pub mod role {
 }
 
 impl Node {
+    fn to_ipc(&self) -> ipc::Node {
+        ipc::Node {
+            id: self.id,
+            alias: self.alias.clone(),
+            ip: self.ipv4,
+            online: self.online,
+            rtt_ms: self.rtt_ms,
+            applicant: self.is_applicant(),
+        }
+    }
+
     /// True when the node asked to join and still waits for approval.
     pub fn is_applicant(&self) -> bool {
         self.role == Some(role::APPLICANT)
@@ -80,6 +93,19 @@ impl Network {
     /// service has the final word.
     pub fn can_delete(&self) -> bool {
         self.self_role.map_or(true, |r| r == role::ADMIN)
+    }
+
+    pub fn to_ipc(&self) -> ipc::Network {
+        ipc::Network {
+            id: ipc::NetworkId(self.guid),
+            name: self.name.clone(),
+            allow_without_password: self.allow_without_password,
+            block_new_members: self.block_new_members,
+            props_known: self.has_prop_a || self.has_prop_c,
+            can_delete: self.can_delete(),
+            last_admin: self.is_last_admin(),
+            nodes: self.nodes.iter().map(Node::to_ipc).collect(),
+        }
     }
 
     /// The service refuses to let the last administrator leave; it has to

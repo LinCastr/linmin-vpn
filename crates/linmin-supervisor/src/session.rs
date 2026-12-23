@@ -1,0 +1,342 @@
+//! The VPN session: what the front end sees, and what it may do.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use linmin_ipc::{self as ipc, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot};
+
+use crate::pipe::{Client, CommandError};
+use crate::engine::{self, Engine};
+use crate::sandbox::{Isolation, isolation};
+use crate::{health, net, pipe, runtime, state};
+
+/// How long a pipe client may report no networks before it is reconnected.
+const RESYNC_EMPTY: Duration = Duration::from_secs(4);
+/// How often a healthy pipe client is reconnected to refresh the full state.
+const RESYNC_PERIOD: Duration = Duration::from_secs(20);
+/// A service that says nothing for this long, across reconnections, is stuck.
+const SILENCE: Duration = Duration::from_secs(30);
+/// Exit after this long with the VPN off and nobody asking.
+const IDLE_EXIT: Duration = Duration::from_secs(60);
+
+pub struct Session {
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    /// The current session, or the last one while its failure is shown.
+    engine: Option<Engine>,
+    runtime: Runtime,
+    client: Option<Arc<Client>>,
+    /// Last state that had networks, shown while a new client syncs.
+    last_live: Option<state::State>,
+    /// When the Radmin service last sent anything.
+    last_heard: Option<Instant>,
+    last_request: Instant,
+    shutdown: bool,
+}
+
+impl Inner {
+    fn phase(&self) -> Phase {
+        self.engine.as_ref().map(Engine::phase).unwrap_or_default()
+    }
+
+    fn idle(&self) -> bool {
+        self.engine.as_ref().is_none_or(Engine::over)
+    }
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                engine: None,
+                runtime: probe_runtime(),
+                client: None,
+                last_live: None,
+                last_heard: None,
+                last_request: Instant::now(),
+                shutdown: false,
+            }),
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        let s = self.inner.lock().unwrap();
+        let idle = s.idle()
+            && !matches!(s.runtime, Runtime::Installing { .. })
+            && s.last_request.elapsed() > IDLE_EXIT;
+        s.shutdown || idle
+    }
+
+    /// Ends the VPN session before the process exits.
+    pub fn close(&self) {
+        let engine = {
+            let mut s = self.inner.lock().unwrap();
+            s.client = None;
+            s.engine.clone()
+        };
+        let Some(engine) = engine else { return };
+        engine.stop();
+        while !engine.over() {
+            engine.enforce_stop();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub fn handle(self: &Arc<Self>, req: Request) -> Result<Response, Fault> {
+        self.inner.lock().unwrap().last_request = Instant::now();
+        match req {
+            Request::Hello => {
+                return Ok(Response::Hello { version: env!("CARGO_PKG_VERSION").into() });
+            }
+            Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
+            Request::CheckHealth => return Ok(Response::Health(self.check())),
+            Request::Tune => return self.tune().map(Response::Health),
+            Request::Start(options) => self.start(options)?,
+            Request::Configure(options) => {
+                if let Some(engine) = &self.inner.lock().unwrap().engine {
+                    engine.configure(options);
+                }
+            }
+            Request::Stop => {
+                let mut s = self.inner.lock().unwrap();
+                s.client = None;
+                if let Some(engine) = &s.engine {
+                    engine.stop();
+                }
+            }
+            Request::ClearFailure => {
+                let mut s = self.inner.lock().unwrap();
+                if s.idle() {
+                    s.engine = None;
+                }
+            }
+            Request::InstallRuntime => self.install_runtime(),
+            Request::OpenRadminWindow { display } => {
+                let mut s = self.inner.lock().unwrap();
+                // The service takes one pipe client: ours stands down first.
+                s.client = None;
+                match &s.engine {
+                    Some(engine) => engine.open_window(display)?,
+                    None => return Err(Fault::new(FaultCode::NotConnected, "the VPN is off")),
+                }
+            }
+            Request::Shutdown => {
+                let mut s = self.inner.lock().unwrap();
+                if !s.idle() {
+                    return Err(Fault::new(FaultCode::BadRequest, "the VPN is on"));
+                }
+                s.shutdown = true;
+            }
+            network_command => self.command(network_command)?,
+        }
+        Ok(Response::Done)
+    }
+
+    fn start(&self, options: ipc::Options) -> Result<(), Fault> {
+        let mut s = self.inner.lock().unwrap();
+        if s.idle() {
+            if !matches!(s.runtime, Runtime::Installing { .. }) {
+                s.runtime = probe_runtime();
+            }
+            match &s.runtime {
+                Runtime::Ready { .. } => s.engine = Some(Engine::start(options)),
+                Runtime::Broken(f) => return Err(f.clone()),
+                Runtime::Missing | Runtime::Installing { .. } => {
+                    return Err(Fault::new(FaultCode::RuntimeMissing, "the Radmin runtime is not installed"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn command(&self, req: Request) -> Result<(), Fault> {
+        // Clone the handle out: some commands wait seconds for their reply, and
+        // snapshots must keep flowing meanwhile.
+        let client = self.inner.lock().unwrap().client.clone().ok_or_else(|| {
+            Fault::new(FaultCode::NotConnected, "not connected to the Radmin service")
+        })?;
+        match req {
+            Request::CreateNetwork { name, password, allow_without_password } => {
+                client.create_network(&name, &password, allow_without_password)
+            }
+            Request::JoinNetwork { name, password } => client.join_network(&name, &password),
+            Request::UpdateNetwork { id, name, allow_without_password, block_new_members, new_password } => {
+                client.update_network(id.0, &name, allow_without_password, block_new_members, new_password.as_deref())
+            }
+            Request::LeaveNetwork { id } => client.leave_network(id.0),
+            Request::DeleteNetwork { id } => client.delete_network(id.0),
+            Request::ApproveJoin { id, node } => client.approve_join(id.0, node),
+            Request::Rename { alias } => client.change_alias(&alias),
+            other => unreachable!("not a network command: {other:?}"),
+        }
+        .map_err(command_fault)
+    }
+
+    fn check(&self) -> ipc::Health {
+        let answers = || self.inner.lock().unwrap().last_heard.is_some_and(|t| t.elapsed() < SILENCE);
+        // Right after the VPN turned on the service gets a moment.
+        for _ in 0..50 {
+            if self.inner.lock().unwrap().phase() != Phase::On || answers() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let (snapshot, answers) = (self.snapshot(), answers());
+        let engine = self.inner.lock().unwrap().engine.clone();
+        match engine.filter(|_| snapshot.phase == Phase::On) {
+            Some(engine) => health::check_on(&snapshot, answers, engine.router()),
+            None => health::check_off(&snapshot),
+        }
+    }
+
+    /// Changes this session only: the user's settings stay as they are.
+    fn tune(&self) -> Result<ipc::Health, Fault> {
+        let off = || Fault::new(FaultCode::NotConnected, "the VPN is off");
+        let engine = self.inner.lock().unwrap().engine.clone().ok_or_else(off)?;
+        let net = engine.net().ok_or_else(off)?;
+        let found = self.check();
+        if found.findings.iter().any(|f| matches!(f, ipc::Finding::Route { elsewhere: Some(_) })) {
+            net.tune("route_priority", true.into())?;
+        }
+        if let Some(mtu) = found.better_mtu() {
+            net.tune("mtu", mtu.into())?;
+        }
+        let options = engine.options();
+        let better = ipc::Options { firewall: true, port_mapping: true, ..options };
+        if better != options {
+            engine.configure(better);
+            // The user may have to answer polkit.
+            let settled = |e: ipc::Extra| !matches!(e, ipc::Extra::Off | ipc::Extra::Working);
+            for _ in 0..300 {
+                let (firewall, mapping) = engine.extras();
+                if engine.over() || (settled(firewall) && settled(mapping)) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        Ok(self.check())
+    }
+
+    /// Fetches the runtime on its own thread; the snapshot carries the progress.
+    fn install_runtime(self: &Arc<Self>) {
+        {
+            let mut s = self.inner.lock().unwrap();
+            if matches!(s.runtime, Runtime::Installing { .. }) {
+                return;
+            }
+            s.runtime = Runtime::Installing { done: 0, total: 0 };
+        }
+        let me = Arc::clone(self);
+        std::thread::spawn(move || {
+            let result = runtime::install(&|done, total| {
+                me.inner.lock().unwrap().runtime = Runtime::Installing { done, total };
+            });
+            me.inner.lock().unwrap().runtime = match result {
+                Ok(()) => probe_runtime(),
+                Err(e) => Runtime::Broken(Fault::new(FaultCode::InstallFailed, format!("{e:#}"))),
+            };
+        });
+    }
+
+    /// Follows the session and keeps the pipe client in step with it.
+    pub fn tick(&self) {
+        let mut s = self.inner.lock().unwrap();
+        let Some(engine) = s.engine.clone() else { return };
+        engine.enforce_stop();
+        if engine.phase() != Phase::On {
+            s.client = None;
+            s.last_live = None;
+            s.last_heard = None;
+            return;
+        }
+        if engine.window_open() {
+            s.client = None;
+            // The service talks to that window now, not to us.
+            s.last_heard = Some(Instant::now());
+            return;
+        }
+        if s.client.as_ref().is_some_and(|c| !c.is_alive()) {
+            s.client = None;
+        }
+        // The service sends its full state only right after a client connects,
+        // and not every later change arrives as an event we parse. Reconnecting
+        // gets a fresh one: soon when it came empty, periodically otherwise.
+        if let Some(c) = &s.client {
+            let live = c.snapshot();
+            let heard = c.heard();
+            if live.power == Some(false) {
+                let _ = c.switch_power(true);
+            }
+            let limit = if live.networks.is_empty() { RESYNC_EMPTY } else { RESYNC_PERIOD };
+            let expired = c.age() >= limit;
+            if heard {
+                s.last_heard = Some(Instant::now());
+            }
+            if !live.networks.is_empty() {
+                s.last_live = Some(live);
+            }
+            if expired {
+                s.client = None;
+            }
+        }
+        if s.client.is_none() {
+            match Client::connect(&engine::relay_socket()) {
+                Ok(c) => {
+                    let c = Arc::new(c);
+                    pipe::spawn_heartbeat(&c);
+                    let _ = c.switch_power(true);
+                    s.client = Some(c);
+                }
+                Err(e) => eprintln!("linmin-supervisor: relay: {e:#}"),
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let s = self.inner.lock().unwrap();
+        let phase = s.phase();
+        let on = phase == Phase::On;
+        // A fresh client has not received its state yet: keep showing the last
+        // one instead of flashing the ARP fallback.
+        let live = s.client.as_ref().map(|c| (c.snapshot(), c.age())).and_then(|(live, age)| {
+            if live.networks.is_empty() && age < RESYNC_EMPTY {
+                s.last_live.clone()
+            } else {
+                Some(live)
+            }
+        });
+        let (firewall, port_mapping) = s.engine.as_ref().map(Engine::extras).unwrap_or_default();
+        Snapshot {
+            phase,
+            firewall,
+            port_mapping,
+            runtime: s.runtime.clone(),
+            ip: on.then(net::address).flatten(),
+            alias: live.as_ref().map(|l| l.self_alias.clone()).unwrap_or_default(),
+            networks: live.map(|l| l.networks.iter().map(state::Network::to_ipc).collect()),
+            seen: if on { net::peers() } else { vec![] },
+            notices: if isolation() == Isolation::None { vec![ipc::Notice::NoSandbox] } else { vec![] },
+            log: engine::log_path().to_string_lossy().into_owned(),
+        }
+    }
+}
+
+fn probe_runtime() -> Runtime {
+    match runtime::ready() {
+        Ok(_) => Runtime::Ready { version: runtime::version().into() },
+        Err(f) if f.code == FaultCode::RuntimeMissing => Runtime::Missing,
+        Err(f) => Runtime::Broken(f),
+    }
+}
+
+fn command_fault(e: CommandError) -> Fault {
+    let code = match &e {
+        CommandError::Service(code) => FaultCode::Service(*code),
+        CommandError::Timeout => FaultCode::Timeout,
+        CommandError::Disconnected | CommandError::Io(_) => FaultCode::NotConnected,
+    };
+    Fault::new(code, e.to_string())
+}

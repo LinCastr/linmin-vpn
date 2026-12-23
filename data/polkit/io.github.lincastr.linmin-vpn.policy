@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>linmin-vpn</vendor>
+  <vendor_url>https://github.com/LinCastr/linmin-vpn</vendor_url>
+
+  <!-- Checked by linmin-vpnd. The rules file next to this one lets desktop
+       administrators through without a password; everyone else is asked. -->
+  <action id="io.github.lincastr.linmin-vpn.network">
+    <description>Turn the Radmin VPN network interface on or off</description>
+    <description xml:lang="pt_BR">Ligar ou desligar a interface de rede do Radmin VPN</description>
+    <message>Authentication is required to turn on Radmin VPN</message>
+    <message xml:lang="pt_BR">É preciso autenticar para ligar o Radmin VPN</message>
+    <icon_name>linmin-vpn</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="io.github.lincastr.linmin-vpn.firewall">
+    <description>Let Radmin VPN peers through the firewall during a session</description>
+    <description xml:lang="pt_BR">Liberar os colegas do Radmin VPN no firewall durante a sessão</description>
+    <message>Authentication is required to let Radmin VPN peers reach games on this computer</message>
+    <message xml:lang="pt_BR">É preciso autenticar para que colegas do Radmin VPN alcancem jogos neste computador</message>
+    <icon_name>linmin-vpn</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>
