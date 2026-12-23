@@ -2,7 +2,8 @@
 //! done while no Wine process runs in the prefix.
 
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +16,29 @@ const NET_CLASS: &str = "{4d36e972-e325-11ce-bfc1-08002be10318}";
 /// service still create hidden windows, which needs the last one.
 pub const GRAPHICS: &str = "x11,null";
 
+const MAC_FILE: &str = "radmin_mac";
+/// Waits in a new prefix until there is a registry to put it into.
+const IDENTITY_FILE: &str = "radmin_identity";
+
 pub struct Prefix(pub PathBuf);
+
+pub struct Identity {
+    registry: Vec<u8>,
+    mac: Option<Vec<u8>>,
+}
+
+fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(content) => Ok(Some(content)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Also true for a link that leads nowhere.
+pub fn is_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
 
 impl Prefix {
     pub fn radmin_dir(&self) -> PathBuf {
@@ -37,7 +60,7 @@ impl Prefix {
     /// The adapter's MAC, generated once and kept: a new one on every start
     /// would look like a new network card to Windows peers.
     pub fn mac(&self) -> Result<[u8; 6]> {
-        let path = self.0.join("radmin_mac");
+        let path = self.0.join(MAC_FILE);
         if let Some(mac) = fs::read_to_string(&path).ok().and_then(|s| parse_mac(s.trim())) {
             return Ok(mac);
         }
@@ -46,6 +69,67 @@ impl Prefix {
         mac[0] = 0x02; // locally administered, unicast
         fs::write(&path, format!("{}\n", format_mac(&mac))).context("save the adapter MAC")?;
         Ok(mac)
+    }
+
+    /// Who this machine is to Radmin: the parts of the registry that say so, as they
+    /// are in the hive. `None` before it ever registered.
+    pub fn identity(&self) -> io::Result<Option<Identity>> {
+        let mac = read(&self.0.join(MAC_FILE))?;
+        // Left by a reset, and no start since.
+        let registry = match read(&self.0.join(IDENTITY_FILE))? {
+            Some(waiting) => Some(waiting),
+            None => read(&self.0.join("system.reg"))?.and_then(|hive| identity_in(&hive)),
+        };
+        Ok(registry.map(|registry| Identity { registry, mac }))
+    }
+
+    /// Whether the installation in this prefix ever got an identity.
+    pub fn registered(&self) -> io::Result<bool> {
+        Ok(read(&self.0.join("system.reg"))?.is_some_and(|hive| identity_in(&hive).is_some()))
+    }
+
+    /// For the installation that will be made here.
+    pub fn leave_identity(&self, identity: &Identity) -> io::Result<()> {
+        // It has the password that this machine proves itself with.
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(self.0.join(IDENTITY_FILE))?;
+        file.write_all(&identity.registry)?;
+        match &identity.mac {
+            Some(mac) => fs::write(self.0.join(MAC_FILE), mac),
+            None => Ok(()),
+        }
+    }
+
+    /// Puts what [`Self::leave_identity`] left into the registry.
+    pub fn take_identity(&self) -> Result<()> {
+        let waiting = self.0.join(IDENTITY_FILE);
+        let Some(identity) = read(&waiting)? else { return Ok(()) };
+        self.add_to_registry(&identity)?;
+        fs::remove_file(waiting)?;
+        Ok(())
+    }
+
+    /// The installer has the service start with Windows. In a new prefix's first
+    /// session Wine would do that before we set anything up, and the service would
+    /// drop the identity it found.
+    pub fn no_early_service(&self) -> Result<()> {
+        self.add_to_registry(b"[System\\\\ControlSet001\\\\Services\\\\RvControlSvc] 1\n\"Start\"=dword:00000004\n")
+    }
+
+    /// Where a key comes twice, Wine merges them, and the later value counts.
+    fn add_to_registry(&self, keys: &[u8]) -> Result<()> {
+        let hive = self.0.join("system.reg");
+        let mut text = fs::read(&hive).context("the registry")?;
+        text.push(b'\n');
+        text.extend(keys);
+        let tmp = hive.with_extension("reg.linmin");
+        fs::write(&tmp, text)?;
+        fs::rename(&tmp, &hive)?;
+        Ok(())
     }
 
     /// Removes Radmin's real NDIS miniport. Wine loads driver services when the
@@ -132,6 +216,59 @@ fn without_ndis_service(hive: &[u8]) -> Option<Vec<u8>> {
         }
     }
     dropped.then_some(out)
+}
+
+/// The keys and values of a hive that make up the identity. Not the rest of
+/// Radmin's settings, which may be what a reset is for.
+fn identity_in(hive: &[u8]) -> Option<Vec<u8>> {
+    const VALUES: &[&[u8]] = &[b"\"Alias\"=", b"\"IPv4\"=", b"\"IPv6\"=", b"\"RID\"="];
+    const KEY: &[u8] = br"[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0";
+    // Made up for each prefix, and the service reads it.
+    const MACHINE_KEY: &[u8] = br"[Software\\Microsoft\\Cryptography]";
+    const MACHINE_VALUES: &[&[u8]] = &[b"\"MachineGuid\"="];
+    let mut out = Vec::new();
+    // Which lines of the current key to take.
+    enum Take {
+        Nothing,
+        Values(&'static [&'static [u8]]),
+        Everything,
+    }
+    let mut take = Take::Nothing;
+    let (mut taking, mut registered) = (false, false);
+    for line in hive.split_inclusive(|&b| b == b'\n') {
+        if line.starts_with(b"[") {
+            take = match line.strip_prefix(KEY) {
+                None if line.starts_with(MACHINE_KEY) => Take::Values(MACHINE_VALUES),
+                Some(rest) if rest.starts_with(b"]") => Take::Values(VALUES),
+                Some(rest) if rest.starts_with(br"\\Registration]") || rest.starts_with(br"\\Networks\\") => {
+                    Take::Everything
+                }
+                _ => Take::Nothing,
+            };
+            if !matches!(take, Take::Nothing) {
+                out.push(b'\n');
+                out.extend_from_slice(line);
+            }
+            taking = false;
+            continue;
+        }
+        if line.starts_with(b"\"") || line.starts_with(b"@") {
+            taking = match take {
+                Take::Nothing => false,
+                Take::Values(names) => names.iter().any(|v| line.starts_with(v)),
+                Take::Everything => true,
+            };
+            // The service clears an id that it cannot use.
+            registered |= taking
+                && line.starts_with(b"\"RID\"=")
+                && !line.trim_ascii_end().ends_with(b"hex(b):00,00,00,00,00,00,00,00");
+        }
+        // Long values go on in the next lines, which are indented.
+        if taking && !line.trim_ascii().is_empty() {
+            out.extend_from_slice(line);
+        }
+    }
+    registered.then_some(out)
 }
 
 fn registry_text(guid: &str) -> String {
@@ -241,6 +378,54 @@ mod tests {
         assert!(text.contains("\"x\"") && text.contains("\"w\""));
         assert!(!text.contains("\"y\"") && !text.contains("\"z\""));
         assert_eq!(without_ndis_service(&clean), None);
+    }
+
+    #[test]
+    fn the_identity_is_only_what_says_who_we_are() {
+        let hive = br#"WINE REGISTRY Version 2
+
+[Software\\Microsoft\\Cryptography] 1
+"MachineGuid"="m"
+"Other"="x"
+
+[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0] 1
+#time=1
+"Alias"="ME"
+"ProxyServers"=str(7):"a\0b"
+"RID"=hex(b):07,00,00,00,\
+  00,00,00,00
+"ServerAddress"="x"
+
+[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0\\Firewall] 1
+"AdapterId"="{0}"
+
+[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0\\Networks\\{1}] 1
+
+[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0\\Registration] 1
+"ServerPassword"=hex:01,\
+  02
+"#;
+        let expected = br#"
+[Software\\Microsoft\\Cryptography] 1
+"MachineGuid"="m"
+
+[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0] 1
+"Alias"="ME"
+"RID"=hex(b):07,00,00,00,\
+  00,00,00,00
+
+[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0\\Networks\\{1}] 1
+
+[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0\\Registration] 1
+"ServerPassword"=hex:01,\
+  02
+"#;
+        let found = identity_in(hive).unwrap();
+        assert_eq!(String::from_utf8_lossy(&found), String::from_utf8_lossy(expected));
+        let cleared = b"[Software\\\\Wow6432Node\\\\Famatech\\\\RadminVPN\\\\1.0] 1\n\"RID\"=hex(b):00,00,00,00,00,00,00,00\n";
+        assert_eq!(identity_in(cleared), None);
+        // Installed, but never on the network.
+        assert_eq!(identity_in(&hive.split(|&b| b == b'R').next().unwrap()), None);
     }
 
     #[test]

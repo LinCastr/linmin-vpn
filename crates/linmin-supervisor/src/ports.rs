@@ -36,11 +36,26 @@ pub fn of_radmin(prefix: &Path) -> Vec<(Protocol, u16)> {
     ports
 }
 
-/// The user's programs that wait for connections on an address that peers cannot
-/// use: this machine's own (`127.0.0.1`) or the one on the local network.
-pub fn out_of_reach(prefix: &Path) -> Vec<Listener> {
+/// Where programs wait for connections, apart from Radmin's own.
+pub struct Programs {
+    /// Listening on an address that peers cannot use: this machine's own
+    /// (`127.0.0.1`) or the one on the local network. Only the user's.
+    pub out_of_reach: Vec<Listener>,
+    pub within_reach: Vec<Listener>,
+}
+
+/// A socket that waits, and whose it is.
+struct Open {
+    listener: Listener,
+    protocol: Protocol,
+    reachable: bool,
+}
+
+pub fn programs(prefix: &Path) -> Programs {
+    let (radmins, others): (Vec<i32>, Vec<i32>) = processes().partition(|&pid| serves(pid, prefix));
+    let radmins: HashSet<u64> = radmins.into_iter().flat_map(sockets).collect();
     let mut owners: HashMap<u64, i32> = HashMap::new();
-    for pid in processes().filter(|&pid| !serves(pid, prefix)) {
+    for pid in others {
         for inode in sockets(pid) {
             // Of a game under Wine or Proton both the game and `wineserver`
             // hold the socket; the game's name says more.
@@ -50,38 +65,55 @@ pub fn out_of_reach(prefix: &Path) -> Vec<Listener> {
             }
         }
     }
-    let waiting: Vec<(Listener, bool)> =
+    let open: Vec<Open> =
         [("tcp", Protocol::Tcp), ("tcp6", Protocol::Tcp), ("udp", Protocol::Udp), ("udp6", Protocol::Udp)]
             .into_iter()
             .flat_map(|(file, protocol)| parse(&table(file), protocol))
-            .filter_map(|s| {
-                let program = name(*owners.get(&s.inode)?);
-                let reachable = reachable(s.address);
-                Some((Listener { program, port: s.port, address: s.address }, reachable))
+            .filter(|s| !radmins.contains(&s.inode))
+            .map(|s| Open {
+                listener: Listener {
+                    program: owners.get(&s.inode).map(|&pid| name(pid)).unwrap_or_default(),
+                    port: s.port,
+                    address: s.address,
+                },
+                protocol: s.protocol,
+                reachable: reachable(s.address),
             })
             .collect();
-    only_unreachable(waiting, &random_ports())
+    sort_out(&open, &random_ports())
 }
 
-fn only_unreachable(waiting: Vec<(Listener, bool)>, random: &std::ops::RangeInclusive<u16>) -> Vec<Listener> {
-    let elsewhere: HashSet<(String, u16)> =
-        waiting.iter().filter(|(_, reachable)| *reachable).map(|(l, _)| (l.program.clone(), l.port)).collect();
-    let mut found: Vec<Listener> = waiting
-        .into_iter()
-        .filter(|(l, reachable)| {
-            // Ports below 1024 stay closed to peers anyway. A port the system
-            // picked is how programs talk to themselves; nobody could join there.
-            !reachable
+/// Only for finding devices, by mDNS, LLMNR, UPnP and WS-Discovery: nobody joins there.
+const ANNOUNCEMENTS: [u16; 4] = [1900, 3702, 5353, 5355];
+
+fn sort_out(open: &[Open], random: &std::ops::RangeInclusive<u16>) -> Programs {
+    let pick = |keep: &dyn Fn(&Open) -> bool| {
+        let mut found: Vec<Listener> = open.iter().filter(|o| keep(o)).map(|o| o.listener.clone()).collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    let elsewhere: HashSet<(&str, u16)> =
+        open.iter().filter(|o| o.reachable).map(|o| (o.listener.program.as_str(), o.listener.port)).collect();
+    Programs {
+        out_of_reach: pick(&|o| {
+            let l = &o.listener;
+            // Ports below 1024 are the system's. One that the system picked is how
+            // programs talk to themselves; nobody could join there.
+            !o.reachable
+                && !l.program.is_empty()
                 && l.port >= 1024
                 && !random.contains(&l.port)
                 && !l.address.is_multicast()
-                && !elsewhere.contains(&(l.program.clone(), l.port))
-        })
-        .map(|(l, _)| l)
-        .collect();
-    found.sort();
-    found.dedup();
-    found
+                && !elsewhere.contains(&(l.program.as_str(), l.port))
+        }),
+        within_reach: pick(&|o| {
+            // Some games do let the system pick, like Minecraft when a world is
+            // opened to the LAN. For UDP that is also what every client has.
+            let picked = o.protocol == Protocol::Udp && random.contains(&o.listener.port);
+            o.reachable && !picked && !ANNOUNCEMENTS.contains(&o.listener.port)
+        }),
+    }
 }
 
 /// Whether a peer's packet can arrive at a socket bound to this address.
@@ -141,6 +173,7 @@ struct Waiting {
     address: IpAddr,
     port: u16,
     inode: u64,
+    protocol: Protocol,
 }
 
 /// Reads a `/proc/net/{tcp,udp}{,6}` table. Only sockets that wait for others:
@@ -160,6 +193,7 @@ fn parse(table: &str, protocol: Protocol) -> Vec<Waiting> {
                 address: parse_address(address)?,
                 port: u16::from_str_radix(port, 16).ok()?,
                 inode: f.get(9)?.parse().ok()?,
+                protocol,
             };
             (f[3] == state).then_some(waiting)
         })
@@ -220,10 +254,12 @@ mod tests {
 
     #[test]
     fn only_programs_that_peers_cannot_reach_are_named() {
-        let waiting = |program: &str, port, address: &str| {
+        let on = |protocol, program: &str, port, address: &str| {
             let address: IpAddr = address.parse().unwrap();
-            (Listener { program: program.into(), port, address }, reachable(address))
+            let listener = Listener { program: program.into(), port, address };
+            Open { listener, protocol, reachable: reachable(address) }
         };
+        let waiting = |program: &str, port, address: &str| on(Protocol::Tcp, program, port, address);
         let all = vec![
             waiting("java", 25565, "127.0.0.1"),
             waiting("java", 25565, "::1"),
@@ -238,10 +274,20 @@ mod tests {
             waiting("editor", 40000, "127.0.0.1"),
             waiting("cups", 631, "127.0.0.1"),
             waiting("browser", 5353, "224.0.0.251"),
+            on(Protocol::Udp, "browser", 5353, "0.0.0.0"),
+            on(Protocol::Udp, "chat", 45000, "0.0.0.0"),
+            // A world opened to the LAN.
+            waiting("minecraft", 45000, "::"),
+            // Another user's.
+            waiting("", 8096, "0.0.0.0"),
+            waiting("", 5432, "127.0.0.1"),
         ];
+        let found = sort_out(&all, &(32768..=60999));
         let named: Vec<String> =
-            only_unreachable(all, &(32768..=60999)).iter().map(|l| format!("{} {}", l.program, l.address)).collect();
+            found.out_of_reach.iter().map(|l| format!("{} {}", l.program, l.address)).collect();
         assert_eq!(named, ["java 127.0.0.1", "java ::1", "lan-only 192.168.1.10"]);
+        let named: Vec<String> = found.within_reach.iter().map(|l| format!("{} {}", l.program, l.port)).collect();
+        assert_eq!(named, [" 8096", "minecraft 45000", "terraria 7777", "valheim 2456", "zomboid 16261"]);
     }
 
     #[test]
@@ -253,7 +299,7 @@ mod tests {
             return;
         };
         let port = socket.local_addr().unwrap().port();
-        let found = |port| out_of_reach(Path::new("/nonexistent")).iter().any(|l| l.port == port);
+        let found = |port| programs(Path::new("/nonexistent")).out_of_reach.iter().any(|l| l.port == port);
         assert!(found(port));
         drop(socket);
         assert!(!found(port));

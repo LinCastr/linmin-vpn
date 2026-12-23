@@ -131,6 +131,23 @@ fn finding(f: &Finding) -> (String, String) {
             ),
         ),
         Finding::Nat(nat) => describe_nat(*nat),
+        Finding::WithinReach(listeners) => {
+            let programs = programs(listeners);
+            (
+                tr!("Friends can reach: {programs}", "Amigos alcançam: {programs}"),
+                tr!(
+                    "They join a game at your address and its port. Block what is not for them in the settings.",
+                    "Eles entram no jogo pelo seu endereço e a porta dele. Bloqueie nas configurações o que não for para eles."
+                ),
+            )
+        }
+        Finding::Blocked(Extra::Active(ports)) => {
+            (tr!("Blocked ports: closed to friends ({ports})", "Portas bloqueadas: fechadas para amigos ({ports})"), ok())
+        }
+        Finding::Blocked(state) => (
+            tr!("Blocked ports: friends can still reach them", "Portas bloqueadas: amigos ainda alcançam"),
+            crate::backend::describe_blocked(state, true, true),
+        ),
         Finding::OutOfReach(listeners) => {
             let programs = programs(listeners);
             (
@@ -147,10 +164,14 @@ fn finding(f: &Finding) -> (String, String) {
 /// `java (25565), steam (8080, 27060)`, and how many more there are.
 fn programs(listeners: &[Listener]) -> String {
     const MOST: usize = 6;
+    let system = tr!("system services", "serviços do sistema");
     let mut ports: std::collections::BTreeMap<&str, std::collections::BTreeSet<u16>> = Default::default();
     for l in listeners {
         ports.entry(&l.program).or_default().insert(l.port);
     }
+    // Those without a name last.
+    let unnamed = ports.remove("");
+    let ports: Vec<_> = ports.into_iter().chain(unnamed.map(|ports| (system.as_str(), ports))).collect();
     let more = ports.len().saturating_sub(MOST);
     let mut parts: Vec<String> = ports
         .iter()
@@ -208,6 +229,10 @@ fn peer(p: &PeerHealth) -> Line {
                 let loss = ping.loss_percent;
                 facts.push(tr!("{loss}% lost", "{loss}% de perda"));
             }
+            if p.unsteady() {
+                let jitter = ping.jitter_ms;
+                facts.push(tr!("varies by {jitter:.0} ms", "varia {jitter:.0} ms"));
+            }
         }
         (None, Some(ms)) if ms > 0 => facts.push(format!("{ms} ms")),
         _ => facts.push(tr!("no answer", "sem resposta")),
@@ -219,6 +244,11 @@ fn peer(p: &PeerHealth) -> Line {
         )
     } else if p.ping.is_some_and(|ping| ping.loss_percent > 5) {
         tr!("The connection between you two is unstable.", "A conexão entre vocês dois está instável.")
+    } else if p.unsteady() {
+        tr!(
+            "The delay keeps changing: movement in games may stutter. Wi-Fi is a common cause.",
+            "O atraso muda o tempo todo: os movimentos no jogo podem travar. O Wi-Fi costuma ser a causa."
+        )
     } else if p.ping.is_none() && p.rtt_ms.is_none() {
         tr!(
             "Windows ignores pings by default, so this alone is not a problem.",
@@ -248,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_black_hole_is_the_headline_and_can_be_fixed() {
-        let ping = Ping { average_ms: 41.6, loss_percent: 0 };
+        let ping = Ping { average_ms: 41.6, loss_percent: 0, jitter_ms: 2.0 };
         let peer = PeerHealth {
             alias: "ANA".into(),
             ip: [26, 0, 0, 2].into(),
@@ -276,6 +306,26 @@ mod tests {
         assert!(lines(&found)[1].title.ends_with("java (25565), steam (8080, 27060)"));
         listeners.extend((0..10).map(|i| on(&format!("x{i}"), 2000)));
         assert!(programs(&listeners).ends_with(", 6 more"));
+    }
+
+    #[test]
+    fn a_changing_delay_is_worth_a_warning() {
+        let peer = PeerHealth {
+            alias: "ANA".into(),
+            ip: [26, 0, 0, 2].into(),
+            channel: Some(Channel::Direct),
+            ping: Some(Ping { average_ms: 60.0, loss_percent: 0, jitter_ms: 45.0 }),
+            rtt_ms: None,
+            path_mtu: None,
+        };
+        assert_eq!(peer.verdict(), Verdict::Warning);
+        assert!(super::peer(&peer).title.ends_with("45 ms"));
+    }
+
+    #[test]
+    fn services_without_a_name_come_last() {
+        let on = |program: &str, port| Listener { program: program.into(), port, address: [0, 0, 0, 0].into() };
+        assert_eq!(programs(&[on("", 8096), on("", 80), on("java", 25565)]), "java (25565), system services (80, 8096)");
     }
 
     #[test]

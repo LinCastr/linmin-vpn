@@ -1,5 +1,6 @@
 //! The VPN session: what the front end sees, and what it may do.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -8,7 +9,9 @@ use linmin_ipc::{self as ipc, Fault, FaultCode, Phase, Request, Response, Runtim
 use crate::pipe::{Client, CommandError};
 use crate::engine::{self, Engine};
 use crate::sandbox::{Isolation, isolation};
-use crate::{health, net, pipe, runtime, state};
+use crate::host::prefix::Prefix;
+use crate::probe::Pinger;
+use crate::{health, net, pipe, ports, reset, runtime, state};
 
 /// How long a pipe client may report no networks before it is reconnected.
 const RESYNC_EMPTY: Duration = Duration::from_secs(4);
@@ -93,6 +96,16 @@ impl Session {
             Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
             Request::CheckHealth => return Ok(Response::Health(self.check())),
             Request::Tune => return self.tune().map(Response::Health),
+            Request::Ping { ip } => {
+                let mut pinger = Pinger::new(ip)
+                    .map_err(|e| Fault::new(FaultCode::Internal, format!("this system does not allow pings: {e}")))?;
+                return Ok(Response::Ping(pinger.ping()));
+            }
+            Request::Logs => return Ok(Response::Logs(logs())),
+            Request::ResetRadmin { keep_identity } => {
+                self.replace_prefix(|prefix| reset::reset(prefix, keep_identity))?;
+            }
+            Request::UndoReset => self.replace_prefix(reset::undo)?,
             Request::Start(options) => self.start(options)?,
             Request::Configure(options) => {
                 if let Some(engine) = &self.inner.lock().unwrap().engine {
@@ -151,6 +164,26 @@ impl Session {
         Ok(())
     }
 
+    /// Changes the prefix while nothing uses it.
+    fn replace_prefix(&self, change: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<(), Fault> {
+        // Held throughout, so that nothing starts meanwhile.
+        let mut s = self.inner.lock().unwrap();
+        if !s.idle() || matches!(s.runtime, Runtime::Installing { .. }) {
+            return Err(Fault::new(FaultCode::BadRequest, "the VPN is on"));
+        }
+        let prefix = runtime::prefix();
+        // Another program may run Radmin there too.
+        if net::busy() || !ports::wineservers(&prefix).is_empty() {
+            return Err(Fault::new(FaultCode::InterfaceBusy, "Radmin is still running"));
+        }
+        s.engine = None;
+        let result = change(&prefix);
+        // It may take the installer again now.
+        s.runtime = probe_runtime();
+        drop(s);
+        result.and_then(|()| reset::tidy(&prefix)).map_err(|e| Fault::new(FaultCode::Internal, format!("{}: {e}", prefix.display())))
+    }
+
     fn command(&self, req: Request) -> Result<(), Fault> {
         // Clone the handle out: some commands wait seconds for their reply, and
         // snapshots must keep flowing meanwhile.
@@ -186,7 +219,9 @@ impl Session {
         let (snapshot, answers) = (self.snapshot(), answers());
         let engine = self.inner.lock().unwrap().engine.clone();
         match engine.filter(|_| snapshot.phase == Phase::On) {
-            Some(engine) => health::check_on(&snapshot, answers, engine.router()),
+            Some(engine) => {
+                health::check_on(&snapshot, answers, engine.extras().router, &engine.options().blocked_ports)
+            }
             None => health::check_off(&snapshot),
         }
     }
@@ -203,15 +238,26 @@ impl Session {
         if let Some(mtu) = found.better_mtu() {
             net.tune("mtu", mtu.into())?;
         }
-        let options = engine.options();
-        let better = ipc::Options { firewall: true, port_mapping: true, ..options };
+        let settled = |e: &ipc::Extra| !matches!(e, ipc::Extra::Off | ipc::Extra::Working);
+        let mut options = engine.options();
+        if matches!(engine.extras().firewall, ipc::Extra::Failed(f) if f.code == FaultCode::NotAuthorized) {
+            // Off first, or asking again would change nothing.
+            options.firewall = false;
+            engine.configure(options.clone());
+            for _ in 0..50 {
+                if engine.extras().firewall == ipc::Extra::Off {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        let better = ipc::Options { firewall: true, port_mapping: true, ..options.clone() };
         if better != options {
             engine.configure(better);
             // The user may have to answer polkit.
-            let settled = |e: ipc::Extra| !matches!(e, ipc::Extra::Off | ipc::Extra::Working);
             for _ in 0..300 {
-                let (firewall, mapping) = engine.extras();
-                if engine.over() || (settled(firewall) && settled(mapping)) {
+                let now = engine.extras();
+                if engine.over() || (settled(&now.firewall) && settled(&now.port_mapping)) {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -308,11 +354,13 @@ impl Session {
                 Some(live)
             }
         });
-        let (firewall, port_mapping) = s.engine.as_ref().map(Engine::extras).unwrap_or_default();
+        let extras = s.engine.as_ref().map(Engine::extras).unwrap_or_default();
         Snapshot {
             phase,
-            firewall,
-            port_mapping,
+            firewall: extras.firewall,
+            port_mapping: extras.port_mapping,
+            blocked: extras.blocked,
+            can_undo_reset: reset::can_undo(&runtime::prefix()),
             runtime: s.runtime.clone(),
             ip: on.then(net::address).flatten(),
             alias: live.as_ref().map(|l| l.self_alias.clone()).unwrap_or_default(),
@@ -322,6 +370,27 @@ impl Session {
             log: engine::log_path().to_string_lossy().into_owned(),
         }
     }
+}
+
+/// Enough to see how a session went. The start matters most, so a long one loses
+/// its middle.
+fn logs() -> Vec<ipc::Log> {
+    const PART: usize = 60_000;
+    let part = |name: &str, text: String| {
+        let text = if text.chars().count() > 2 * PART {
+            let start: String = text.chars().take(PART).collect();
+            let end = text.char_indices().rev().nth(PART).map_or(0, |(i, _)| i);
+            format!("{start}\n[…]\n{}", &text[end..])
+        } else {
+            text
+        };
+        ipc::Log { name: name.into(), text }
+    };
+    let session = std::fs::read(engine::log_path()).unwrap_or_default();
+    vec![
+        part("session.log", String::from_utf8_lossy(&session).into_owned()),
+        part("service.log", Prefix(runtime::prefix()).log_text()),
+    ]
 }
 
 fn probe_runtime() -> Runtime {

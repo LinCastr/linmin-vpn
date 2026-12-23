@@ -4,17 +4,16 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
-use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{Display, Extra, Fault, FaultCode, Options, Phase, Step};
+use linmin_ipc::{Display, Fault, FaultCode, Options, Phase, Step};
 
 use crate::extras::{self, Report};
-use crate::host::proto::{Config, Event, Order};
+use crate::host::proto::{Config, Event, NetOp, Order};
 use crate::net::Net;
 use crate::sandbox::{Isolation, Mounts, isolation};
 use crate::{legacy, net, runtime, sandbox};
@@ -87,18 +86,13 @@ impl Engine {
         self.0.lock().unwrap().phase.clone()
     }
 
-    /// The state of the firewall and of the port mapping.
-    pub fn extras(&self) -> (Extra, Extra) {
-        let r = self.1.lock().unwrap();
-        (r.firewall.clone(), r.port_mapping.clone())
-    }
-
-    pub fn router(&self) -> Option<IpAddr> {
-        self.1.lock().unwrap().router
+    /// How the options are doing.
+    pub fn extras(&self) -> Report {
+        self.1.lock().unwrap().clone()
     }
 
     pub fn options(&self) -> Options {
-        self.0.lock().unwrap().options
+        self.0.lock().unwrap().options.clone()
     }
 
     /// The session's hold on the interface, while there is one.
@@ -108,10 +102,10 @@ impl Engine {
 
     pub fn configure(&self, options: Options) {
         let mut s = self.0.lock().unwrap();
-        s.options = options;
         if let Some(extras) = &s.extras {
-            let _ = extras.send(options);
+            let _ = extras.send(options.clone());
         }
+        s.options = options;
     }
 
     pub fn window_open(&self) -> bool {
@@ -242,12 +236,21 @@ impl Engine {
                     self.advance(Phase::On);
                     let mut s = self.0.lock().unwrap();
                     if let Some(wanted) = wanted.take() {
-                        let _ = wanted.send(s.options);
+                        let _ = wanted.send(s.options.clone());
                         s.extras = Some(wanted);
                     }
                 }
                 Ok(Event::Net(op)) => {
                     let reply = net.apply(&op);
+                    // At once, not when the VPN is up: there may be no other firewall.
+                    // If it fails, the extras try again and report it.
+                    let blocked = self.options().blocked_ports;
+                    if matches!(op, NetOp::Open { .. })
+                        && !blocked.is_empty()
+                        && let Err(f) = reply.clone().and_then(|()| net.block_ports(&blocked))
+                    {
+                        eprintln!("linmin-supervisor: blocked ports: {f}");
+                    }
                     if let Err(f) = &reply {
                         eprintln!("linmin-supervisor: {op:?}: {f}");
                     }

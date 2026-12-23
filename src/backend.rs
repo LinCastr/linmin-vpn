@@ -4,9 +4,9 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use linmin_ipc::{self as ipc, Display, Extra, Fault, FaultCode, Health, Phase, Request, Response, Snapshot, Step};
+use linmin_ipc::{self as ipc, Display, Extra, Fault, FaultCode, Finding, Health, Log, Phase, Request, Response, Runtime, Snapshot, Step};
 
-use crate::tr;
+use crate::{setup, tr};
 
 static LATEST: Mutex<Option<Snapshot>> = Mutex::new(None);
 
@@ -54,6 +54,11 @@ pub fn send(req: &Request) -> Result<(), Fault> {
     ipc::call(req).map(|_| ())
 }
 
+/// Moves the Radmin installation aside, or back. Deleting an old one may take a while.
+pub fn change_radmin(req: &Request) -> Result<(), Fault> {
+    ipc::call_timeout(req, Duration::from_secs(120)).map(|_| ())
+}
+
 /// Runs a health check or a fix. Slow: it waits for peers, and for the user when
 /// polkit asks.
 pub fn check(req: &Request) -> Result<Health, Fault> {
@@ -61,6 +66,115 @@ pub fn check(req: &Request) -> Result<Health, Fault> {
     match ipc::call_timeout(req, Duration::from_secs(120))? {
         Response::Health(h) => Ok(h),
         other => Err(Fault::new(FaultCode::Internal, format!("unexpected answer: {other:?}"))),
+    }
+}
+
+pub fn logs() -> Result<Vec<Log>, Fault> {
+    match ipc::call(&Request::Logs)? {
+        Response::Logs(logs) => Ok(logs),
+        other => Err(Fault::new(FaultCode::Internal, format!("unexpected answer: {other:?}"))),
+    }
+}
+
+pub fn ping(ip: std::net::Ipv4Addr) -> Result<Option<f32>, Fault> {
+    ipc::ensure_running()?;
+    match ipc::call(&Request::Ping { ip })? {
+        Response::Ping(answer) => Ok(answer),
+        other => Err(Fault::new(FaultCode::Internal, format!("unexpected answer: {other:?}"))),
+    }
+}
+
+/// What the app itself can do about a check's findings, besides `Request::Tune`.
+struct Remedies {
+    service: bool,
+    runtime: bool,
+    restart: bool,
+}
+
+impl Remedies {
+    fn of(found: &Health) -> Self {
+        let any = |test: fn(&Finding) -> bool| found.findings.iter().any(test);
+        Self {
+            // A package's service is the system's to repair.
+            service: any(|f| matches!(f, Finding::NetworkService(Some(f)) if f.code == FaultCode::NetworkHelperUnavailable))
+                && !setup::in_flatpak()
+                && setup::service_state() != setup::ServiceState::Packaged,
+            runtime: any(|f| matches!(f, Finding::Runtime(Runtime::Missing | Runtime::Broken(_)))),
+            restart: any(|f| {
+                matches!(
+                    f,
+                    Finding::Interface { up: false, .. }
+                        | Finding::Address(None)
+                        | Finding::RadminService { answers: false }
+                        | Finding::Blocked(Extra::Off | Extra::Failed(_))
+                )
+            }),
+        }
+    }
+}
+
+pub fn fixable(found: &Health) -> bool {
+    let Remedies { service, runtime, restart } = Remedies::of(found);
+    // Tuning belongs to a session.
+    service || runtime || restart || (found.tunable() && !found.findings.contains(&Finding::VpnOff))
+}
+
+/// Does what can be done about `found`, and checks again.
+pub fn fix(found: &Health) -> Result<Health, Fault> {
+    let todo = Remedies::of(found);
+    if todo.service {
+        setup::set_service(true).map_err(|e| match e.to_string() {
+            e if e == setup::CANCELLED => Fault::new(FaultCode::NotAuthorized, e),
+            e => Fault::new(FaultCode::NetworkHelperUnavailable, e),
+        })?;
+    }
+    if todo.runtime {
+        send(&Request::InstallRuntime)?;
+        // As long as the download takes; the main page shows how far it is.
+        while matches!(fetch()?.runtime, Runtime::Installing { .. }) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    if todo.restart {
+        restart()?;
+    }
+    let now = check(&Request::CheckHealth)?;
+    if now.tunable() && !now.findings.contains(&Finding::VpnOff) { check(&Request::Tune) } else { Ok(now) }
+}
+
+fn restart() -> Result<(), Fault> {
+    send(&Request::Stop)?;
+    settle(60, |phase| matches!(phase, Phase::Off | Phase::Failed(_)))?;
+    send(&Request::Start(setup::load().network))?;
+    // It gives up by itself; this is for when it does not.
+    match settle(400, |phase| !matches!(phase, Phase::Starting(_)))? {
+        Phase::Failed(f) => Err(f),
+        _ => Ok(()),
+    }
+}
+
+fn settle(seconds: u64, done: impl Fn(&Phase) -> bool) -> Result<Phase, Fault> {
+    for _ in 0..seconds * 2 {
+        let phase = fetch()?.phase;
+        if done(&phase) {
+            return Ok(phase);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(Fault::new(FaultCode::Timeout, "the VPN did not turn off or on in time"))
+}
+
+/// The state of the ports the user wants closed. Silence is not success: it is
+/// what a supervisor or service from before an update says.
+pub fn describe_blocked(state: &Extra, wanted: bool, on: bool) -> String {
+    match state {
+        Extra::Active(ports) => tr!("Closed: {ports}", "Fechadas: {ports}"),
+        Extra::Failed(f) => {
+            let why = &f.message;
+            tr!("NOT closed: {why}", "NÃO fechadas: {why}")
+        }
+        Extra::Off if wanted && on => tr!("Not closed yet. Turn the VPN off and on.", "Ainda não fechadas. Desligue e ligue a VPN."),
+        _ => String::new(),
     }
 }
 

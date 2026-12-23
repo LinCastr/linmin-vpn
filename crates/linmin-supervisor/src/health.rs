@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use linmin_ipc::{Channel, Finding, Health, Node, Notice, PeerHealth, Snapshot};
+use linmin_ipc::{Channel, Extra, Finding, Health, Listener, Node, Notice, PeerHealth, Snapshot};
 
 use crate::host::prefix::Prefix;
 use crate::net::{self, Net};
@@ -33,7 +33,11 @@ fn isolation(snapshot: &Snapshot) -> Finding {
     Finding::Isolation { active: !snapshot.notices.contains(&Notice::NoSandbox) }
 }
 
-pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>) -> Health {
+/// What `linmin-vpnd` answers when nothing filters. Then the ports below 1024 are
+/// open to peers too.
+const NO_FIREWALL: &str = "no firewall";
+
+pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>, blocked: &[u16]) -> Health {
     let peers = online_peers(snapshot);
     let mtu = net::mtu();
     let channels = channels(&Prefix(runtime::prefix()).log_text());
@@ -46,7 +50,29 @@ pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>) -> H
         let elsewhere = snapshot.ip.and_then(|ours| {
             targets.filter_map(probe::source_towards).find(|&source| source != ours)
         });
-        let out_of_reach = ports::out_of_reach(&runtime::prefix());
+        let programs = ports::programs(&runtime::prefix());
+        // With the firewall closed there is no telling, short of asking root.
+        let lowest = match &snapshot.firewall {
+            Extra::Active(name) if name == NO_FIREWALL => Some(1),
+            Extra::Active(_) => Some(1024),
+            _ => None,
+        };
+        let within_reach: Vec<Listener> = programs
+            .within_reach
+            .into_iter()
+            .filter(|l| lowest.is_some_and(|lowest| l.port >= lowest))
+            .filter(|l| !matches!(snapshot.blocked, Extra::Active(_)) || !blocked.contains(&l.port))
+            .collect();
+        let mut findings = vec![];
+        if !blocked.is_empty() {
+            findings.push(Finding::Blocked(snapshot.blocked.clone()));
+        }
+        if !within_reach.is_empty() {
+            findings.push(Finding::WithinReach(within_reach));
+        }
+        if !programs.out_of_reach.is_empty() {
+            findings.push(Finding::OutOfReach(programs.out_of_reach));
+        }
         Health {
             findings: [
                 Finding::Interface { up: net::busy(), mtu },
@@ -59,7 +85,7 @@ pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>) -> H
                 Finding::Nat(nat.join().expect("the NAT probe does not panic")),
             ]
             .into_iter()
-            .chain((!out_of_reach.is_empty()).then_some(Finding::OutOfReach(out_of_reach)))
+            .chain(findings)
             .collect(),
             peers: running.into_iter().filter_map(|p| p.join().expect("the peer probe does not panic")).collect(),
         }
