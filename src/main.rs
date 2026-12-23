@@ -596,15 +596,15 @@ fn cli_up() -> Result<(), String> {
     let text = |f: Fault| f.to_string();
     linmin_ipc::ensure_running().map_err(text)?;
     backend::send(&Request::Start).map_err(text)?;
-    let mut last = String::new();
+    let mut last = None;
     loop {
         match backend::fetch().map_err(text)?.phase {
             Phase::On => return Ok(()),
             Phase::Failed(f) => return Err(f.to_string()),
             Phase::Off | Phase::Stopping => return Err("turned off while connecting".into()),
-            Phase::Starting(step) if step != last => {
-                eprintln!("{step}");
-                last = step;
+            Phase::Starting(step) if Some(step) != last => {
+                eprintln!("{}", backend::describe_step(step));
+                last = Some(step);
             }
             Phase::Starting(_) => {}
         }
@@ -636,7 +636,7 @@ fn cli_status() -> Result<(), String> {
     };
     let (phase, detail) = match &snap.phase {
         Phase::Off => ("off", String::new()),
-        Phase::Starting(s) => ("starting", s.clone()),
+        Phase::Starting(step) => ("starting", backend::describe_step(*step)),
         Phase::On => ("on", String::new()),
         Phase::Stopping => ("stopping", String::new()),
         Phase::Failed(f) => ("failed", f.to_string()),
@@ -1280,7 +1280,7 @@ fn main() {
             let (phase, ip) = &now;
             let (code, detail) = match phase {
                 Phase::Off => (0, String::new()),
-                Phase::Starting(step) => (1, step.clone()),
+                Phase::Starting(step) => (1, backend::describe_step(*step)),
                 Phase::On => (2, String::new()),
                 Phase::Stopping => (3, String::new()),
                 Phase::Failed(f) => (4, backend::describe(f)),

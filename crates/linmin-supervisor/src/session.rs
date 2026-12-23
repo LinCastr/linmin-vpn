@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use linmin_ipc::{self as ipc, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot};
 
 use crate::pipe::{Client, CommandError};
-use crate::{launcher, pipe, runtime, state};
+use crate::engine::{self, Engine};
+use crate::sandbox::{Isolation, isolation};
+use crate::{net, pipe, runtime, state};
 
 /// How long a pipe client may report no networks before it is reconnected.
 const RESYNC_EMPTY: Duration = Duration::from_secs(4);
@@ -20,27 +22,34 @@ pub struct Session {
 }
 
 struct Inner {
-    phase: Phase,
+    /// The current session, or the last one while its failure is shown.
+    engine: Option<Engine>,
     runtime: Runtime,
     client: Option<Arc<Client>>,
     /// Last state that had networks, shown while a new client syncs.
     last_live: Option<state::State>,
-    /// Radmin's own window is open and has the pipe.
-    window_open: bool,
     last_request: Instant,
     shutdown: bool,
 }
 
+impl Inner {
+    fn phase(&self) -> Phase {
+        self.engine.as_ref().map(Engine::phase).unwrap_or_default()
+    }
+
+    fn idle(&self) -> bool {
+        self.engine.as_ref().is_none_or(Engine::over)
+    }
+}
+
 impl Session {
     pub fn new() -> Self {
-        launcher::adopt();
         Self {
             inner: Mutex::new(Inner {
-                phase: Phase::Off,
+                engine: None,
                 runtime: probe_runtime(),
                 client: None,
                 last_live: None,
-                window_open: false,
                 last_request: Instant::now(),
                 shutdown: false,
             }),
@@ -49,7 +58,7 @@ impl Session {
 
     pub fn finished(&self) -> bool {
         let s = self.inner.lock().unwrap();
-        let idle = matches!(s.phase, Phase::Off | Phase::Failed(_))
+        let idle = s.idle()
             && !matches!(s.runtime, Runtime::Installing { .. })
             && s.last_request.elapsed() > IDLE_EXIT;
         s.shutdown || idle
@@ -57,11 +66,16 @@ impl Session {
 
     /// Ends the VPN session before the process exits.
     pub fn close(&self) {
-        self.inner.lock().unwrap().client = None;
-        launcher::stop();
-        while launcher::running() {
-            launcher::phase();
-            std::thread::sleep(Duration::from_millis(200));
+        let engine = {
+            let mut s = self.inner.lock().unwrap();
+            s.client = None;
+            s.engine.clone()
+        };
+        let Some(engine) = engine else { return };
+        engine.stop();
+        while !engine.over() {
+            engine.enforce_stop();
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -74,26 +88,31 @@ impl Session {
             Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
             Request::Start => self.start()?,
             Request::Stop => {
-                self.inner.lock().unwrap().client = None;
-                launcher::stop();
-                self.tick();
+                let mut s = self.inner.lock().unwrap();
+                s.client = None;
+                if let Some(engine) = &s.engine {
+                    engine.stop();
+                }
             }
             Request::ClearFailure => {
-                launcher::clear_failure();
-                self.tick();
+                let mut s = self.inner.lock().unwrap();
+                if s.idle() {
+                    s.engine = None;
+                }
             }
             Request::InstallRuntime => self.install_runtime(),
             Request::OpenRadminWindow { display } => {
                 let mut s = self.inner.lock().unwrap();
                 // The service takes one pipe client: ours stands down first.
                 s.client = None;
-                launcher::open_radmin_window(&display)
-                    .map_err(|e| Fault::new(FaultCode::NotConnected, format!("{e:#}")))?;
-                s.window_open = true;
+                match &s.engine {
+                    Some(engine) => engine.open_window(display)?,
+                    None => return Err(Fault::new(FaultCode::NotConnected, "the VPN is off")),
+                }
             }
             Request::Shutdown => {
                 let mut s = self.inner.lock().unwrap();
-                if !matches!(s.phase, Phase::Off | Phase::Failed(_)) {
+                if !s.idle() {
                     return Err(Fault::new(FaultCode::BadRequest, "the VPN is on"));
                 }
                 s.shutdown = true;
@@ -104,11 +123,19 @@ impl Session {
     }
 
     fn start(&self) -> Result<(), Fault> {
-        let app = runtime::appimage()
-            .ok_or_else(|| Fault::new(FaultCode::RuntimeMissing, "the Radmin runtime is not installed"))?;
-        launcher::clear_failure();
-        launcher::start(&app).map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))?;
-        self.tick();
+        let mut s = self.inner.lock().unwrap();
+        if s.idle() {
+            if !matches!(s.runtime, Runtime::Installing { .. }) {
+                s.runtime = probe_runtime();
+            }
+            match &s.runtime {
+                Runtime::Ready { .. } => s.engine = Some(Engine::start()),
+                Runtime::Broken(f) => return Err(f.clone()),
+                Runtime::Missing | Runtime::Installing { .. } => {
+                    return Err(Fault::new(FaultCode::RuntimeMissing, "the Radmin runtime is not installed"));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -156,20 +183,17 @@ impl Session {
         });
     }
 
-    /// Follows the launcher and keeps the pipe client in step with it.
+    /// Follows the session and keeps the pipe client in step with it.
     pub fn tick(&self) {
-        let phase = launcher::phase();
         let mut s = self.inner.lock().unwrap();
-        s.phase = phase;
-        if s.window_open && !launcher::radmin_window_open() {
-            s.window_open = false;
-        }
-        if s.phase != Phase::On {
+        let Some(engine) = s.engine.clone() else { return };
+        engine.enforce_stop();
+        if engine.phase() != Phase::On {
             s.client = None;
             s.last_live = None;
             return;
         }
-        if s.window_open {
+        if engine.window_open() {
             s.client = None;
             return;
         }
@@ -194,7 +218,7 @@ impl Session {
             }
         }
         if s.client.is_none() {
-            match Client::connect() {
+            match Client::connect(&engine::relay_socket()) {
                 Ok(c) => {
                     let c = Arc::new(c);
                     pipe::spawn_heartbeat(&c);
@@ -208,7 +232,8 @@ impl Session {
 
     fn snapshot(&self) -> Snapshot {
         let s = self.inner.lock().unwrap();
-        let on = s.phase == Phase::On;
+        let phase = s.phase();
+        let on = phase == Phase::On;
         // A fresh client has not received its state yet: keep showing the last
         // one instead of flashing the ARP fallback.
         let live = s.client.as_ref().map(|c| (c.snapshot(), c.age())).and_then(|(live, age)| {
@@ -219,22 +244,23 @@ impl Session {
             }
         });
         Snapshot {
-            phase: s.phase.clone(),
+            phase,
             runtime: s.runtime.clone(),
-            ip: on.then(launcher::interface_ip).flatten(),
+            ip: on.then(net::address).flatten(),
             alias: live.as_ref().map(|l| l.self_alias.clone()).unwrap_or_default(),
             networks: live.map(|l| l.networks.iter().map(state::Network::to_ipc).collect()),
-            seen: if on { launcher::peers() } else { vec![] },
-            notices: vec![ipc::Notice::NoSandbox],
-            log: launcher::log_path().to_string_lossy().into_owned(),
+            seen: if on { net::peers() } else { vec![] },
+            notices: if isolation() == Isolation::None { vec![ipc::Notice::NoSandbox] } else { vec![] },
+            log: engine::log_path().to_string_lossy().into_owned(),
         }
     }
 }
 
 fn probe_runtime() -> Runtime {
-    match runtime::appimage() {
-        Some(_) => Runtime::Ready { version: runtime::VERSION.into() },
-        None => Runtime::Missing,
+    match runtime::ready() {
+        Ok(_) => Runtime::Ready { version: runtime::version().into() },
+        Err(f) if f.code == FaultCode::RuntimeMissing => Runtime::Missing,
+        Err(f) => Runtime::Broken(f),
     }
 }
 

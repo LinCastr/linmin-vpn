@@ -1,0 +1,19 @@
+# What Linmin VPN runs under Wine, pinned. Read by src/runtime.rs and by the
+# packaging scripts. `tree` is the digest of the whole built runtime (see
+# `tree_digest`); the `file` lines are also checked before every start.
+version 1.1.0
+appimage 965ea3976bf2d59987f864efd72811b5df333391c7a45521217b8f57ef285744 186669560 https://github.com/baptisterajaut/radmin-vpn-linux/releases/download/v1.1.0/RadminVPN-Linux-x86_64.AppImage
+installer e16711e2e3e59f6603f51f437197215b1914a3d8316e1f633260178b959921f7 54277224 https://download.radmin-vpn.com/download/files/Radmin_VPN_2.1.4951.1.exe
+tree 3fd370e6d189807dc55fde0d145e4e69bc2ba0275fd380bf0f29eba2e7b9eacd
+file f84b84796567d03d618c604088e8fbc3c0a46dbb9a43c2ddeff02c3e9d363120 components/adapter_hook.dll
+file 5c14d7de0dae22c1c239ac701cb9a82fce566c5a3876333f1316be3103aec66e components/drvinst.exe
+file 63be2c8936c89fb2b0d515795d29eae85c77049de9cb38399aa4e4568f01f1a6 components/netsh.exe
+file 3e840ac12e269c892682ec95ae0f03718b03b22bdce08120d33ad33a0db61f2e components/netsh64.exe
+file abd7976fbb0daf813c4329c3cad1d26c97945f02ef070e10a1b7ab488401c6f9 components/rvpn_dnsfix.so
+file 0e2b5a890d3657636146f1a2230c72ac45af9e9e2da73e85833df628b81d35c5 components/rvpn_launcher.exe
+file 259ce0a915c066642e3fd2e4cc5af30929ab7a22cf38005812023d99ca04304d components/rvpn_reuseport.so
+file a70903b571bb3136d0940bf6895e890ad5aa7ddd35796729fb74eea3241f9180 components/rvpnnetmp.sys
+file 0aba83ad99b1e43d5ebbe14b990ca18fb1b04150bcb6f5fe2c3229cc25bfcee7 components/tap_bridge
+file b850bc730c8c28bf49c2bb28682692555b622043e68a54d4888b4dc096d15003 wine/bin/wine
+file 3c0c3e9fe1ab041c16f3847e7c0a8fba3406d9f8fee263d3dff7189c4cb42532 wine/bin/wineserver
+file 5dba3e93d68f04879af51d453ecd440d351a06dbd9872edc44c5b8a7ac3afe2d wine/lib/wine/x86_64-unix/ntdll.so

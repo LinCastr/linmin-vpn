@@ -1,0 +1,232 @@
+//! One VPN session: starts the sandboxed Wine host, serves its requests, and
+//! puts everything back when it ends, however it ends.
+
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use linmin_ipc::{Display, Fault, FaultCode, Phase, Step};
+
+use crate::host::proto::{Config, Event, Order};
+use crate::sandbox::{Isolation, Mounts, isolation};
+use crate::{net, runtime, sandbox};
+
+/// How long Wine gets to close before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(20);
+
+/// Handle to a session. The thread behind it lives until the session is over.
+#[derive(Clone)]
+pub struct Engine(Arc<Mutex<State>>);
+
+struct State {
+    phase: Phase,
+    stdin: Option<ChildStdin>,
+    pid: Option<i32>,
+    stopping: Option<Instant>,
+    window_open: bool,
+}
+
+pub fn log_path() -> PathBuf {
+    runtime::data_dir().join("session.log")
+}
+
+/// Shared with the sandbox, at the same path on both sides.
+fn session_dir() -> PathBuf {
+    linmin_ipc::runtime_dir().join("session")
+}
+
+pub fn relay_socket() -> PathBuf {
+    session_dir().join("relay.sock")
+}
+
+impl Engine {
+    pub fn start() -> Self {
+        let engine = Engine(Arc::new(Mutex::new(State {
+            phase: Phase::Starting(Step::CheckingRuntime),
+            stdin: None,
+            pid: None,
+            stopping: None,
+            window_open: false,
+        })));
+        let me = engine.clone();
+        // The sandbox dies with the thread that started it, so that thread is
+        // this one, which stays until the end.
+        std::thread::spawn(move || {
+            let result = me.run();
+            let mut s = me.0.lock().unwrap();
+            s.stdin = None;
+            s.pid = None;
+            s.window_open = false;
+            s.phase = match result {
+                Err(f) if s.stopping.is_none() => Phase::Failed(f),
+                _ => Phase::Off,
+            };
+        });
+        engine
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.0.lock().unwrap().phase.clone()
+    }
+
+    pub fn window_open(&self) -> bool {
+        self.0.lock().unwrap().window_open
+    }
+
+    pub fn over(&self) -> bool {
+        matches!(self.phase(), Phase::Off | Phase::Failed(_))
+    }
+
+    /// Asks the host to close. [`Engine::enforce_stop`] follows up.
+    pub fn stop(&self) {
+        let mut s = self.0.lock().unwrap();
+        if s.stopping.is_some() || matches!(s.phase, Phase::Off | Phase::Failed(_)) {
+            return;
+        }
+        s.stopping = Some(Instant::now());
+        s.phase = Phase::Stopping;
+        let _ = send(&mut s, &Order::Stop);
+    }
+
+    /// Kills a host that did not close in time. Called periodically.
+    pub fn enforce_stop(&self) {
+        let mut s = self.0.lock().unwrap();
+        if let (Some(since), Some(pid)) = (s.stopping, s.pid)
+            && since.elapsed() > STOP_GRACE
+        {
+            eprintln!("linmin-supervisor: the Wine host did not close; killing it");
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+            s.pid = None;
+        }
+    }
+
+    pub fn open_window(&self, display: Display) -> Result<(), Fault> {
+        let mut s = self.0.lock().unwrap();
+        if s.phase != Phase::On {
+            return Err(Fault::new(FaultCode::NotConnected, "the VPN is off"));
+        }
+        send(&mut s, &Order::OpenWindow(display))
+            .map_err(|e| Fault::new(FaultCode::Internal, format!("Wine host: {e}")))?;
+        s.window_open = true;
+        Ok(())
+    }
+
+    /// The whole session. Returns when the host is gone and the system is clean.
+    fn run(&self) -> Result<(), Fault> {
+        if net::busy() {
+            return Err(Fault::new(FaultCode::InterfaceBusy, format!("{} is in use", net::DEV)));
+        }
+        let runtime = runtime::ready()?;
+        let io = |what: &str, e: std::io::Error| Fault::new(FaultCode::Internal, format!("{what}: {e}"));
+        let dir = session_dir();
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).map_err(|e| io("session directory", e))?;
+        fs::create_dir_all(runtime::prefix()).map_err(|e| Fault::new(FaultCode::PrefixFailed, e.to_string()))?;
+        let log = File::create(log_path()).map_err(|e| io("session log", e))?;
+
+        let config = Config {
+            runtime,
+            prefix: runtime::prefix(),
+            installer: runtime::installer(),
+            relay_socket: relay_socket(),
+        };
+        if !crate::host::prefix::Prefix(config.prefix.clone()).has_radmin() {
+            runtime::verify_installer()
+                .map_err(|e| Fault::new(FaultCode::RuntimeCorrupt, format!("{e:#}")))?;
+        }
+        let mut child = host_command(&config)
+            .and_then(|mut c| c.stderr(log).spawn())
+            .map_err(|e| io("start the Wine host", e))?;
+        let result = self.follow(&mut child, &config);
+        // Only a host that stopped reading its orders gets here still running.
+        let status = child.wait();
+        net::close();
+        let _ = fs::remove_dir_all(&dir);
+        result?;
+        match status {
+            Ok(s) => Err(Fault::new(FaultCode::ServiceExited, format!("the Wine host ended: {s}"))),
+            Err(e) => Err(io("Wine host", e)),
+        }
+    }
+
+    /// Serves the host until it closes its end.
+    fn follow(&self, child: &mut Child, config: &Config) -> Result<(), Fault> {
+        let stdout = child.stdout.take().expect("piped");
+        {
+            let mut s = self.0.lock().unwrap();
+            s.pid = Some(child.id() as i32);
+            s.stdin = child.stdin.take();
+            let _ = send(&mut s, config);
+            if s.stopping.is_some() {
+                let _ = send(&mut s, &Order::Stop);
+            }
+        }
+        let mut result = Ok(());
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            match serde_json::from_str(&line) {
+                Ok(Event::Step(step)) => self.advance(Phase::Starting(step)),
+                Ok(Event::Ready(_)) => self.advance(Phase::On),
+                Ok(Event::Net(op)) => {
+                    let reply = net::apply(&op);
+                    if let Err(f) = &reply {
+                        eprintln!("linmin-supervisor: {op:?}: {f}");
+                    }
+                    let _ = send(&mut self.0.lock().unwrap(), &Order::Reply(reply));
+                }
+                Ok(Event::WindowClosed) => self.0.lock().unwrap().window_open = false,
+                Ok(Event::Failed(f)) => result = Err(f),
+                Err(e) => eprintln!("linmin-supervisor: event ignored: {e}"),
+            }
+        }
+        result
+    }
+
+    fn advance(&self, phase: Phase) {
+        let mut s = self.0.lock().unwrap();
+        if s.stopping.is_none() {
+            s.phase = phase;
+        }
+    }
+}
+
+fn send(s: &mut State, message: &impl serde::Serialize) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(message)?;
+    line.push(b'\n');
+    match &mut s.stdin {
+        Some(stdin) => stdin.write_all(&line).and_then(|()| stdin.flush()),
+        None => Err(std::io::ErrorKind::NotConnected.into()),
+    }
+}
+
+fn host_command(config: &Config) -> std::io::Result<Command> {
+    let exe = std::env::current_exe()?;
+    let home = crate::home();
+    let mut c = if isolation() == Isolation::Bubblewrap {
+        sandbox::command(
+            &exe,
+            &home,
+            &Mounts {
+                writable: &[runtime::prefix(), session_dir()],
+                read_only: &[config.runtime.clone(), config.installer.clone()],
+            },
+        )
+    } else {
+        let mut c = Command::new(&exe);
+        c.arg("host");
+        c
+    };
+    // Nothing of the session leaks in: no bus addresses, no tokens.
+    c.env_clear().env("HOME", &home);
+    for (key, value) in std::env::vars_os() {
+        let name = key.to_string_lossy();
+        if matches!(&*name, "PATH" | "LANG" | "LANGUAGE" | "TZ" | "USER" | "LOGNAME") || name.starts_with("LC_") {
+            c.env(key, value);
+        }
+    }
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).process_group(0);
+    Ok(c)
+}

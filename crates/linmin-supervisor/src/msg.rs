@@ -25,7 +25,6 @@ pub mod cmd {
     pub const DELETE_NETWORK: u32 = 15;
     pub const CHANGE_ALIAS: u32 = 18;
     pub const UPDATE_VISIBLE_NODES: u32 = 20;
-    pub const LANGUAGE_CHANGED: u32 = 28;
 }
 
 // Attribute tags used when building commands.
@@ -41,7 +40,6 @@ mod tag {
     pub const NET_PROP_B: u16 = 0x031c;
     pub const NET_PROP_C: u16 = 0x0323;
     pub const JOIN_BOOL: u16 = 0x033f;
-    pub const LANG: u16 = 0x025a;
     pub const VISIBLE_PARAM: u16 = 0x0376;
     pub const NODE_ID: u16 = 0x01e1;
     pub const JOIN_NET_ARGS: u16 = 0x131b;
@@ -194,15 +192,6 @@ pub fn update_visible_nodes(nodes: &[u64]) -> Vec<Attr> {
         })
         .collect();
     m.push(Attr::container(tag::VISIBLE_ARGS, args));
-    m
-}
-
-/// Announces the UI language (command 28). `ids` are Windows LCIDs (1033 en-US,
-/// 1046 pt-BR).
-pub fn language_changed(req_id: u32, ids: [u32; 2]) -> Vec<Attr> {
-    let mut m = head(req_id, cmd::LANGUAGE_CHANGED);
-    m.push(Attr::u32(tag::LANG, ids[0]));
-    m.push(Attr::u32(tag::LANG, ids[1]));
     m
 }
 
