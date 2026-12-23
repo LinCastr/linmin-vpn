@@ -31,7 +31,8 @@ use anyhow::{Result, bail};
 const USAGE: &str = "\
 usage: linmin-supervisor                             run as the background service
        linmin-supervisor runtime verify [DIR]        check a runtime against the pins
-       linmin-supervisor runtime build APPIMAGE DIR  build a runtime, for packagers";
+       linmin-supervisor runtime build APPIMAGE DIR  build a runtime, for packagers
+       linmin-supervisor runtime pin APPIMAGE DIR    build one of another version, and print its pins";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,6 +53,10 @@ fn run(args: &[&str]) -> Result<()> {
             Ok(())
         }
         ["runtime", "verify", dir] => runtime::verify_tree(Path::new(dir)),
+        ["runtime", "pin", appimage, dir] => {
+            print!("{}", runtime::pin(Path::new(appimage), Path::new(dir))?);
+            Ok(())
+        }
         ["runtime", "build", appimage, dir] => runtime::build(Path::new(appimage), Path::new(dir)),
         _ => bail!("{USAGE}"),
     }
