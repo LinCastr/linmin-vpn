@@ -555,6 +555,7 @@ export component AppWindow inherits Window {
 
     // Setup
     in property <bool> runtime-ready;
+    in-out property <bool> runtime-outdated;
     in property <bool> downloading;
     in property <float> download-progress;
     in property <string> download-text;
@@ -898,12 +899,14 @@ export component AppWindow inherits Window {
                 spacing: 8px;
                 vertical-stretch: 0;
                 Text {
-                    text: @tr("Radmin VPN for Linux is not installed yet.");
+                    text: root.runtime-outdated ? @tr("This version needs newer Radmin files.")
+                        : @tr("Radmin VPN for Linux is not installed yet.");
                     color: Theme.text;
                     wrap: word-wrap;
                 }
                 Text {
                     text: root.downloading ? root.download-text
+                        : root.runtime-outdated ? @tr("The download is about 180 MB. Your name and networks stay the same.")
                         : @tr("It runs the official Radmin VPN through Wine (radmin-vpn-linux, about 180 MB).");
                     color: Theme.dim;
                     font-size: 12px;

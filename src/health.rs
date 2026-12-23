@@ -2,7 +2,7 @@
 
 use linmin_ipc::{Channel, Extra, Fault, FaultCode, Finding, Health, Listener, Nat, PeerHealth, Runtime, Verdict};
 
-use crate::backend::describe;
+use crate::backend::{self, describe};
 use crate::tr;
 
 pub struct Line {
@@ -41,6 +41,10 @@ fn finding(f: &Finding) -> (String, String) {
         Finding::Runtime(Runtime::Installing { .. }) => {
             (tr!("Radmin files: downloading", "Arquivos do Radmin: baixando"), ok())
         }
+        Finding::Runtime(Runtime::Missing) if backend::runtime_outdated() => (
+            tr!("Radmin files: of an earlier version", "Arquivos do Radmin: de uma versão anterior"),
+            tr!("Download the new ones in the main window.", "Baixe os novos na janela principal."),
+        ),
         Finding::Runtime(Runtime::Missing) => (
             tr!("Radmin files: missing", "Arquivos do Radmin: faltando"),
             tr!("Download them in the main window.", "Baixe na janela principal."),

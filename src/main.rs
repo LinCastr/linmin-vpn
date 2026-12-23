@@ -26,7 +26,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use linmin_ipc::{Extra, Fault, Health, Notice, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
+use linmin_ipc::{Extra, Fault, FaultCode, Health, Notice, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -541,9 +541,12 @@ fn refresh_setup(ui: &AppWindow) {
 }
 
 /// Shows whether the runtime is there, on its way, or broken.
-fn show_runtime(ui: &AppWindow, runtime: &Runtime) {
+fn show_runtime(ui: &AppWindow, runtime: &Runtime, outdated: bool) {
     ui.set_runtime_ready(matches!(runtime, Runtime::Ready { .. }));
     ui.set_downloading(matches!(runtime, Runtime::Installing { .. }));
+    // The download may have to remove the old one first; it is still an update.
+    let updating = matches!(runtime, Runtime::Installing { .. }) && ui.get_runtime_outdated();
+    ui.set_runtime_outdated(outdated || updating);
     match runtime {
         Runtime::Installing { total: 0, .. } => {
             ui.set_download_progress(0.0);
@@ -618,7 +621,15 @@ fn start_vpn(ui: &AppWindow) {
             match result {
                 Ok(()) => {}
                 Err(Failure::Service(e)) => service_error(&ui, &e),
-                Err(Failure::Vpn(f)) => toast_error(&ui, backend::describe(&f)),
+                Err(Failure::Vpn(f)) => {
+                    let text = backend::describe(&f);
+                    // At login, with only the tray icon, nobody would see the toast.
+                    if f.code == FaultCode::RuntimeMissing && !ui.window().is_visible() {
+                        let text = text.clone();
+                        std::thread::spawn(move || notify::send(&text));
+                    }
+                    toast_error(&ui, text);
+                }
             }
         });
     });
@@ -1647,7 +1658,7 @@ fn main() {
             // Nothing known yet: the supervisor is still starting.
             let Some(snap) = snap else { return };
             if last_runtime.as_ref() != Some(&snap.runtime) {
-                show_runtime(&ui, &snap.runtime);
+                show_runtime(&ui, &snap.runtime, snap.runtime_outdated);
                 last_runtime = Some(snap.runtime.clone());
             }
             ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());

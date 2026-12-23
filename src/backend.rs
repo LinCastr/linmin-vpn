@@ -206,6 +206,11 @@ pub fn display() -> Display {
     }
 }
 
+/// Whether the runtime that is missing is only a newer one.
+pub fn runtime_outdated() -> bool {
+    latest().is_some_and(|s| s.runtime_outdated)
+}
+
 /// The user-facing text for a failure, in the interface language.
 pub fn describe(f: &Fault) -> String {
     let m = &f.message;
@@ -222,6 +227,10 @@ pub fn describe(f: &Fault) -> String {
         FaultCode::SupervisorUnavailable => tr!(
             "The background service did not start: {m}",
             "O serviço em segundo plano não iniciou: {m}"
+        ),
+        FaultCode::RuntimeMissing if runtime_outdated() => tr!(
+            "This version needs newer Radmin files: download them in the main window",
+            "Esta versão precisa de arquivos mais novos do Radmin: baixe na janela principal"
         ),
         FaultCode::RuntimeMissing => tr!(
             "The Radmin runtime is not installed yet",

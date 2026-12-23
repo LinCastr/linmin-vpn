@@ -60,6 +60,8 @@ impl Inner {
 
 impl Session {
     pub fn new() -> Self {
+        // Off this thread: it is half a gigabyte in thousands of files.
+        std::thread::spawn(runtime::remove_outdated);
         Self {
             inner: Mutex::new(Inner {
                 engine: None,
@@ -444,6 +446,7 @@ impl Session {
             blocked: extras.blocked,
             can_undo_reset: reset::can_undo(&runtime::prefix()),
             runtime: s.runtime.clone(),
+            runtime_outdated: !matches!(s.runtime, Runtime::Ready { .. }) && runtime::outdated(),
             ip: on.then(net::address).flatten(),
             alias: live.as_ref().map(|l| l.self_alias.clone()).unwrap_or_default(),
             networks: live.map(|l| {
