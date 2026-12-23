@@ -209,13 +209,15 @@ fn update_package(tag: &str, package: Package, progress: &impl Fn(f32)) -> Resul
     let out = Command::new("pkexec").args([tool, "install", "-y"]).arg(&file).stdin(Stdio::null()).output().context("pkexec")?;
     let error = String::from_utf8_lossy(&out.stderr);
     if out.status.code() == Some(126) {
-        bail!(crate::tr!("cancelled", "cancelado"));
+        bail!(crate::tr!("cancelled", "cancelado", "cancelado", "отменено"));
     }
     if error.contains("authentication agent") {
         let file = file.display();
         bail!(crate::tr!(
             "this session has no polkit agent to ask for the password; run `sudo {tool} install {file}`",
-            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo {tool} install {file}`"
+            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo {tool} install {file}`",
+            "esta sesión no tiene un agente de polkit que pida la contraseña; ejecuta `sudo {tool} install {file}`",
+            "в этом сеансе нет агента polkit для запроса пароля; выполните `sudo {tool} install {file}`"
         ));
     }
     if !out.status.success() {

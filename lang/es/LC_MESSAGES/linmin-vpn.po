@@ -1,0 +1,448 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: es\n"
+
+msgid "Allow"
+msgstr "Permitir"
+
+msgid "APPEARANCE"
+msgstr "APARIENCIA"
+
+msgid "Asks for the admin password."
+msgstr "Pide la contraseña de administrador."
+
+msgid "Back"
+msgstr "Volver"
+
+msgid "Colors"
+msgstr "Colores"
+
+msgid "Connecting…"
+msgstr "Conectando…"
+
+msgid "Default"
+msgstr "Predeterminado"
+
+msgid "Download"
+msgstr "Descargar"
+
+msgid "It runs the official Radmin VPN through Wine (radmin-vpn-linux, about 180 MB)."
+msgstr "Ejecuta el Radmin VPN oficial con Wine (radmin-vpn-linux, unos 180 MB)."
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Session log"
+msgstr "Registro de la sesión"
+
+msgid "No wallust palette found"
+msgstr "No se encontró una paleta de wallust"
+
+msgid "Only changes the VPN interface."
+msgstr "Solo cambia la interfaz de la VPN."
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "This version needs newer Radmin files."
+msgstr "Esta versión necesita archivos de Radmin más nuevos."
+
+msgid "The download is about 180 MB. Your name and networks stay the same."
+msgstr "La descarga es de unos 180 MB. Tu nombre y tus redes no cambian."
+
+msgid "Radmin VPN for Linux is not installed yet."
+msgstr "Radmin VPN para Linux aún no está instalado."
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "STARTUP"
+msgstr "INICIO"
+
+msgid "Start with the session"
+msgstr "Iniciar con la sesión"
+
+msgid "Stays in the tray, window closed."
+msgstr "Queda en la bandeja, con la ventana cerrada."
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Turning off…"
+msgstr "Apagando…"
+
+msgid "Turn the VPN on at startup"
+msgstr "Encender la VPN al iniciar"
+
+msgid "Update"
+msgstr "Actualizar"
+
+msgid "NETWORKS"
+msgstr "REDES"
+
+msgid "Leave"
+msgstr "Salir"
+
+msgid "Rename"
+msgstr "Cambiar nombre"
+
+msgid "Your name on the network"
+msgstr "Tu nombre en la red"
+
+msgid "Turn the VPN on to see your networks."
+msgstr "Enciende la VPN para ver tus redes."
+
+msgid "Leave “{}”?"
+msgstr "¿Salir de «{}»?"
+
+msgid "You will need the password to rejoin this network."
+msgstr "Necesitarás la contraseña para volver a unirte a esta red."
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Create network"
+msgstr "Crear red"
+
+msgid "Join network"
+msgstr "Unirse a una red"
+
+msgid "Network name"
+msgstr "Nombre de la red"
+
+msgid "Password"
+msgstr "Contraseña"
+
+msgid "Confirm password"
+msgstr "Repite la contraseña"
+
+msgid "At least 6 characters"
+msgstr "Al menos 6 caracteres"
+
+msgid "Passwords do not match"
+msgstr "Las contraseñas no coinciden"
+
+msgid "Create"
+msgstr "Crear"
+
+msgid "Creating..."
+msgstr "Creando..."
+
+msgid "Join"
+msgstr "Unirse"
+
+msgid "Joining..."
+msgstr "Uniéndose..."
+
+msgid "No networks yet. Create or join one below."
+msgstr "Aún no hay redes. Crea una o únete abajo."
+
+msgid "Radmin window"
+msgstr "Ventana de Radmin"
+
+msgid "Opens the original Wine window."
+msgstr "Abre la ventana original de Wine."
+
+msgid "Network"
+msgstr "Red"
+
+msgid "Your machine"
+msgstr "Tu equipo"
+
+msgid "Online"
+msgstr "En línea"
+
+msgid "Offline"
+msgstr "Desconectado"
+
+msgid "Change name…"
+msgstr "Cambiar nombre…"
+
+msgid "Exit"
+msgstr "Salir"
+
+msgid "Create network…"
+msgstr "Crear red…"
+
+msgid "Join network…"
+msgstr "Unirse a una red…"
+
+msgid "Copy IP address"
+msgstr "Copiar dirección IP"
+
+msgid "Copy name"
+msgstr "Copiar nombre"
+
+msgid "Ping"
+msgstr "Ping"
+
+msgid "Copy network name"
+msgstr "Copiar nombre de la red"
+
+msgid "Leave network"
+msgstr "Salir de la red"
+
+msgid "Delete network"
+msgstr "Eliminar red"
+
+msgid "Delete “{}”?"
+msgstr "¿Eliminar «{}»?"
+
+msgid "The network will be permanently deleted for all members."
+msgstr "La red se eliminará para siempre para todos los miembros."
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Network properties…"
+msgstr "Propiedades de la red…"
+
+msgid "Network properties"
+msgstr "Propiedades de la red"
+
+msgid "Allow join requests without password"
+msgstr "Permitir solicitudes sin contraseña"
+
+msgid "Password (optional)"
+msgstr "Contraseña (opcional)"
+
+msgid "Optional (at least 6 characters)"
+msgstr "Opcional (al menos 6 caracteres)"
+
+msgid "Password (blank asks the owner to approve)"
+msgstr "Contraseña (vacía: el dueño debe aprobar)"
+
+msgid "Password (if required)"
+msgstr "Contraseña (si hace falta)"
+
+msgid "Block new members"
+msgstr "No admitir nuevos miembros"
+
+msgid "Change password"
+msgstr "Cambiar contraseña"
+
+msgid "New password"
+msgstr "Nueva contraseña"
+
+msgid "Confirm new password"
+msgstr "Repite la nueva contraseña"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "pending"
+msgstr "pendiente"
+
+msgid "Approve joining"
+msgstr "Aprobar la entrada"
+
+msgid "Update Available"
+msgstr "Actualización disponible"
+
+msgid "Update Now"
+msgstr "Actualizar ahora"
+
+msgid "Updating…"
+msgstr "Actualizando…"
+
+msgid "A new version ({}) is available! Your current version is {}."
+msgstr "Hay una versión nueva ({}). La tuya es {}."
+
+msgid "The app restarts by itself, and the VPN stays as it is."
+msgstr "La aplicación se reinicia sola y la VPN sigue como está."
+
+msgid "Downloading update…"
+msgstr "Descargando la actualización…"
+
+msgid "Uninstall"
+msgstr "Desinstalar"
+
+msgid "Change name"
+msgstr "Cambiar nombre"
+
+msgid "NETWORK"
+msgstr "RED"
+
+msgid "Open the firewall for games"
+msgstr "Abrir el cortafuegos para juegos"
+
+msgid "Only for the VPN, while it is on."
+msgstr "Solo para la VPN, mientras está encendida."
+
+msgid "Open a port on the router"
+msgstr "Abrir un puerto en el router"
+
+msgid "Direct connections, less delay (UPnP)."
+msgstr "Conexiones directas, menos retraso (UPnP)."
+
+msgid "Send LAN searches to the VPN"
+msgstr "Enviar búsquedas de la LAN a la VPN"
+
+msgid "For games that do not find each other."
+msgstr "Para juegos que no se encuentran entre sí."
+
+msgid "Network service"
+msgstr "Servicio de red"
+
+msgid "Installed by the system."
+msgstr "Instalado por el sistema."
+
+msgid "Check connection"
+msgstr "Comprobar conexión"
+
+msgid "Checking…"
+msgstr "Comprobando…"
+
+msgid "Check again"
+msgstr "Comprobar de nuevo"
+
+msgid "Fix"
+msgstr "Corregir"
+
+msgid "Save report"
+msgstr "Guardar informe"
+
+msgid "40 s ago"
+msgstr "hace 40 s"
+
+msgid "now"
+msgstr "ahora"
+
+msgid "Lost"
+msgstr "Perdidos"
+
+msgid "Ports closed to friends"
+msgstr "Puertos cerrados para tus amigos"
+
+msgid "For servers that are not games, such as 8080. Works with any firewall."
+msgstr "Para servidores que no son juegos, como 8080. Funciona con cualquier cortafuegos."
+
+msgid "None"
+msgstr "Ninguno"
+
+msgid "Reset Radmin"
+msgstr "Restablecer Radmin"
+
+msgid "Installs it again, for when it stops working."
+msgstr "Lo instala de nuevo, por si deja de funcionar."
+
+msgid "Turn the VPN off first."
+msgstr "Apaga antes la VPN."
+
+msgid "Reset…"
+msgstr "Restablecer…"
+
+msgid "Previous Radmin installation"
+msgstr "Instalación anterior de Radmin"
+
+msgid "Kept from before the reset."
+msgstr "Guardada antes de restablecer."
+
+msgid "Restore…"
+msgstr "Recuperar…"
+
+msgid "Reset Radmin?"
+msgstr "¿Restablecer Radmin?"
+
+msgid "Reset"
+msgstr "Restablecer"
+
+msgid "The next start installs it again and takes a little longer. The current installation is kept, so you can go back."
+msgstr "El próximo arranque lo instala de nuevo y tarda un poco más. La instalación actual se guarda, así que puedes volver a ella."
+
+msgid "Keep my name and networks"
+msgstr "Conservar mi nombre y mis redes"
+
+msgid "Radmin will see a new computer: another address, and you have to join your networks again."
+msgstr "Radmin verá un equipo nuevo: otra dirección, y tendrás que unirte de nuevo a tus redes."
+
+msgid "Go back to the previous installation?"
+msgstr "¿Volver a la instalación anterior?"
+
+msgid "Restore"
+msgstr "Recuperar"
+
+msgid "The current one is deleted. If it has another identity, the networks you joined with it are lost."
+msgstr "La actual se elimina. Si tiene otra identidad, se pierden las redes a las que te uniste con ella."
+
+msgid "Chat"
+msgstr "Chat"
+
+msgid "Public networks"
+msgstr "Redes públicas"
+
+msgid "Public networks…"
+msgstr "Redes públicas…"
+
+msgid "disabled"
+msgstr "desactivada"
+
+msgid "admin"
+msgstr "admin."
+
+msgid "Message"
+msgstr "Mensaje"
+
+msgid "Send"
+msgstr "Enviar"
+
+msgid "Part of the name"
+msgstr "Parte del nombre"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Remove as administrator"
+msgstr "Quitar como administrador"
+
+msgid "Make administrator"
+msgstr "Nombrar administrador"
+
+msgid "Remove from network…"
+msgstr "Expulsar de la red…"
+
+msgid "Enable network"
+msgstr "Activar red"
+
+msgid "Disable network"
+msgstr "Desactivar red"
+
+msgid "Join “{}”?"
+msgstr "¿Unirse a «{}»?"
+
+msgid "Anyone can be in a public network, and they reach the programs open on this computer. Settings can close ports to them."
+msgstr "En una red pública puede haber cualquiera, y llega a los programas abiertos en este equipo. En los ajustes puedes cerrarles puertos."
+
+msgid "Remove “{}”?"
+msgstr "¿Expulsar a «{}»?"
+
+msgid "Remove"
+msgstr "Expulsar"
+
+msgid "They leave “{}”, and can come back with the password."
+msgstr "Sale de «{}» y puede volver con la contraseña."
+
+msgid "Block"
+msgstr "Bloquear"
+
+msgid "Unblock"
+msgstr "Desbloquear"
+
+msgid "Unblock all"
+msgstr "Desbloquear a todos"
+
+msgid "Blocked people"
+msgstr "Personas bloqueadas"
+
+msgid "blocked"
+msgstr "bloqueado"
+
+msgid "relay"
+msgstr "vía servidor"
+
+msgid "Tell me when a friend comes online"
+msgstr "Avisar cuando un amigo se conecte"
+
+msgid "While this window is closed."
+msgstr "Mientras esta ventana esté cerrada."

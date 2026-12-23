@@ -44,7 +44,7 @@ pub fn networks() -> Result {
 fn heading(n: &Network) -> String {
     let online = n.nodes.iter().filter(|x| x.online).count();
     let mut out = format!("{}  {online}/{}", n.name, n.nodes.len());
-    for (is, word) in [(n.admin, tr!("admin", "admin")), (n.disabled, tr!("disabled", "desativada"))] {
+    for (is, word) in [(n.admin, tr!("admin", "admin", "admin.", "админ")), (n.disabled, tr!("disabled", "desativada", "desactivada", "отключена"))] {
         if is {
             out += &format!("  {word}");
         }
@@ -56,17 +56,17 @@ fn line(n: &Node, blocked: bool) -> String {
     let ip = n.ip.map(|ip| ip.to_string()).unwrap_or_default();
     let mut facts = Vec::new();
     if n.applicant {
-        facts.push(tr!("asks to join", "pede para entrar"));
+        facts.push(tr!("asks to join", "pede para entrar", "pide unirse", "просит принять в сеть"));
     }
     if n.admin {
-        facts.push(tr!("admin", "admin"));
+        facts.push(tr!("admin", "admin", "admin.", "админ"));
     }
     if blocked {
-        facts.push(tr!("blocked", "bloqueado"));
+        facts.push(tr!("blocked", "bloqueado", "bloqueado", "заблокирован"));
     }
     match n.channel {
-        Some(Channel::Direct) => facts.push(tr!("direct", "direto")),
-        Some(Channel::Relay) => facts.push(tr!("through Radmin's servers", "pelos servidores do Radmin")),
+        Some(Channel::Direct) => facts.push(tr!("direct", "direto", "directo", "напрямую")),
+        Some(Channel::Relay) => facts.push(tr!("through Radmin's servers", "pelos servidores do Radmin", "por los servidores de Radmin", "через серверы Radmin")),
         None => {}
     }
     if let Some(ms) = n.rtt_ms.filter(|_| n.online) {
@@ -80,7 +80,7 @@ pub fn create(args: &[String]) -> Result {
     let (name, open) = name_and_flag(args, "--no-password")?;
     let password = if open { String::new() } else { password()? };
     if !open && password.chars().count() < 6 {
-        return Err(tr!("Password must have at least 6 characters", "A senha precisa ter pelo menos 6 caracteres"));
+        return Err(tr!("Password must have at least 6 characters", "A senha precisa ter pelo menos 6 caracteres", "La contraseña debe tener al menos 6 caracteres", "Пароль должен быть не короче 6 символов"));
     }
     send(&Request::CreateNetwork { name, password, allow_without_password: open })
 }
@@ -99,7 +99,9 @@ pub fn leave(args: &[String]) -> Result {
     if network.last_admin {
         return Err(tr!(
             "you are its last administrator: make somebody else one first, or delete it in the window",
-            "você é o último administrador: torne outra pessoa administradora antes, ou exclua a rede na janela"
+            "você é o último administrador: torne outra pessoa administradora antes, ou exclua a rede na janela",
+            "eres su último administrador: nombra antes a otra persona, o elimina la red en la ventana",
+            "вы её последний администратор: сначала назначьте другого или удалите сеть в окне"
         ));
     }
     send(&Request::LeaveNetwork { id: network.id })
@@ -110,14 +112,14 @@ pub fn block_person(args: &[String], on: bool) -> Result {
     let (who, _) = name_and_flag(args, "")?;
     let ip = match who.parse::<Ipv4Addr>() {
         Ok(ip) if ip.octets()[0] == 26 => ip,
-        Ok(_) => return Err(tr!("{who} is not a Radmin address", "{who} não é um endereço do Radmin")),
+        Ok(_) => return Err(tr!("{who} is not a Radmin address", "{who} não é um endereço do Radmin", "{who} no es una dirección de Radmin", "{who} — не адрес Radmin")),
         Err(_) => {
             let snap = connected()?;
             let mut people: Vec<&Node> = snap.networks.iter().flatten().flat_map(|n| &n.nodes).filter(|n| n.ip != snap.ip).collect();
             people.sort_by_key(|n| n.id);
             people.dedup_by_key(|n| n.id);
             let node = pick(&who, people, |n| (n.alias.clone(), n.id.to_string()))?;
-            node.ip.ok_or_else(|| tr!("{who} has no address yet", "{who} ainda não tem endereço"))?
+            node.ip.ok_or_else(|| tr!("{who} has no address yet", "{who} ainda não tem endereço", "{who} aún no tiene dirección", "у {who} ещё нет адреса"))?
         }
     };
     block(ip, on)
@@ -135,11 +137,11 @@ fn pick<T>(wanted: &str, from: Vec<T>, names: impl Fn(&T) -> (String, String)) -
         exact
     };
     match found.len() {
-        0 => Err(tr!("nothing here is called {wanted}", "nada aqui se chama {wanted}")),
+        0 => Err(tr!("nothing here is called {wanted}", "nada aqui se chama {wanted}", "aquí nada se llama {wanted}", "здесь нет ничего с именем {wanted}")),
         1 => Ok(found.remove(0)),
         _ => {
             let ids = found.iter().map(|x| names(x).1).collect::<Vec<_>>().join(", ");
-            Err(tr!("more than one is called {wanted}; use its id: {ids}", "há mais de um com o nome {wanted}; use o id: {ids}"))
+            Err(tr!("more than one is called {wanted}; use its id: {ids}", "há mais de um com o nome {wanted}; use o id: {ids}", "hay más de uno con el nombre {wanted}; usa su id: {ids}", "имя {wanted} встречается несколько раз, укажите id: {ids}"))
         }
     }
 }
@@ -148,11 +150,11 @@ fn pick<T>(wanted: &str, from: Vec<T>, names: impl Fn(&T) -> (String, String)) -
 fn name_and_flag(args: &[String], flag: &str) -> Result<(String, bool)> {
     let (flags, names): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with("--"));
     if let Some(other) = flags.iter().find(|f| f.as_str() != flag) {
-        return Err(tr!("unknown option: {other}", "opção desconhecida: {other}"));
+        return Err(tr!("unknown option: {other}", "opção desconhecida: {other}", "opción desconocida: {other}", "неизвестный параметр: {other}"));
     }
     match names[..] {
         [name] if !name.trim().is_empty() => Ok((name.trim().to_string(), !flags.is_empty())),
-        _ => Err(tr!("one name is needed, in quotes if it has spaces", "é preciso um nome, entre aspas se tiver espaços")),
+        _ => Err(tr!("one name is needed, in quotes if it has spaces", "é preciso um nome, entre aspas se tiver espaços", "hace falta un nombre, entre comillas si tiene espacios", "нужно одно имя, в кавычках, если в нём есть пробелы")),
     }
 }
 
@@ -161,7 +163,7 @@ fn password() -> Result<String> {
     let stdin = std::io::stdin();
     let terminal = stdin.is_terminal();
     if terminal {
-        eprint!("{}", tr!("Password: ", "Senha: "));
+        eprint!("{}", tr!("Password: ", "Senha: ", "Contraseña: ", "Пароль: "));
         let _ = std::io::stderr().flush();
     }
     let mut line = String::new();
@@ -206,7 +208,7 @@ impl Drop for NoEcho {
 /// The state once the networks are known, which takes a moment after `up`.
 fn connected() -> Result<Snapshot> {
     let text = |f: Fault| backend::describe(&f);
-    let off = || Err(tr!("The VPN is off", "A VPN está desligada"));
+    let off = || Err(tr!("The VPN is off", "A VPN está desligada", "La VPN está apagada", "VPN выключена"));
     if !linmin_ipc::is_running() {
         return off();
     }

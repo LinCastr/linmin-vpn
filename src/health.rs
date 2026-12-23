@@ -22,12 +22,12 @@ pub fn lines(health: &Health) -> Vec<Line> {
 
 pub fn summary(health: &Health) -> String {
     match health.verdict() {
-        Verdict::Good | Verdict::Note => tr!("Everything looks right.", "Está tudo certo."),
+        Verdict::Good | Verdict::Note => tr!("Everything looks right.", "Está tudo certo.", "Todo parece estar bien.", "Всё в порядке."),
         Verdict::Warning if health.findings.contains(&Finding::VpnOff) => {
-            tr!("Turn the VPN on for the full check.", "Ligue a VPN para a verificação completa.")
+            tr!("Turn the VPN on for the full check.", "Ligue a VPN para a verificação completa.", "Enciende la VPN para la comprobación completa.", "Включите VPN для полной проверки.")
         }
-        Verdict::Warning => tr!("It works, but could be better.", "Funciona, mas pode melhorar."),
-        Verdict::Bad => tr!("Something is in the way.", "Algo está atrapalhando."),
+        Verdict::Warning => tr!("It works, but could be better.", "Funciona, mas pode melhorar.", "Funciona, pero podría ir mejor.", "Работает, но может быть лучше."),
+        Verdict::Bad => tr!("Something is in the way.", "Algo está atrapalhando.", "Algo lo está impidiendo.", "Что-то мешает."),
     }
 }
 
@@ -36,10 +36,12 @@ pub fn summary(health: &Health) -> String {
 pub fn searches(health: &Health, sent: bool) -> Option<Line> {
     (!sent && !health.peers.is_empty()).then(|| Line {
         verdict: Verdict::Note,
-        title: tr!("Games that search the LAN: not sent to the VPN", "Jogos que buscam na LAN: não vão para a VPN"),
+        title: tr!("Games that search the LAN: not sent to the VPN", "Jogos que buscam na LAN: não vão para a VPN", "Juegos que buscan en la LAN: no se envía a la VPN", "Игры с поиском по LAN: в VPN не отправляется"),
         advice: tr!(
             "If a game does not list your friends' rooms, send its searches to them too.",
-            "Se um jogo não mostra as salas dos amigos, envie as buscas dele para eles também."
+            "Se um jogo não mostra as salas dos amigos, envie as buscas dele para eles também.",
+            "Si un juego no muestra las partidas de tus amigos, envíales también sus búsquedas.",
+            "Если игра не видит комнаты друзей, отправляйте её поиск и им."
         ),
     })
 }
@@ -47,131 +49,147 @@ pub fn searches(health: &Health, sent: bool) -> Option<Line> {
 fn finding(f: &Finding) -> (String, String) {
     let ok = String::new;
     match f {
-        Finding::VpnOff => (tr!("The VPN is off", "A VPN está desligada"), ok()),
+        Finding::VpnOff => (tr!("The VPN is off", "A VPN está desligada", "La VPN está apagada", "VPN выключена"), ok()),
         Finding::Runtime(Runtime::Ready { version }) => {
-            (tr!("Radmin files: version {version}", "Arquivos do Radmin: versão {version}"), ok())
+            (tr!("Radmin files: version {version}", "Arquivos do Radmin: versão {version}", "Archivos de Radmin: versión {version}", "Файлы Radmin: версия {version}"), ok())
         }
         Finding::Runtime(Runtime::Installing { .. }) => {
-            (tr!("Radmin files: downloading", "Arquivos do Radmin: baixando"), ok())
+            (tr!("Radmin files: downloading", "Arquivos do Radmin: baixando", "Archivos de Radmin: descargando", "Файлы Radmin: скачиваются"), ok())
         }
         Finding::Runtime(Runtime::Missing) if backend::runtime_outdated() => (
-            tr!("Radmin files: of an earlier version", "Arquivos do Radmin: de uma versão anterior"),
-            tr!("Download the new ones in the main window.", "Baixe os novos na janela principal."),
+            tr!("Radmin files: of an earlier version", "Arquivos do Radmin: de uma versão anterior", "Archivos de Radmin: de una versión anterior", "Файлы Radmin: от прежней версии"),
+            tr!("Download the new ones in the main window.", "Baixe os novos na janela principal.", "Descarga los nuevos en la ventana principal.", "Скачайте новые в главном окне."),
         ),
         Finding::Runtime(Runtime::Missing) => (
-            tr!("Radmin files: missing", "Arquivos do Radmin: faltando"),
-            tr!("Download them in the main window.", "Baixe na janela principal."),
+            tr!("Radmin files: missing", "Arquivos do Radmin: faltando", "Archivos de Radmin: faltan", "Файлы Radmin: отсутствуют"),
+            tr!("Download them in the main window.", "Baixe na janela principal.", "Descárgalos en la ventana principal.", "Скачайте их в главном окне."),
         ),
         Finding::Runtime(Runtime::Broken(f)) => {
-            (tr!("Radmin files: damaged", "Arquivos do Radmin: corrompidos"), describe(f))
+            (tr!("Radmin files: damaged", "Arquivos do Radmin: corrompidos", "Archivos de Radmin: dañados", "Файлы Radmin: повреждены"), describe(f))
         }
         Finding::NetworkService(None) => {
-            (tr!("Network service: ready", "Serviço de rede: pronto"), ok())
+            (tr!("Network service: ready", "Serviço de rede: pronto", "Servicio de red: listo", "Сетевая служба: готова"), ok())
         }
         Finding::NetworkService(Some(Fault { code: FaultCode::NetworkHelperUnavailable, message })) => (
-            tr!("Network service: not available", "Serviço de rede: indisponível"),
+            tr!("Network service: not available", "Serviço de rede: indisponível", "Servicio de red: no disponible", "Сетевая служба: недоступна"),
             tr!(
                 "Allow it in the settings. ({message})",
-                "Permita nas configurações. ({message})"
+                "Permita nas configurações. ({message})",
+                "Permítelo en los ajustes. ({message})",
+                "Разрешите её в настройках. ({message})"
             ),
         ),
         Finding::NetworkService(Some(f)) => {
-            (tr!("Network service: not available", "Serviço de rede: indisponível"), describe(f))
+            (tr!("Network service: not available", "Serviço de rede: indisponível", "Servicio de red: no disponible", "Сетевая служба: недоступна"), describe(f))
         }
         Finding::Isolation { active: true } => {
-            (tr!("Wine: kept apart from your files", "Wine: separado dos seus arquivos"), ok())
+            (tr!("Wine: kept apart from your files", "Wine: separado dos seus arquivos", "Wine: separado de tus archivos", "Wine: изолирован от ваших файлов"), ok())
         }
         Finding::Isolation { active: false } => (
-            tr!("Wine: can read your files", "Wine: pode ler seus arquivos"),
+            tr!("Wine: can read your files", "Wine: pode ler seus arquivos", "Wine: puede leer tus archivos", "Wine: может читать ваши файлы"),
             no_sandbox_advice(),
         ),
         Finding::Interface { up: true, mtu } => {
-            (tr!("Interface: up, packets up to {mtu} bytes", "Interface: ativa, pacotes de até {mtu} bytes"), ok())
+            (tr!("Interface: up, packets up to {mtu} bytes", "Interface: ativa, pacotes de até {mtu} bytes", "Interfaz: activa, paquetes de hasta {mtu} bytes", "Интерфейс: включён, пакеты до {mtu} байт"), ok())
         }
         Finding::Interface { up: false, .. } => (
-            tr!("Interface: down", "Interface: inativa"),
-            tr!("Turn the VPN off and on.", "Desligue e ligue a VPN."),
+            tr!("Interface: down", "Interface: inativa", "Interfaz: inactiva", "Интерфейс: выключен"),
+            tr!("Turn the VPN off and on.", "Desligue e ligue a VPN.", "Apaga y enciende la VPN.", "Выключите и снова включите VPN."),
         ),
-        Finding::Address(Some(ip)) => (tr!("Address: {ip}", "Endereço: {ip}"), ok()),
+        Finding::Address(Some(ip)) => (tr!("Address: {ip}", "Endereço: {ip}", "Dirección: {ip}", "Адрес: {ip}"), ok()),
         Finding::Address(None) => (
-            tr!("Address: none", "Endereço: nenhum"),
+            tr!("Address: none", "Endereço: nenhum", "Dirección: ninguna", "Адрес: нет"),
             tr!(
                 "Another program may have removed it. Turn the VPN off and on.",
-                "Outro programa pode ter removido. Desligue e ligue a VPN."
+                "Outro programa pode ter removido. Desligue e ligue a VPN.",
+                "Puede que otro programa la haya quitado. Apaga y enciende la VPN.",
+                "Возможно, его убрала другая программа. Выключите и снова включите VPN."
             ),
         ),
         Finding::RadminService { answers: true } => {
-            (tr!("Radmin service: answering", "Serviço do Radmin: respondendo"), ok())
+            (tr!("Radmin service: answering", "Serviço do Radmin: respondendo", "Servicio de Radmin: responde", "Служба Radmin: отвечает"), ok())
         }
         Finding::RadminService { answers: false } => (
-            tr!("Radmin service: silent", "Serviço do Radmin: sem resposta"),
+            tr!("Radmin service: silent", "Serviço do Radmin: sem resposta", "Servicio de Radmin: no responde", "Служба Radmin: молчит"),
             tr!(
                 "Close Radmin's own window if it is open, or turn the VPN off and on.",
-                "Feche a janela original do Radmin se estiver aberta, ou desligue e ligue a VPN."
+                "Feche a janela original do Radmin se estiver aberta, ou desligue e ligue a VPN.",
+                "Cierra la ventana de Radmin si está abierta, o apaga y enciende la VPN.",
+                "Закройте окно самого Radmin, если оно открыто, или выключите и снова включите VPN."
             ),
         ),
         Finding::Route { elsewhere: None } => {
-            (tr!("Route: games use the VPN", "Rota: os jogos usam a VPN"), ok())
+            (tr!("Route: games use the VPN", "Rota: os jogos usam a VPN", "Ruta: los juegos usan la VPN", "Маршрут: игры идут через VPN"), ok())
         }
         Finding::Route { elsewhere: Some(ip) } => (
-            tr!("Route: traffic leaves from {ip}", "Rota: o tráfego sai por {ip}"),
+            tr!("Route: traffic leaves from {ip}", "Rota: o tráfego sai por {ip}", "Ruta: el tráfico sale desde {ip}", "Маршрут: трафик уходит с {ip}"),
             tr!(
                 "Another VPN or a manual route takes 26.0.0.0/8.",
-                "Outra VPN ou uma rota manual usa 26.0.0.0/8."
+                "Outra VPN ou uma rota manual usa 26.0.0.0/8.",
+                "Otra VPN o una ruta manual ocupa 26.0.0.0/8.",
+                "Другая VPN или ручной маршрут занимает 26.0.0.0/8."
             ),
         ),
         Finding::Firewall(Extra::Active(name)) => {
-            (tr!("Firewall: open for games ({name})", "Firewall: aberto para jogos ({name})"), ok())
+            (tr!("Firewall: open for games ({name})", "Firewall: aberto para jogos ({name})", "Cortafuegos: abierto para juegos ({name})", "Межсетевой экран: открыт для игр ({name})"), ok())
         }
         Finding::Firewall(Extra::Failed(f)) => (
-            tr!("Firewall: friends may not reach your games", "Firewall: amigos podem não alcançar seus jogos"),
+            tr!("Firewall: friends may not reach your games", "Firewall: amigos podem não alcançar seus jogos", "Cortafuegos: puede que tus amigos no lleguen a tus partidas", "Межсетевой экран: друзья могут не попасть в ваши игры"),
             describe(f),
         ),
         Finding::Firewall(_) => (
-            tr!("Firewall: not opened", "Firewall: não foi aberto"),
+            tr!("Firewall: not opened", "Firewall: não foi aberto", "Cortafuegos: sin abrir", "Межсетевой экран: не открыт"),
             tr!(
                 "If you host a game, friends may not get in.",
-                "Se você hospedar um jogo, amigos podem não conseguir entrar."
+                "Se você hospedar um jogo, amigos podem não conseguir entrar.",
+                "Si creas una partida, puede que tus amigos no puedan entrar.",
+                "Если вы создадите игру, друзья могут не войти."
             ),
         ),
         Finding::PortMapping(Extra::Active(ports)) => {
-            (tr!("Router: port open ({ports})", "Roteador: porta aberta ({ports})"), ok())
+            (tr!("Router: port open ({ports})", "Roteador: porta aberta ({ports})", "Router: puerto abierto ({ports})", "Роутер: порт открыт ({ports})"), ok())
         }
         Finding::PortMapping(Extra::Failed(f)) => {
-            (tr!("Router: no port open", "Roteador: nenhuma porta aberta"), describe(f))
+            (tr!("Router: no port open", "Roteador: nenhuma porta aberta", "Router: ningún puerto abierto", "Роутер: открытых портов нет"), describe(f))
         }
         Finding::PortMapping(_) => (
-            tr!("Router: no port open", "Roteador: nenhuma porta aberta"),
+            tr!("Router: no port open", "Roteador: nenhuma porta aberta", "Router: ningún puerto abierto", "Роутер: открытых портов нет"),
             tr!(
                 "Connections may go through Radmin's servers.",
-                "As conexões podem passar pelos servidores do Radmin."
+                "As conexões podem passar pelos servidores do Radmin.",
+                "Las conexiones pueden pasar por los servidores de Radmin.",
+                "Подключения могут идти через серверы Radmin."
             ),
         ),
         Finding::Nat(nat) => describe_nat(*nat),
         Finding::WithinReach(listeners) => {
             let programs = programs(listeners);
             (
-                tr!("Friends can reach: {programs}", "Amigos alcançam: {programs}"),
+                tr!("Friends can reach: {programs}", "Amigos alcançam: {programs}", "Tus amigos llegan a: {programs}", "Друзьям доступны: {programs}"),
                 tr!(
                     "They join a game at your address and its port. Block what is not for them in the settings.",
-                    "Eles entram no jogo pelo seu endereço e a porta dele. Bloqueie nas configurações o que não for para eles."
+                    "Eles entram no jogo pelo seu endereço e a porta dele. Bloqueie nas configurações o que não for para eles.",
+                    "Entran en una partida con tu dirección y su puerto. Bloquea en los ajustes lo que no sea para ellos.",
+                    "Они входят в игру по вашему адресу и её порту. Закройте в настройках то, что не для них."
                 ),
             )
         }
         Finding::Blocked(Extra::Active(ports)) => {
-            (tr!("Blocked ports: closed to friends ({ports})", "Portas bloqueadas: fechadas para amigos ({ports})"), ok())
+            (tr!("Blocked ports: closed to friends ({ports})", "Portas bloqueadas: fechadas para amigos ({ports})", "Puertos bloqueados: cerrados para tus amigos ({ports})", "Закрытые порты: недоступны друзьям ({ports})"), ok())
         }
         Finding::Blocked(state) => (
-            tr!("Blocked ports: friends can still reach them", "Portas bloqueadas: amigos ainda alcançam"),
+            tr!("Blocked ports: friends can still reach them", "Portas bloqueadas: amigos ainda alcançam", "Puertos bloqueados: tus amigos aún llegan a ellos", "Закрытые порты: всё ещё доступны друзьям"),
             crate::backend::describe_blocked(state, true, true),
         ),
         Finding::OutOfReach(listeners) => {
             let programs = programs(listeners);
             (
-                tr!("Friends cannot reach: {programs}", "Amigos não alcançam: {programs}"),
+                tr!("Friends cannot reach: {programs}", "Amigos não alcançam: {programs}", "Tus amigos no llegan a: {programs}", "Друзьям недоступны: {programs}"),
                 tr!(
                     "Normal for most programs. If your game is here, have it listen on all addresses (0.0.0.0).",
-                    "Normal para a maioria. Se o seu jogo está aqui, faça ele escutar em todos os endereços (0.0.0.0)."
+                    "Normal para a maioria. Se o seu jogo está aqui, faça ele escutar em todos os endereços (0.0.0.0).",
+                    "Es normal en la mayoría de los programas. Si tu juego está aquí, haz que escuche en todas las direcciones (0.0.0.0).",
+                    "Для большинства программ это нормально. Если здесь ваша игра, пусть она слушает все адреса (0.0.0.0)."
                 ),
             )
         }
@@ -181,7 +199,7 @@ fn finding(f: &Finding) -> (String, String) {
 /// `java (25565), steam (8080, 27060)`, and how many more there are.
 fn programs(listeners: &[Listener]) -> String {
     const MOST: usize = 6;
-    let system = tr!("system services", "serviços do sistema");
+    let system = tr!("system services", "serviços do sistema", "servicios del sistema", "системные службы");
     let mut ports: std::collections::BTreeMap<&str, std::collections::BTreeSet<u16>> = Default::default();
     for l in listeners {
         ports.entry(&l.program).or_default().insert(l.port);
@@ -199,34 +217,38 @@ fn programs(listeners: &[Listener]) -> String {
         })
         .collect();
     if more > 0 {
-        parts.push(tr!("{more} more", "mais {more}"));
+        parts.push(tr!("{more} more", "mais {more}", "{more} más", "ещё {more}"));
     }
     parts.join(", ")
 }
 
 fn describe_nat(nat: Nat) -> (String, String) {
     match nat {
-        Nat::None => (tr!("Internet: public address", "Internet: endereço público"), String::new()),
+        Nat::None => (tr!("Internet: public address", "Internet: endereço público", "Internet: dirección pública", "Интернет: публичный адрес"), String::new()),
         Nat::Friendly => {
-            (tr!("Internet: direct connections work", "Internet: conexões diretas funcionam"), String::new())
+            (tr!("Internet: direct connections work", "Internet: conexões diretas funcionam", "Internet: las conexiones directas funcionan", "Интернет: прямые подключения работают"), String::new())
         }
         Nat::Strict => (
-            tr!("Internet: strict NAT", "Internet: NAT restrito"),
+            tr!("Internet: strict NAT", "Internet: NAT restrito", "Internet: NAT estricto", "Интернет: строгий NAT"),
             tr!(
                 "Connections often go through Radmin's servers, with more delay. A port open on the router helps.",
-                "As conexões costumam passar pelos servidores do Radmin, com mais atraso. Uma porta aberta no roteador ajuda."
+                "As conexões costumam passar pelos servidores do Radmin, com mais atraso. Uma porta aberta no roteador ajuda.",
+                "Las conexiones suelen pasar por los servidores de Radmin, con más retraso. Un puerto abierto en el router ayuda.",
+                "Подключения часто идут через серверы Radmin, с большей задержкой. Поможет открытый порт на роутере."
             ),
         ),
         Nat::Double => (
-            tr!("Internet: two routers in a row", "Internet: dois roteadores em sequência"),
+            tr!("Internet: two routers in a row", "Internet: dois roteadores em sequência", "Internet: dos routers seguidos", "Интернет: два роутера подряд"),
             tr!(
                 "The provider shares your address (CGNAT), or there is a second router. An open port on yours is not enough.",
-                "O provedor divide o seu endereço (CGNAT), ou há um segundo roteador. Abrir a porta no seu não basta."
+                "O provedor divide o seu endereço (CGNAT), ou há um segundo roteador. Abrir a porta no seu não basta.",
+                "El proveedor comparte tu dirección (CGNAT), o hay un segundo router. Abrir un puerto en el tuyo no basta.",
+                "Провайдер делит ваш адрес с другими (CGNAT), или есть второй роутер. Открыть порт на своём недостаточно."
             ),
         ),
         Nat::Unknown => (
-            tr!("Internet: could not be checked", "Internet: não deu para verificar"),
-            tr!("The test servers did not answer.", "Os servidores de teste não responderam."),
+            tr!("Internet: could not be checked", "Internet: não deu para verificar", "Internet: no se pudo comprobar", "Интернет: проверить не удалось"),
+            tr!("The test servers did not answer.", "Os servidores de teste não responderam.", "Los servidores de prueba no respondieron.", "Проверочные серверы не ответили."),
         ),
     }
 }
@@ -235,8 +257,8 @@ fn peer(p: &PeerHealth) -> Line {
     let name = if p.alias.is_empty() { p.ip.to_string() } else { p.alias.clone() };
     let mut facts = Vec::new();
     match p.channel {
-        Some(Channel::Direct) => facts.push(tr!("direct", "direto")),
-        Some(Channel::Relay) => facts.push(tr!("through Radmin's servers", "pelos servidores do Radmin")),
+        Some(Channel::Direct) => facts.push(tr!("direct", "direto", "directo", "напрямую")),
+        Some(Channel::Relay) => facts.push(tr!("through Radmin's servers", "pelos servidores do Radmin", "por los servidores de Radmin", "через серверы Radmin")),
         None => {}
     }
     match (p.ping, p.rtt_ms) {
@@ -244,32 +266,38 @@ fn peer(p: &PeerHealth) -> Line {
             facts.push(format!("{:.0} ms", ping.average_ms));
             if ping.loss_percent > 0 {
                 let loss = ping.loss_percent;
-                facts.push(tr!("{loss}% lost", "{loss}% de perda"));
+                facts.push(tr!("{loss}% lost", "{loss}% de perda", "{loss}% perdido", "потеряно {loss}%"));
             }
             if p.unsteady() {
                 let jitter = ping.jitter_ms;
-                facts.push(tr!("varies by {jitter:.0} ms", "varia {jitter:.0} ms"));
+                facts.push(tr!("varies by {jitter:.0} ms", "varia {jitter:.0} ms", "varía {jitter:.0} ms", "разброс {jitter:.0} мс"));
             }
         }
         (None, Some(ms)) if ms > 0 => facts.push(format!("{ms} ms")),
-        _ => facts.push(tr!("no answer", "sem resposta")),
+        _ => facts.push(tr!("no answer", "sem resposta", "sin respuesta", "нет ответа")),
     }
     let advice = if let Some(mtu) = p.path_mtu {
         tr!(
             "Packets over {mtu} bytes get lost: games connect and then freeze.",
-            "Pacotes com mais de {mtu} bytes se perdem: o jogo conecta e depois trava."
+            "Pacotes com mais de {mtu} bytes se perdem: o jogo conecta e depois trava.",
+            "Los paquetes de más de {mtu} bytes se pierden: los juegos conectan y luego se congelan.",
+            "Пакеты больше {mtu} байт теряются: игры подключаются и затем зависают."
         )
     } else if p.ping.is_some_and(|ping| ping.loss_percent > 5) {
-        tr!("The connection between you two is unstable.", "A conexão entre vocês dois está instável.")
+        tr!("The connection between you two is unstable.", "A conexão entre vocês dois está instável.", "La conexión entre ustedes dos es inestable.", "Связь между вами нестабильна.")
     } else if p.unsteady() {
         tr!(
             "The delay keeps changing: movement in games may stutter. Wi-Fi is a common cause.",
-            "O atraso muda o tempo todo: os movimentos no jogo podem travar. O Wi-Fi costuma ser a causa."
+            "O atraso muda o tempo todo: os movimentos no jogo podem travar. O Wi-Fi costuma ser a causa.",
+            "El retraso cambia todo el tiempo: el movimiento en los juegos puede ir a saltos. El Wi-Fi suele ser la causa.",
+            "Задержка постоянно меняется: движение в играх может быть рывками. Частая причина — Wi-Fi."
         )
     } else if p.ping.is_none() && p.rtt_ms.is_none() {
         tr!(
             "Windows ignores pings by default, so this alone is not a problem.",
-            "O Windows ignora pings por padrão, então só isso não é um problema."
+            "O Windows ignora pings por padrão, então só isso não é um problema.",
+            "Windows ignora los pings por defecto, así que esto solo no es un problema.",
+            "Windows по умолчанию не отвечает на ping, само по себе это не проблема."
         )
     } else {
         String::new()
@@ -280,7 +308,9 @@ fn peer(p: &PeerHealth) -> Line {
 pub fn no_sandbox_advice() -> String {
     tr!(
         "Install bubblewrap. If it is installed, the system forbids user namespaces.",
-        "Instale o bubblewrap. Se já estiver instalado, o sistema proíbe user namespaces."
+        "Instale o bubblewrap. Se já estiver instalado, o sistema proíbe user namespaces.",
+        "Instala bubblewrap. Si ya está instalado, el sistema prohíbe los espacios de nombres de usuario.",
+        "Установите bubblewrap. Если он установлен, система запрещает пользовательские пространства имён."
     )
 }
 
