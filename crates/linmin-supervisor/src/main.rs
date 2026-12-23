@@ -5,16 +5,19 @@
 //! It runs as the desktop user, and exits by itself when idle.
 
 mod engine;
+mod extras;
 mod host;
 mod msg;
 mod net;
 mod pipe;
+mod ports;
 mod proto;
 mod runtime;
 mod sandbox;
 mod server;
 mod session;
 mod state;
+mod upnp;
 
 use std::path::{Path, PathBuf};
 

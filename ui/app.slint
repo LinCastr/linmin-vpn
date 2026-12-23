@@ -485,7 +485,7 @@ export component AppWindow inherits Window {
     in property <bool> downloading;
     in property <float> download-progress;
     in property <string> download-text;
-    in property <int> helper-state; // 0 missing, 1 outdated, 2 ok
+    in property <int> service-state; // 0 missing, 1 outdated, 2 installed, 3 packaged
     in property <bool> busy;
 
     // Settings
@@ -495,6 +495,11 @@ export component AppWindow inherits Window {
     in property <int> language;
     in property <bool> autostart;
     in property <bool> connect-on-login;
+    in property <bool> open-firewall;
+    in property <string> firewall-status;
+    in property <bool> port-mapping;
+    in property <string> port-mapping-status;
+    in property <bool> lan-broadcast;
 
     // Update
     in-out property <bool> update-available: false;
@@ -518,12 +523,15 @@ export component AppWindow inherits Window {
     // (network id, node id)
     callback approve-join(string, string);
     callback download;
-    callback install-helper;
-    callback remove-helper;
+    callback install-service;
+    callback remove-service;
     callback set-theme(int);
     callback set-language(int);
     callback set-autostart(bool);
     callback set-connect-on-login(bool);
+    callback set-open-firewall(bool);
+    callback set-port-mapping(bool);
+    callback set-lan-broadcast(bool);
     callback open-log;
     callback quit-app;
     callback check-for-updates;
@@ -1132,17 +1140,51 @@ export component AppWindow inherits Window {
                     }
                 }
                 Divider { }
-                SectionLabel { text: @tr("PERMISSIONS"); }
+                SectionLabel { text: @tr("NETWORK"); }
                 Row {
-                    title: @tr("Turn on without a password");
-                    hint: root.helper-state == 2
-                        ? @tr("Only changes the VPN interface.")
+                    clickable: true;
+                    clicked => { root.set-open-firewall(!root.open-firewall); }
+                    title: @tr("Open the firewall for games");
+                    hint: root.firewall-status != "" ? root.firewall-status : @tr("Only for the VPN, while it is on.");
+                    Switch {
+                        passive: true;
+                        checked: root.open-firewall;
+                        toggled => { root.set-open-firewall(!root.open-firewall); }
+                    }
+                }
+                Row {
+                    clickable: true;
+                    clicked => { root.set-port-mapping(!root.port-mapping); }
+                    title: @tr("Open a port on the router");
+                    hint: root.port-mapping-status != "" ? root.port-mapping-status : @tr("Direct connections, less delay (UPnP).");
+                    Switch {
+                        passive: true;
+                        checked: root.port-mapping;
+                        toggled => { root.set-port-mapping(!root.port-mapping); }
+                    }
+                }
+                Row {
+                    clickable: true;
+                    clicked => { root.set-lan-broadcast(!root.lan-broadcast); }
+                    title: @tr("Send LAN searches to the VPN");
+                    hint: @tr("For games that do not find each other.");
+                    Switch {
+                        passive: true;
+                        checked: root.lan-broadcast;
+                        toggled => { root.set-lan-broadcast(!root.lan-broadcast); }
+                    }
+                }
+                Row {
+                    title: @tr("Network service");
+                    hint: root.service-state == 3 ? @tr("Installed by the system.")
+                        : root.service-state == 2 ? @tr("Only changes the VPN interface.")
                         : @tr("Asks for the admin password.");
-                    Button {
-                        text: root.helper-state == 2 ? @tr("Uninstall") : @tr("Allow");
+                    if root.service-state != 3: Button {
+                        text: root.service-state == 2 ? @tr("Uninstall")
+                            : root.service-state == 1 ? @tr("Update") : @tr("Allow");
                         enabled: !root.busy;
                         clicked => {
-                            if root.helper-state == 2 { root.remove-helper(); } else { root.install-helper(); }
+                            if root.service-state == 2 { root.remove-service(); } else { root.install-service(); }
                         }
                     }
                 }

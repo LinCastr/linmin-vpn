@@ -14,3 +14,5 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 ureq.workspace = true
+zbus.workspace = true
+igd-next = "0.18"

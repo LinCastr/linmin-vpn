@@ -1,4 +1,4 @@
-//! App settings, the polkit helper and the login autostart entry.
+//! App settings, the network service and the login autostart entry.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,21 +7,11 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-pub const HELPER_PATH: &str = "/usr/local/libexec/linmin-vpn/radmin-net";
-const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.lincastr.linmin-vpn.policy";
-const POLICY_PATH_LOCAL: &str = "/usr/local/share/polkit-1/actions/io.github.lincastr.linmin-vpn.policy";
-/// `set_helper` error when the user closes the password dialog.
+/// Where a package puts the network service, and where [`set_service`] does.
+const PACKAGED: &str = "/usr/lib/linmin-vpn/linmin-vpnd";
+const INSTALLED: &str = "/usr/local/libexec/linmin-vpn/linmin-vpnd";
+/// `set_service` error when the user closes the password dialog.
 pub const CANCELLED: &str = "cancelled";
-
-/// Image-based distros mount /usr read-only; polkit also reads /usr/local/share.
-fn policy_path() -> &'static str {
-    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    let read_only = unsafe { libc::statvfs(c"/usr/share".as_ptr(), &mut s) } == 0
-        && s.f_flag & libc::ST_RDONLY != 0;
-    if read_only { POLICY_PATH_LOCAL } else { POLICY_PATH }
-}
-const HELPER: &str = include_str!("../data/radmin-net");
-const POLICY: &str = include_str!("../data/io.github.lincastr.linmin-vpn.policy");
 
 // Config ---------------------------------------------------------------------
 
@@ -36,6 +26,8 @@ pub struct Config {
     pub autostart: bool,
     /// Turn the VPN on when the app starts from the session.
     pub connect_on_login: bool,
+    /// What the VPN does besides connecting.
+    pub network: linmin_ipc::Options,
 }
 
 impl Default for Config {
@@ -45,6 +37,7 @@ impl Default for Config {
             language: "auto".into(),
             autostart: false,
             connect_on_login: false,
+            network: linmin_ipc::Options::default(),
         }
     }
 }
@@ -72,8 +65,6 @@ pub fn save(c: &Config) -> Result<()> {
     fs::rename(tmp, p)?;
     Ok(())
 }
-
-// Helper ---------------------------------------------------------------------
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct SavedNetProps {
@@ -117,90 +108,63 @@ pub fn save_network_cache(id: &str, allow_without_password: bool, block_new_memb
     }
 }
 
+// Network service ------------------------------------------------------------
+
+/// `linmin-vpnd`, the root service that creates the VPN interface.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum HelperState {
+pub enum ServiceState {
     Missing,
-    /// Installed by an older version of this app.
+    /// Installed by another version of this app.
     Outdated,
-    Ok,
+    Installed,
+    /// The distribution's package takes care of it.
+    Packaged,
 }
 
-pub fn helper_state() -> HelperState {
-    match (fs::read_to_string(HELPER_PATH), fs::read_to_string(policy_path())) {
-        (Ok(h), Ok(p)) if h == HELPER && p == POLICY => HelperState::Ok,
-        (Ok(_), _) | (_, Ok(_)) => HelperState::Outdated,
-        _ => HelperState::Missing,
+impl ServiceState {
+    pub fn ready(self) -> bool {
+        matches!(self, Self::Installed | Self::Packaged)
     }
 }
 
-/// Installs (or removes) the helper and its polkit action with one
-/// administrator prompt.
-pub fn set_helper(install: bool) -> Result<()> {
-    // Already root (install script, packaging): write the files directly.
-    if unsafe { libc::geteuid() == 0 } {
-        use std::os::unix::fs::PermissionsExt;
-        if install {
-            if let Some(parent) = Path::new(HELPER_PATH).parent() {
-                fs::create_dir_all(parent)?;
-            }
-            if let Some(parent) = Path::new(policy_path()).parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(HELPER_PATH, HELPER)?;
-            fs::set_permissions(HELPER_PATH, fs::Permissions::from_mode(0o755))?;
-            fs::write(policy_path(), POLICY)?;
-            fs::set_permissions(policy_path(), fs::Permissions::from_mode(0o644))?;
-        } else {
-            let _ = fs::remove_file(HELPER_PATH);
-            let _ = fs::remove_file(policy_path());
-            if let Some(parent) = Path::new(HELPER_PATH).parent() {
-                let _ = fs::remove_dir(parent);
-            }
-        }
-        return Ok(());
+pub fn service_state() -> ServiceState {
+    if Path::new(PACKAGED).exists() {
+        return ServiceState::Packaged;
     }
+    let Ok(installed) = fs::read(INSTALLED) else { return ServiceState::Missing };
+    let ours = linmin_ipc::find_component("linmin-vpnd").and_then(|p| fs::read(p).ok());
+    // Without one of our own there is nothing to compare with, nor to update to.
+    if ours.is_none_or(|ours| ours == installed) { ServiceState::Installed } else { ServiceState::Outdated }
+}
 
-    let dir = linmin_ipc::ensure_runtime_dir()?.join("install");
-    let (h, p) = (dir.join("radmin-net"), dir.join("linmin-vpn.policy"));
-    if install {
-        fs::create_dir_all(&dir)?;
-        fs::write(&h, HELPER)?;
-        fs::write(&p, POLICY)?;
+/// Installs or removes the service, with one administrator prompt. The program
+/// does that itself; no shell runs as root.
+pub fn set_service(install: bool) -> Result<()> {
+    let program = linmin_ipc::find_component("linmin-vpnd")
+        .or_else(|| Some(PathBuf::from(INSTALLED)).filter(|p| p.exists()))
+        .context("linmin-vpnd is not installed next to linmin-vpn")?;
+    let program = fs::canonicalize(program)?;
+    let action = if install { "install" } else { "uninstall" };
+    let is_root = unsafe { libc::geteuid() } == 0;
+    let mut command = Command::new(if is_root { program.as_path() } else { Path::new("pkexec") });
+    if !is_root {
+        command.arg(&program);
     }
-    let run = || -> Result<std::process::Output> {
-        let mut cmd = Command::new("pkexec");
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        if install {
-            cmd.args([
-                "/bin/sh",
-                "-c",
-                r#"install -D -m 0755 -o root -g root "$1" "$3" && install -D -m 0644 -o root -g root "$2" "$4""#,
-                "sh",
-            ])
-            .args([&h, &p])
-            .args([HELPER_PATH, policy_path()]);
-        } else {
-            cmd.args(["/bin/sh", "-c", r#"rm -f "$1" "$2"; rmdir "$(dirname "$1")" 2>/dev/null; true"#, "sh"])
-                .args([HELPER_PATH, policy_path()]);
-        }
-        cmd.output().context("pkexec")
-    };
-    let out = run();
-    let _ = fs::remove_dir_all(&dir);
-    let out = out?;
+    let out = command.arg(action).stdin(Stdio::null()).output().context("pkexec")?;
+    let error = String::from_utf8_lossy(&out.stderr);
     // pkexec: 126 means the user dismissed the dialog.
-    if out.status.code() == Some(126) {
+    if !is_root && out.status.code() == Some(126) {
         bail!(CANCELLED);
     }
-    let error = String::from_utf8_lossy(&out.stderr);
     if error.contains("authentication agent") {
+        let program = program.display();
         bail!(crate::tr!(
-            "this session has no polkit agent to ask for the password; run `sudo linmin-vpn install-helper` once",
-            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo linmin-vpn install-helper` uma vez"
+            "this session has no polkit agent to ask for the password; run `sudo {program} {action}` once",
+            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo {program} {action}` uma vez"
         ));
     }
     if !out.status.success() {
-        bail!("pkexec exited with {}: {}", out.status, error.trim());
+        bail!("{}: {}", out.status, error.trim());
     }
     Ok(())
 }

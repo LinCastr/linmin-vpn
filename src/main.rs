@@ -489,11 +489,15 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
 
 fn refresh_setup(ui: &AppWindow) {
     let cfg = setup::load();
-    ui.set_helper_state(match setup::helper_state() {
-        setup::HelperState::Missing => 0,
-        setup::HelperState::Outdated => 1,
-        setup::HelperState::Ok => 2,
+    ui.set_service_state(match setup::service_state() {
+        setup::ServiceState::Missing => 0,
+        setup::ServiceState::Outdated => 1,
+        setup::ServiceState::Installed => 2,
+        setup::ServiceState::Packaged => 3,
     });
+    ui.set_open_firewall(cfg.network.firewall);
+    ui.set_port_mapping(cfg.network.port_mapping);
+    ui.set_lan_broadcast(cfg.network.lan_broadcast);
     ui.set_autostart(cfg.autostart);
     ui.set_connect_on_login(cfg.connect_on_login);
     ui.set_language(match cfg.language.as_str() {
@@ -545,49 +549,49 @@ fn show_toast(ui: &AppWindow, text: String, error: bool) {
     });
 }
 
-fn helper_error(ui: &AppWindow, e: &anyhow::Error) {
+fn service_error(ui: &AppWindow, e: &anyhow::Error) {
     if e.to_string() == setup::CANCELLED {
         toast(ui, tr!("Cancelled", "Cancelado"));
     } else {
-        eprintln!("linmin-vpn: helper: {e:#}");
-        toast_error(ui, tr!("Helper setup failed: {e}", "Falha ao instalar o helper: {e}"));
+        eprintln!("linmin-vpn: network service: {e:#}");
+        toast_error(ui, tr!("Network service: {e}", "Serviço de rede: {e}"));
     }
 }
 
 fn request_start(ui: &AppWindow) {
-    if let Err(f) = backend::send(&Request::Start) {
+    if let Err(f) = backend::send(&Request::Start(setup::load().network)) {
         toast_error(ui, backend::describe(&f));
     }
 }
 
 fn start_vpn(ui: &AppWindow) {
-    if setup::helper_state() == setup::HelperState::Ok {
+    if setup::service_state().ready() {
         return request_start(ui);
     }
     ui.set_busy(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let result = setup::set_helper(true);
+        let result = setup::set_service(true);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             ui.set_busy(false);
             refresh_setup(&ui);
             match result {
                 Ok(()) => request_start(&ui),
-                Err(e) => helper_error(&ui, &e),
+                Err(e) => service_error(&ui, &e),
             }
         });
     });
 }
 
-/// `linmin-vpn up|down|status|install-helper|remove-helper` for scripts.
+/// `linmin-vpn up|down|status|install-service|remove-service` for scripts.
 fn cli(args: &[String]) -> Option<i32> {
     let result = match args.first()?.as_str() {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(),
-        "install-helper" | "setup-helper" => cli_helper(true),
-        "remove-helper" => cli_helper(false),
+        "install-service" | "install-helper" => cli_service(true),
+        "remove-service" | "remove-helper" => cli_service(false),
         _ => return None,
     };
     Some(match result {
@@ -599,9 +603,9 @@ fn cli(args: &[String]) -> Option<i32> {
     })
 }
 
-fn cli_helper(install: bool) -> Result<(), String> {
-    setup::set_helper(install).map_err(|e| format!("{e:#}"))?;
-    println!("linmin-vpn: helper and polkit policy {}", if install { "installed" } else { "removed" });
+fn cli_service(install: bool) -> Result<(), String> {
+    setup::set_service(install).map_err(|e| format!("{e:#}"))?;
+    println!("linmin-vpn: network service {}", if install { "installed" } else { "removed" });
     Ok(())
 }
 
@@ -609,7 +613,7 @@ fn cli_helper(install: bool) -> Result<(), String> {
 fn cli_up() -> Result<(), String> {
     let text = |f: Fault| f.to_string();
     linmin_ipc::ensure_running().map_err(text)?;
-    backend::send(&Request::Start).map_err(text)?;
+    backend::send(&Request::Start(setup::load().network)).map_err(text)?;
     let mut last = None;
     loop {
         match backend::fetch().map_err(text)?.phase {
@@ -658,7 +662,8 @@ fn cli_status() -> Result<(), String> {
     println!(
         "{}",
         serde_json::json!({
-            "phase": phase, "detail": detail, "ip": snap.ip, "peers": snap.seen, "networks": snap.networks,
+            "phase": phase, "detail": detail, "ip": snap.ip,
+            "firewall": snap.firewall, "port_mapping": snap.port_mapping, "peers": snap.seen, "networks": snap.networks,
         })
     );
     Ok(())
@@ -1063,12 +1068,12 @@ fn main() {
             ui.set_busy(true);
             let weak = ui.as_weak();
             std::thread::spawn(move || {
-                let result = setup::set_helper(install);
+                let result = setup::set_service(install);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_busy(false);
                         if let Err(e) = result {
-                            helper_error(&ui, &e);
+                            service_error(&ui, &e);
                         }
                         refresh_setup(&ui);
                     }
@@ -1076,9 +1081,9 @@ fn main() {
             });
         };
         if install {
-            ui.on_install_helper(cb);
+            ui.on_install_service(cb);
         } else {
-            ui.on_remove_helper(cb);
+            ui.on_remove_service(cb);
         }
     }
     {
@@ -1112,6 +1117,25 @@ fn main() {
             refresh_setup(&weak.unwrap());
         });
     }
+    // Saved, and applied at once when the VPN is on.
+    let set_network = |change: fn(&mut linmin_ipc::Options, bool)| {
+        let weak = ui.as_weak();
+        move |on| {
+            let ui = weak.unwrap();
+            let mut c = setup::load();
+            change(&mut c.network, on);
+            if let Err(e) = setup::save(&c) {
+                toast_error(&ui, e.to_string());
+            }
+            refresh_setup(&ui);
+            if let Err(f) = backend::send(&Request::Configure(c.network)) {
+                toast_error(&ui, backend::describe(&f));
+            }
+        }
+    };
+    ui.on_set_open_firewall(set_network(|o, on| o.firewall = on));
+    ui.on_set_port_mapping(set_network(|o, on| o.port_mapping = on));
+    ui.on_set_lan_broadcast(set_network(|o, on| o.lan_broadcast = on));
     {
         let weak = ui.as_weak();
         ui.on_set_connect_on_login(move |on| {
@@ -1270,6 +1294,8 @@ fn main() {
                 show_runtime(&ui, &snap.runtime);
                 last_runtime = Some(snap.runtime.clone());
             }
+            ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());
+            ui.set_port_mapping_status(backend::describe_extra(&snap.port_mapping).into());
             if !snap.alias.is_empty() && snap.alias != last_alias {
                 last_alias = snap.alias.clone();
                 ui.set_self_alias(snap.alias.clone().into());

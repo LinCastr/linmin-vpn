@@ -6,21 +6,26 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{Display, Fault, FaultCode, Phase, Step};
+use linmin_ipc::{Display, Extra, Fault, FaultCode, Options, Phase, Step};
 
+use crate::extras::{self, Report};
 use crate::host::proto::{Config, Event, Order};
+use crate::net::Net;
 use crate::sandbox::{Isolation, Mounts, isolation};
 use crate::{net, runtime, sandbox};
 
 /// How long Wine gets to close before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(20);
+/// How long a router gets to answer that the mapping is gone.
+const EXTRAS_GRACE: Duration = Duration::from_secs(10);
 
 /// Handle to a session. The thread behind it lives until the session is over.
 #[derive(Clone)]
-pub struct Engine(Arc<Mutex<State>>);
+pub struct Engine(Arc<Mutex<State>>, Arc<Mutex<Report>>);
 
 struct State {
     phase: Phase,
@@ -28,6 +33,9 @@ struct State {
     pid: Option<i32>,
     stopping: Option<Instant>,
     window_open: bool,
+    options: Options,
+    /// To the extras thread, while the VPN is up.
+    extras: Option<Sender<Options>>,
 }
 
 pub fn log_path() -> PathBuf {
@@ -44,14 +52,16 @@ pub fn relay_socket() -> PathBuf {
 }
 
 impl Engine {
-    pub fn start() -> Self {
+    pub fn start(options: Options) -> Self {
         let engine = Engine(Arc::new(Mutex::new(State {
             phase: Phase::Starting(Step::CheckingRuntime),
             stdin: None,
             pid: None,
             stopping: None,
             window_open: false,
-        })));
+            options,
+            extras: None,
+        })), Arc::default());
         let me = engine.clone();
         // The sandbox dies with the thread that started it, so that thread is
         // this one, which stays until the end.
@@ -71,6 +81,20 @@ impl Engine {
 
     pub fn phase(&self) -> Phase {
         self.0.lock().unwrap().phase.clone()
+    }
+
+    /// The state of the firewall and of the port mapping.
+    pub fn extras(&self) -> (Extra, Extra) {
+        let r = self.1.lock().unwrap();
+        (r.firewall.clone(), r.port_mapping.clone())
+    }
+
+    pub fn configure(&self, options: Options) {
+        let mut s = self.0.lock().unwrap();
+        s.options = options;
+        if let Some(extras) = &s.extras {
+            let _ = extras.send(options);
+        }
     }
 
     pub fn window_open(&self) -> bool {
@@ -138,13 +162,29 @@ impl Engine {
             runtime::verify_installer()
                 .map_err(|e| Fault::new(FaultCode::RuntimeCorrupt, format!("{e:#}")))?;
         }
+        let net = Arc::new(Net::connect()?);
         let mut child = host_command(&config)
             .and_then(|mut c| c.stderr(log).spawn())
             .map_err(|e| io("start the Wine host", e))?;
-        let result = self.follow(&mut child, &config);
-        // Only a host that stopped reading its orders gets here still running.
+        let (wanted, wishes) = channel();
+        let (done, extras_done) = channel::<()>();
+        {
+            let (net, report) = (Arc::clone(&net), Arc::clone(&self.1));
+            std::thread::spawn(move || {
+                extras::run(&net, &runtime::prefix(), &wishes, &report);
+                drop(done);
+            });
+        }
+        let result = self.follow(&mut child, &config, &net, wanted);
+        // Closing the channel is what ends the extras thread.
+        self.0.lock().unwrap().extras = None;
         let status = child.wait();
-        net::close();
+        // Removes the interface and the firewall rules.
+        net.close();
+        // It removes the port mapping on its way out. Not forever: it may be
+        // waiting for a password dialog that nobody will answer.
+        let _ = extras_done.recv_timeout(EXTRAS_GRACE);
+        *self.1.lock().unwrap() = Report::default();
         let _ = fs::remove_dir_all(&dir);
         result?;
         match status {
@@ -154,7 +194,14 @@ impl Engine {
     }
 
     /// Serves the host until it closes its end.
-    fn follow(&self, child: &mut Child, config: &Config) -> Result<(), Fault> {
+    fn follow(
+        &self,
+        child: &mut Child,
+        config: &Config,
+        net: &Net,
+        wanted: Sender<Options>,
+    ) -> Result<(), Fault> {
+        let mut wanted = Some(wanted);
         let stdout = child.stdout.take().expect("piped");
         {
             let mut s = self.0.lock().unwrap();
@@ -169,9 +216,16 @@ impl Engine {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             match serde_json::from_str(&line) {
                 Ok(Event::Step(step)) => self.advance(Phase::Starting(step)),
-                Ok(Event::Ready(_)) => self.advance(Phase::On),
+                Ok(Event::Ready(_)) => {
+                    self.advance(Phase::On);
+                    let mut s = self.0.lock().unwrap();
+                    if let Some(wanted) = wanted.take() {
+                        let _ = wanted.send(s.options);
+                        s.extras = Some(wanted);
+                    }
+                }
                 Ok(Event::Net(op)) => {
-                    let reply = net::apply(&op);
+                    let reply = net.apply(&op);
                     if let Err(f) = &reply {
                         eprintln!("linmin-supervisor: {op:?}: {f}");
                     }

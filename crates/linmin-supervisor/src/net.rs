@@ -1,103 +1,101 @@
-//! The VPN interface, from the supervisor's side: asks the privileged helper to
-//! change it, and reads its state without any privilege.
+//! The VPN interface, from the supervisor's side: asks `linmin-vpnd` to change
+//! it, and reads its state without any privilege.
 
+use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs;
 use std::net::Ipv4Addr;
-use std::process::{Command, Stdio};
 
 use linmin_ipc::{Fault, FaultCode};
+use zbus::blocking::Connection;
+use zbus::zvariant::Value;
 
 use crate::host::proto::NetOp;
+use crate::ports::Protocol;
 
 /// Fixed by the runtime's components.
 pub const DEV: &str = "radminvpn0";
-/// Where Radmin peers announce themselves on the LAN.
-const DISCOVERY_GROUP: &str = "224.0.2.60";
-const HELPER: &str = "/usr/local/libexec/linmin-vpn/radmin-net";
+const SERVICE: &str = "io.github.lincastr.LinminVpn1";
+const PATH: &str = "/io/github/lincastr/LinminVpn1";
 
-type Result = std::result::Result<(), Fault>;
+type Result<T = ()> = std::result::Result<T, Fault>;
+
+/// A connection to the system bus. The interface belongs to it: when it goes,
+/// even because this process crashed, `linmin-vpnd` puts everything back.
+pub struct Net(Connection);
+
+impl Net {
+    pub fn connect() -> Result<Self> {
+        Connection::system().map(Self).map_err(|e| {
+            Fault::new(FaultCode::NetworkHelperUnavailable, format!("system bus: {e}"))
+        })
+    }
+
+    /// No timeout: the user may be typing a password.
+    fn call<A>(&self, method: &str, args: &A) -> Result<zbus::Message>
+    where
+        A: serde::Serialize + zbus::zvariant::DynamicType,
+    {
+        self.0
+            .call_method(Some(SERVICE), PATH, Some(SERVICE), method, args)
+            .map_err(|e| Fault::new(code(&e), e.to_string()))
+    }
+
+    pub fn apply(&self, op: &NetOp) -> Result {
+        match op {
+            NetOp::Open { mac } => self.call("OpenSession", &(mac,)),
+            NetOp::AddV4(ip) => self.call("AddAddress", &(ip.to_string(),)),
+            NetOp::AddV6(ip) => self.call("AddAddress", &(ip.to_string(),)),
+            NetOp::Flush => self.call("FlushAddresses", &()),
+        }
+        .map(|_| ())
+    }
+
+    /// Opens or closes the firewall for peers, and returns which one it was.
+    pub fn set_firewall(&self, open: bool) -> Result<String> {
+        let reply = self.call("SetFirewall", &(open,)).map_err(firewall_fault)?;
+        reply.body().deserialize().map_err(|e| Fault::new(FaultCode::Internal, e.to_string()))
+    }
+
+    /// Opens Radmin's own ports, in place of earlier ones.
+    pub fn open_ports(&self, ports: &[(Protocol, u16)]) -> Result {
+        let ports: Vec<(&str, u16)> = ports.iter().map(|&(p, n)| (p.name(), n)).collect();
+        self.call("OpenPorts", &(ports,)).map(|_| ()).map_err(firewall_fault)
+    }
+
+    pub fn tune(&self, option: &str, value: Value<'_>) -> Result {
+        self.call("SetTuning", &(HashMap::from([(option, value)]),)).map(|_| ())
+    }
+
+    /// Waits for the cleanup, so that "off" means off.
+    pub fn close(&self) {
+        // Refused when the session never opened.
+        let _ = self.call("CloseSession", &());
+    }
+}
+
+fn firewall_fault(f: Fault) -> Fault {
+    if f.code == FaultCode::NetworkFailed { Fault::new(FaultCode::FirewallFailed, f.message) } else { f }
+}
+
+fn code(e: &zbus::Error) -> FaultCode {
+    let name = match e {
+        zbus::Error::MethodError(name, ..) => name.as_str().rsplit('.').next().unwrap_or_default().to_string(),
+        _ => return FaultCode::NetworkHelperUnavailable,
+    };
+    match name.as_str() {
+        "AccessDenied" => FaultCode::NotAuthorized,
+        "LimitsExceeded" => FaultCode::InterfaceBusy,
+        "Failed" | "InvalidArgs" => FaultCode::NetworkFailed,
+        // Not installed, not startable, or without polkit.
+        _ => FaultCode::NetworkHelperUnavailable,
+    }
+}
 
 /// Whether some process holds the interface, ours or another launcher's.
 pub fn busy() -> bool {
     let running = libc::IFF_RUNNING as u32;
     interface(|i| (i.ifa_flags & running != 0).then_some(())).is_some()
-}
-
-pub fn apply(op: &NetOp) -> Result {
-    match op {
-        NetOp::Open { mac } => open(mac),
-        NetOp::AddV4(ip) => {
-            // Already there when the service set it through netsh first.
-            optional(helper(&["ip", "addr", "add", &format!("{ip}/8"), "dev", DEV]));
-            helper(&["ip", "route", "replace", "26.0.0.0/8", "dev", DEV])
-        }
-        NetOp::AddV6(ip) => helper(&["ip", "-6", "addr", "add", &format!("{ip}/128"), "dev", DEV]),
-        NetOp::Flush => helper(&["ip", "addr", "flush", "dev", DEV]),
-    }
-}
-
-fn open(mac: &str) -> Result {
-    if !std::path::Path::new(HELPER).is_file() {
-        return Err(Fault::new(
-            FaultCode::NetworkHelperUnavailable,
-            format!("{HELPER} is not installed"),
-        ));
-    }
-    optional(helper(&["modprobe", "tun"]));
-    // A crashed session leaves its interface behind, with nobody attached.
-    close();
-    let user = user_name()?;
-    helper(&["ip", "tuntap", "add", "dev", DEV, "mode", "tap", "user", &user])?;
-    helper(&["ip", "link", "set", DEV, "address", mac])?;
-    optional(helper(&["nmcli", "device", "set", DEV, "managed", "no"]));
-    helper(&["ip", "link", "set", DEV, "up"])?;
-    helper(&["ip", "link", "set", DEV, "multicast", "on"])?;
-    helper(&["ip", "link", "set", DEV, "allmulticast", "on"])?;
-    // Peers answer from addresses the strict reverse path check would drop.
-    helper(&["sysctl", "-w", &format!("net.ipv4.conf.{DEV}.rp_filter=0")])?;
-    helper(&["sysctl", "-w", &format!("net.ipv4.conf.{DEV}.accept_local=1")])?;
-    helper(&["ip", "route", "replace", &format!("{DISCOVERY_GROUP}/32"), "dev", DEV])
-}
-
-pub fn close() {
-    if index().is_some() {
-        optional(helper(&["ip", "link", "delete", DEV]));
-    }
-}
-
-/// For steps the VPN works without. The failure still goes to the log.
-fn optional(r: Result) {
-    if let Err(f) = r {
-        eprintln!("linmin-supervisor: {f}");
-    }
-}
-
-fn helper(args: &[&str]) -> Result {
-    let out = Command::new("pkexec")
-        .arg(HELPER)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| Fault::new(FaultCode::NetworkHelperUnavailable, format!("pkexec: {e}")))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    // pkexec: 126 when dismissed, 127 when not authorized.
-    let code = match out.status.code() {
-        Some(126 | 127) => FaultCode::NotAuthorized,
-        _ => FaultCode::NetworkFailed,
-    };
-    let error = String::from_utf8_lossy(&out.stderr);
-    Err(Fault::new(code, format!("{}: {}", args.join(" "), error.trim())))
-}
-
-fn user_name() -> std::result::Result<String, Fault> {
-    let entry = unsafe { libc::getpwuid(libc::getuid()) };
-    if entry.is_null() {
-        return Err(Fault::new(FaultCode::Internal, "the current user has no passwd entry"));
-    }
-    Ok(unsafe { CStr::from_ptr((*entry).pw_name) }.to_string_lossy().into_owned())
 }
 
 /// IPv4 address of the VPN interface.

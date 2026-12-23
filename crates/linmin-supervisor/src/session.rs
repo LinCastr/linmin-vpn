@@ -86,7 +86,12 @@ impl Session {
                 return Ok(Response::Hello { version: env!("CARGO_PKG_VERSION").into() });
             }
             Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
-            Request::Start => self.start()?,
+            Request::Start(options) => self.start(options)?,
+            Request::Configure(options) => {
+                if let Some(engine) = &self.inner.lock().unwrap().engine {
+                    engine.configure(options);
+                }
+            }
             Request::Stop => {
                 let mut s = self.inner.lock().unwrap();
                 s.client = None;
@@ -122,14 +127,14 @@ impl Session {
         Ok(Response::Done)
     }
 
-    fn start(&self) -> Result<(), Fault> {
+    fn start(&self, options: ipc::Options) -> Result<(), Fault> {
         let mut s = self.inner.lock().unwrap();
         if s.idle() {
             if !matches!(s.runtime, Runtime::Installing { .. }) {
                 s.runtime = probe_runtime();
             }
             match &s.runtime {
-                Runtime::Ready { .. } => s.engine = Some(Engine::start()),
+                Runtime::Ready { .. } => s.engine = Some(Engine::start(options)),
                 Runtime::Broken(f) => return Err(f.clone()),
                 Runtime::Missing | Runtime::Installing { .. } => {
                     return Err(Fault::new(FaultCode::RuntimeMissing, "the Radmin runtime is not installed"));
@@ -243,8 +248,11 @@ impl Session {
                 Some(live)
             }
         });
+        let (firewall, port_mapping) = s.engine.as_ref().map(Engine::extras).unwrap_or_default();
         Snapshot {
             phase,
+            firewall,
+            port_mapping,
             runtime: s.runtime.clone(),
             ip: on.then(net::address).flatten(),
             alias: live.as_ref().map(|l| l.self_alias.clone()).unwrap_or_default(),

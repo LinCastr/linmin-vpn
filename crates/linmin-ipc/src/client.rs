@@ -86,17 +86,15 @@ fn start_unit() -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn find_binary() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("LINMIN_SUPERVISOR") {
-        return Some(p.into());
-    }
+/// Finds one of the programs that ship with the app.
+pub fn find_component(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     [
-        dir.join(BINARY),
-        dir.join("../lib/linmin-vpn").join(BINARY),
-        PathBuf::from("/usr/lib/linmin-vpn").join(BINARY),
-        PathBuf::from("/usr/libexec/linmin-vpn").join(BINARY),
+        dir.join(name),
+        dir.join("../lib/linmin-vpn").join(name),
+        PathBuf::from("/usr/lib/linmin-vpn").join(name),
+        PathBuf::from("/usr/libexec/linmin-vpn").join(name),
     ]
     .into_iter()
     .find(|p| p.is_file())
@@ -104,7 +102,9 @@ fn find_binary() -> Option<PathBuf> {
 
 /// Starts the supervisor directly, in a session of its own so it outlives us.
 fn spawn() -> Result<(), Fault> {
-    let bin = find_binary()
+    let bin = std::env::var_os("LINMIN_SUPERVISOR")
+        .map(PathBuf::from)
+        .or_else(|| find_component(BINARY))
         .ok_or_else(|| unavailable(format!("{BINARY} is not installed next to linmin-vpn")))?;
     let mut cmd = Command::new(&bin);
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

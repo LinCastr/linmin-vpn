@@ -67,7 +67,7 @@ Run `linmin-vpn` to launch the application.
 To configure the network interface without asking for your password every time:
 
 ```bash
-linmin-vpn install-helper
+linmin-vpn install-service
 ```
 
 *(You can also simply click the power button or **Allow** under Settings inside the app, which will prompt for authorization once).*

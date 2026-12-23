@@ -11,7 +11,7 @@ the pinned AppImage. No Famatech binary was disassembled for this document.
 ```
 linmin-vpn (UI, CLI, tray)
     │  JSON lines, versioned, Unix socket 0700          crates/linmin-ipc
-linmin-supervisor ── network changes ── privileged helper
+linmin-supervisor ── D-Bus, polkit ── linmin-vpnd     network-service.md
     │  JSON lines over stdin/stdout: steps, net requests, orders
     │  Radmin frames over a Unix socket                 docs/PROTOCOL.md
 ╔═══╪═══════════════════════ sandbox (bubblewrap) ═════════════════════════╗
@@ -64,7 +64,8 @@ in a 0700 directory and the peer's uid is checked as well.
 |---|---|---|
 | `hello` | version check | supervisor version |
 | `snapshot` | none | phase, address, networks, runtime state, notices |
-| `start`, `stop` | turn the VPN on or off | at once; progress is in the snapshot |
+| `start` (options), `stop` | turn the VPN on or off | at once; progress is in the snapshot |
+| `configure` (options) | firewall, port mapping and LAN broadcast, applied live | |
 | `clear_failure` | forget the last error | |
 | `install_runtime` | fetch and verify the pinned runtime | at once; progress is in the snapshot |
 | `create_network`, `join_network` | Radmin commands 2 and 3 | after the service replies (15 s limit) |
@@ -142,4 +143,5 @@ and flush all addresses. The host parses those and refuses the rest.
 
 LAN discovery relies on the TAP having multicast and allmulticast on, reverse-path
 filtering off, and a /32 route to 224.0.2.60 (Minecraft).
-Broadcast and general multicast stay on the default route.
+Broadcast and general multicast stay on the default route, unless the user sends
+them to the VPN in the settings.
