@@ -2386,7 +2386,7 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 
 [[package]]
 name = "linmin-ipc"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "libc",
  "serde",
@@ -2395,7 +2395,7 @@ dependencies = [
 
 [[package]]
 name = "linmin-supervisor"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "anyhow",
  "igd-next",
@@ -2410,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "linmin-vpn"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "anyhow",
  "ksni",
@@ -2428,7 +2428,7 @@ dependencies = [
 
 [[package]]
 name = "linmin-vpnd"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "anyhow",
  "libc",
