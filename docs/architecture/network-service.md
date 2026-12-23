@@ -2,20 +2,20 @@
 
 `linmin-vpnd` is the only part of Linmin VPN that runs as root. It creates one
 network interface, opens the firewall for it, and takes both away again. It never
-runs Wine, reads the user's files or talks to a network.
+runs Wine, reads the user's files or opens a connection.
 
 ## Privileges, and what each is for
 
 | Granted in `linmin-vpnd.service` | Needed for |
 |---|---|
 | `CAP_NET_ADMIN` | the TAP interface, its addresses and routes, firewall rules |
-| `CAP_NET_RAW` | the legacy `iptables`, which talks to the kernel over a raw socket |
+| `CAP_NET_RAW` | copying LAN searches (below); the legacy `iptables`, which talks to the kernel over a raw socket |
 | `/dev/net/tun` | creating the TAP |
 | write access to `/proc/sys/net/ipv4/conf` | reverse-path filtering off on `radminvpn0` |
 
 Everything else is closed: read-only file system, no home directories, no other
-device, no new privileges, no namespaces, no IP traffic (`IPAddressDeny=any`).
-`systemd-analyze security` rates the unit 2.5 ("OK").
+device, no new privileges, no namespaces, no connections over IP (`IPAddressDeny=any`).
+`systemd-analyze security` rates the unit 2.7 ("OK").
 
 The bus starts it on the first call and it exits after a minute without work.
 
@@ -44,6 +44,27 @@ killed, `ExecStopPost` and the next start both clean up.
 sit at an active local session. Everyone else gets polkit's defaults: an
 administrator password. On polkit 0.105, which has no JavaScript rules, the
 installer adds the equivalent `.pkla`.
+
+## LAN searches
+
+Older games find each other by broadcast or multicast, and the kernel sends those
+packets to the local network only. With "Send LAN searches to the VPN" on
+(`lan_broadcast`, off by default), `searches.rs` sends a copy of each to the VPN,
+from our 26.x address so that answers come back. The local network keeps its own.
+
+- **Only what this machine sends.** A filter in the kernel passes on nothing but its
+  outgoing UDP packets for everyone. What other devices send is never copied, so
+  nothing circles either.
+- **Not everything.** Ports below 1024 and those of common services at home (mDNS,
+  UPnP, Spotify, KDE Connect and others) stay at home. No such list is complete, and
+  members of your networks see whatever else your programs announce. That is why it
+  is off by default.
+- **A network's own broadcast address**, such as 192.168.1.255, becomes 26.255.255.255.
+- **Multicast in the other direction:** the service joins on `radminvpn0` the groups
+  that programs joined elsewhere, or the kernel would drop what friends send.
+- **Not covered:** a game that listens on the local network's address only gets no
+  answers, and neither does one that turns off `IP_MULTICAST_ALL`, as Java does, for
+  multicast. Minecraft's group has a route of its own and works without the switch.
 
 ## Firewall
 
@@ -81,5 +102,6 @@ No shell is involved. Where `/usr` is read-only the files go to `/usr/local/shar
 
 `cargo test -p linmin-vpnd` runs the real service on a private bus inside user,
 network and PID namespaces, with a stand-in for polkit: refusals, foreign callers,
-`iptables` and `nft` rules, client crash, service crash and termination. Not
+`iptables` and `nft` rules, LAN searches read as frames on the other side of the
+interface, client crash, service crash and termination. Not
 covered there: firewalld, polkit itself, and the systemd sandbox.

@@ -17,8 +17,12 @@ typed facts; the front end words them (`src/health.rs`).
 | Firewall | what `linmin-vpnd` opened | opens it |
 | Router | the UPnP mapping | asks for one |
 | NAT | the same socket seen by two STUN servers, compared with what the router says | |
+| Programs out of reach | the user's sockets that wait on `127.0.0.1` or on the local network's address only, from `/proc`; a note, since most do so on purpose | |
 | Each online peer | relay or direct from `service.log`; 10 pings; Radmin's own latency | |
 | Path MTU | pings that may not be fragmented, by bisection, when full-size ones vanish | lowers the MTU to what gets through |
+
+Ports below 1024 and those the system hands out at random are left out of the
+programs: nobody could join there. Programs of other users cannot be seen.
 
 With the VPN off it checks what turning it on depends on: the runtime, the network
 service and the NAT.

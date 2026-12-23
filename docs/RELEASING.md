@@ -15,8 +15,9 @@ Actions by commit. Not pinned: Ubuntu 22.04's own packages, of which the C compi
 mingw-w64, tar, gzip and dpkg shape the result. If Ubuntu updates one of those, an old
 release may stop reproducing.
 
-The release workflow builds everything in the container twice and stops if a byte
-differs. The RPM is built once, in Fedora, and is not part of that comparison.
+The release workflow builds everything twice, on two machines, and stops if a byte
+differs. The RPM comes from a Fedora container, whose packages are not pinned: Fedora
+keeps no old versions, so an old RPM can only be reproduced while they last.
 
 ## Files
 
@@ -35,14 +36,16 @@ still comes from Famatech.
 
 1. Set the version in `Cargo.toml`, `packaging/arch/PKGBUILD`,
    `packaging/rpm/linmin-vpn.spec`, `packaging/nix/package.nix` and the metainfo file;
-   `packaging/check-versions.sh` compares them. Run `cargo check` to update `Cargo.lock`.
+   `packaging/check-versions.sh` compares them. Run `cargo check` to update `Cargo.lock`,
+   and `makepkg --printsrcinfo > .SRCINFO` in `packaging/arch/`.
 2. Try it on a real network with a Windows peer. No automated test does that.
-3. Merge, then push the tag `v<version>`. The workflow publishes the files.
-4. AUR: copy `packaging/arch/` to the AUR repository, run
-   `makepkg --printsrcinfo > .SRCINFO` and push.
-
-**Merging 0.2.0:** `install.sh` on `main` needs the archive, which releases before
-0.2.0 lack. Tag right after merging.
+3. Run the Release workflow on the branch (`gh workflow run release.yml --ref BRANCH`).
+   Without a tag it builds and compares everything and publishes nothing.
+4. Push the tag `v<version>`; the workflow publishes the files. Then merge, with a merge
+   commit, so that the tag stays in `main`.
+5. AUR: copy `PKGBUILD`, `.SRCINFO` and `linmin-vpn.install` from `packaging/arch/` to
+   the AUR repository (`ssh://aur@aur.archlinux.org/linmin-vpn.git`), run `makepkg` there
+   to try it against the new tag, and push.
 
 ## Another runtime version
 

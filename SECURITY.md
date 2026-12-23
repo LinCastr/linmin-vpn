@@ -24,6 +24,10 @@ any program of yours listening on all addresses on a high port can be reached by
 them, as in a LAN. Join networks of people you know, or turn the switch off under
 Settings → Network when you do not host.
 
+**"Send LAN searches to the VPN" tells them more.** While it is on, broadcasts of the
+programs on this computer also reach every member of your networks. Common services at
+home are left out, but no list has them all. It is off unless you turn it on.
+
 **The sandbox has limits.** It hides your files, but it shares the machine's network
 with Wine, and lets it see the X11 socket. Where the system forbids user namespaces
 there is no sandbox at all, and the app says so.
