@@ -160,7 +160,9 @@ pub fn set_service(install: bool) -> Result<()> {
     if in_flatpak() {
         bail!(crate::tr!(
             "Flatpak apps cannot install it; see the Flatpak section of docs/INSTALL.md",
-            "aplicativos Flatpak não podem instalá-lo; veja a seção Flatpak de docs/INSTALL.md"
+            "aplicativos Flatpak não podem instalá-lo; veja a seção Flatpak de docs/INSTALL.md",
+            "las aplicaciones Flatpak no pueden instalarlo; mira la sección Flatpak de docs/INSTALL.md",
+            "приложения Flatpak не могут её установить; см. раздел Flatpak в docs/INSTALL.md"
         ));
     }
     let program = linmin_ipc::find_component("linmin-vpnd")
@@ -183,7 +185,9 @@ pub fn set_service(install: bool) -> Result<()> {
         let program = program.display();
         bail!(crate::tr!(
             "this session has no polkit agent to ask for the password; run `sudo {program} {action}` once",
-            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo {program} {action}` uma vez"
+            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo {program} {action}` uma vez",
+            "esta sesión no tiene un agente de polkit que pida la contraseña; ejecuta `sudo {program} {action}` una vez",
+            "в этом сеансе нет агента polkit для запроса пароля; выполните один раз `sudo {program} {action}`"
         ));
     }
     if !out.status.success() {
