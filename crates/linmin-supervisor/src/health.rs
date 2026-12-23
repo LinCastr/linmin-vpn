@@ -7,6 +7,7 @@ use linmin_ipc::{Channel, Finding, Health, Node, Notice, PeerHealth, Snapshot};
 
 use crate::host::prefix::Prefix;
 use crate::net::{self, Net};
+use crate::ports;
 use crate::probe::{self, Pinger};
 use crate::runtime;
 
@@ -45,8 +46,9 @@ pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>) -> H
         let elsewhere = snapshot.ip.and_then(|ours| {
             targets.filter_map(probe::source_towards).find(|&source| source != ours)
         });
+        let out_of_reach = ports::out_of_reach(&runtime::prefix());
         Health {
-            findings: vec![
+            findings: [
                 Finding::Interface { up: net::busy(), mtu },
                 Finding::Address(snapshot.ip),
                 Finding::RadminService { answers },
@@ -55,7 +57,10 @@ pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>) -> H
                 Finding::Firewall(snapshot.firewall.clone()),
                 Finding::PortMapping(snapshot.port_mapping.clone()),
                 Finding::Nat(nat.join().expect("the NAT probe does not panic")),
-            ],
+            ]
+            .into_iter()
+            .chain((!out_of_reach.is_empty()).then_some(Finding::OutOfReach(out_of_reach)))
+            .collect(),
             peers: running.into_iter().filter_map(|p| p.join().expect("the peer probe does not panic")).collect(),
         }
     })

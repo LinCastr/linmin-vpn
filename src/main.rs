@@ -663,6 +663,7 @@ fn cli_check(req: &Request) -> Result<(), String> {
     for line in health::lines(&found) {
         let mark = match line.verdict {
             Verdict::Good => "ok  ",
+            Verdict::Note => "note",
             Verdict::Warning => "warn",
             Verdict::Bad => "BAD ",
         };

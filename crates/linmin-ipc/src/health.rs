@@ -1,6 +1,6 @@
 //! The result of a health check, as facts. Wording is up to the front end.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,8 @@ pub struct Health {
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Good,
+    /// Worth knowing; only the user can tell whether it matters.
+    Note,
     /// Works, but not as well as it could, or could not be checked.
     Warning,
     Bad,
@@ -42,6 +44,17 @@ pub enum Finding {
     Firewall(Extra),
     PortMapping(Extra),
     Nat(Nat),
+    /// Programs that wait for connections where peers cannot reach them. For
+    /// most that is on purpose; for a game it is not.
+    OutOfReach(Vec<Listener>),
+}
+
+/// A program that waits for connections on some address of this machine.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Listener {
+    pub program: String,
+    pub port: u16,
+    pub address: IpAddr,
 }
 
 /// How the routers between here and the internet treat connections from outside.
@@ -92,7 +105,7 @@ pub struct Ping {
 
 impl Finding {
     pub fn verdict(&self) -> Verdict {
-        use Verdict::{Bad, Good, Warning};
+        use Verdict::{Bad, Good, Note, Warning};
         match self {
             Self::VpnOff => Warning,
             Self::Runtime(Runtime::Ready { .. }) => Good,
@@ -109,6 +122,7 @@ impl Finding {
             Self::Firewall(_) | Self::PortMapping(_) => Warning,
             Self::Nat(Nat::None | Nat::Friendly) => Good,
             Self::Nat(_) => Warning,
+            Self::OutOfReach(_) => Note,
         }
     }
 

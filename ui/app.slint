@@ -12,7 +12,7 @@ struct PeerInfo {
 }
 
 struct HealthLine {
-    verdict: int, // 0 good, 1 warning, 2 bad
+    verdict: int, // 0 good, 1 note, 2 warning, 3 bad
     title: string,
     advice: string,
 }
@@ -1130,7 +1130,7 @@ export component AppWindow inherits Window {
                                 width: 8px;
                                 height: 8px;
                                 border-radius: 4px;
-                                background: line.verdict == 0 ? Theme.ok : line.verdict == 1 ? Theme.warn : Theme.error;
+                                background: line.verdict == 0 ? Theme.ok : line.verdict == 1 ? Theme.dim : line.verdict == 2 ? Theme.warn : Theme.error;
                             }
                         }
                         VerticalLayout {
