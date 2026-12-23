@@ -8,12 +8,14 @@ use linmin_ipc::{self as ipc, Fault, FaultCode, Phase, Request, Response, Runtim
 use crate::pipe::{Client, CommandError};
 use crate::engine::{self, Engine};
 use crate::sandbox::{Isolation, isolation};
-use crate::{net, pipe, runtime, state};
+use crate::{health, net, pipe, runtime, state};
 
 /// How long a pipe client may report no networks before it is reconnected.
 const RESYNC_EMPTY: Duration = Duration::from_secs(4);
 /// How often a healthy pipe client is reconnected to refresh the full state.
 const RESYNC_PERIOD: Duration = Duration::from_secs(20);
+/// A service that says nothing for this long, across reconnections, is stuck.
+const SILENCE: Duration = Duration::from_secs(30);
 /// Exit after this long with the VPN off and nobody asking.
 const IDLE_EXIT: Duration = Duration::from_secs(60);
 
@@ -28,6 +30,8 @@ struct Inner {
     client: Option<Arc<Client>>,
     /// Last state that had networks, shown while a new client syncs.
     last_live: Option<state::State>,
+    /// When the Radmin service last sent anything.
+    last_heard: Option<Instant>,
     last_request: Instant,
     shutdown: bool,
 }
@@ -50,6 +54,7 @@ impl Session {
                 runtime: probe_runtime(),
                 client: None,
                 last_live: None,
+                last_heard: None,
                 last_request: Instant::now(),
                 shutdown: false,
             }),
@@ -86,6 +91,8 @@ impl Session {
                 return Ok(Response::Hello { version: env!("CARGO_PKG_VERSION").into() });
             }
             Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
+            Request::CheckHealth => return Ok(Response::Health(self.check())),
+            Request::Tune => return self.tune().map(Response::Health),
             Request::Start(options) => self.start(options)?,
             Request::Configure(options) => {
                 if let Some(engine) = &self.inner.lock().unwrap().engine {
@@ -167,6 +174,52 @@ impl Session {
         .map_err(command_fault)
     }
 
+    fn check(&self) -> ipc::Health {
+        let answers = || self.inner.lock().unwrap().last_heard.is_some_and(|t| t.elapsed() < SILENCE);
+        // Right after the VPN turned on the service gets a moment.
+        for _ in 0..50 {
+            if self.inner.lock().unwrap().phase() != Phase::On || answers() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let (snapshot, answers) = (self.snapshot(), answers());
+        let engine = self.inner.lock().unwrap().engine.clone();
+        match engine.filter(|_| snapshot.phase == Phase::On) {
+            Some(engine) => health::check_on(&snapshot, answers, engine.router()),
+            None => health::check_off(&snapshot),
+        }
+    }
+
+    /// Changes this session only: the user's settings stay as they are.
+    fn tune(&self) -> Result<ipc::Health, Fault> {
+        let off = || Fault::new(FaultCode::NotConnected, "the VPN is off");
+        let engine = self.inner.lock().unwrap().engine.clone().ok_or_else(off)?;
+        let net = engine.net().ok_or_else(off)?;
+        let found = self.check();
+        if found.findings.iter().any(|f| matches!(f, ipc::Finding::Route { elsewhere: Some(_) })) {
+            net.tune("route_priority", true.into())?;
+        }
+        if let Some(mtu) = found.better_mtu() {
+            net.tune("mtu", mtu.into())?;
+        }
+        let options = engine.options();
+        let better = ipc::Options { firewall: true, port_mapping: true, ..options };
+        if better != options {
+            engine.configure(better);
+            // The user may have to answer polkit.
+            let settled = |e: ipc::Extra| !matches!(e, ipc::Extra::Off | ipc::Extra::Working);
+            for _ in 0..300 {
+                let (firewall, mapping) = engine.extras();
+                if engine.over() || (settled(firewall) && settled(mapping)) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        Ok(self.check())
+    }
+
     /// Fetches the runtime on its own thread; the snapshot carries the progress.
     fn install_runtime(self: &Arc<Self>) {
         {
@@ -196,6 +249,7 @@ impl Session {
         if engine.phase() != Phase::On {
             s.client = None;
             s.last_live = None;
+            s.last_heard = None;
             return;
         }
         if engine.window_open() {
@@ -210,11 +264,15 @@ impl Session {
         // gets a fresh one: soon when it came empty, periodically otherwise.
         if let Some(c) = &s.client {
             let live = c.snapshot();
+            let heard = c.heard();
             if live.power == Some(false) {
                 let _ = c.switch_power(true);
             }
             let limit = if live.networks.is_empty() { RESYNC_EMPTY } else { RESYNC_PERIOD };
             let expired = c.age() >= limit;
+            if heard {
+                s.last_heard = Some(Instant::now());
+            }
             if !live.networks.is_empty() {
                 s.last_live = Some(live);
             }

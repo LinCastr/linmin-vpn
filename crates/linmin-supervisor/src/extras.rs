@@ -2,6 +2,7 @@
 //! LAN broadcasts. None of it can stop the VPN, and all of it ends with the
 //! session.
 
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -22,6 +23,8 @@ const LOOK: Duration = Duration::from_secs(20);
 pub struct Report {
     pub firewall: Extra,
     pub port_mapping: Extra,
+    /// The router's outside address, once it mapped something.
+    pub router: Option<IpAddr>,
 }
 
 struct Extras<'a> {
@@ -128,6 +131,8 @@ impl Extras<'_> {
         self.show_mapping(Extra::Working);
         match upnp::find_gateway().and_then(|g| Mapping::open(g, self.ports.clone())) {
             Ok(mapping) => {
+                let router = mapping.outside();
+                self.report.lock().unwrap().router = router;
                 self.show_mapping(Extra::Active(mapping.describe()));
                 self.mapping = Some(mapping);
             }

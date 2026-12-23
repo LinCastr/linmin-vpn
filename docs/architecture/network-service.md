@@ -30,7 +30,7 @@ The bus starts it on the first call and it exits after a minute without work.
 | `AddAddress(s)`, `FlushAddresses()` | session owner | IPv4 in 26.0.0.0/8 or a private IPv6, nothing else |
 | `SetFirewall(b) → s` | `….firewall` | opens or closes the firewall, returns which one |
 | `OpenPorts(a(sq))` | session owner, firewall open | Radmin's own ports on the internet-facing interface |
-| `SetTuning(a{sv})` | session owner | `mtu` (576–1500), `lan_broadcast`; restores the route |
+| `SetTuning(a{sv})` | session owner | `mtu` (576–1500), `lan_broadcast`, `route_priority` |
 | `CloseSession()` | session owner | removes everything |
 | `Status() → a{sv}` | none | what is in place now |
 

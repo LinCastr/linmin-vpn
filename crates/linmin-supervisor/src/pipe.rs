@@ -68,6 +68,7 @@ pub struct Client {
     pending: PendingReplies,
     next_id: AtomicU32,
     alive: Arc<AtomicBool>,
+    heard: Arc<AtomicBool>,
     born: Instant,
 }
 
@@ -82,13 +83,14 @@ impl Client {
         let state = Arc::new(Mutex::new(State::default()));
         let pending: PendingReplies = Arc::new(Mutex::new(HashMap::new()));
         let alive = Arc::new(AtomicBool::new(true));
+        let heard = Arc::new(AtomicBool::new(false));
 
         // Reader: relay -> frames -> pending replies & state.
         {
             let state = Arc::clone(&state);
             let pending = Arc::clone(&pending);
-            let alive = Arc::clone(&alive);
-            thread::spawn(move || read_loop(reader, state, pending, alive));
+            let (alive, heard) = (Arc::clone(&alive), Arc::clone(&heard));
+            thread::spawn(move || read_loop(reader, state, pending, alive, heard));
         }
 
         Ok(Client {
@@ -98,6 +100,7 @@ impl Client {
             pending,
             next_id: AtomicU32::new(1),
             alive,
+            heard,
             born: Instant::now(),
         })
     }
@@ -115,6 +118,11 @@ impl Client {
     /// True while the reader thread has not seen the relay close.
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::Relaxed)
+    }
+
+    /// Whether the service said anything on this connection.
+    pub fn heard(&self) -> bool {
+        self.heard.load(Ordering::Relaxed)
     }
 
     fn next_id(&self) -> u32 {
@@ -262,6 +270,7 @@ fn read_loop(
     state: Arc<Mutex<State>>,
     pending: PendingReplies,
     alive: Arc<AtomicBool>,
+    heard: Arc<AtomicBool>,
 ) {
     let mut reader = FrameReader::new();
     let mut buf = [0u8; 4096];
@@ -273,6 +282,7 @@ fn read_loop(
         reader.feed(&buf[..n]);
         while let Some(body) = reader.next_frame() {
             if let Ok(attrs) = decode_body(&body) {
+                heard.store(true, Ordering::Relaxed);
                 if std::env::var_os("LINMIN_PIPE_RAW").is_some() {
                     eprintln!("--- frame ({} bytes) ---\n{attrs:#x?}", body.len());
                 }
@@ -319,11 +329,13 @@ mod tests {
         let state = Arc::new(Mutex::new(State::default()));
         let pending: PendingReplies = Arc::new(Mutex::new(HashMap::new()));
         let alive = Arc::new(AtomicBool::new(true));
+        let heard = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         pending.lock().unwrap().insert(42, tx);
 
-        read_loop(Cursor::new(frame), state, Arc::clone(&pending), Arc::clone(&alive));
+        read_loop(Cursor::new(frame), state, Arc::clone(&pending), Arc::clone(&alive), Arc::clone(&heard));
 
+        assert!(heard.load(Ordering::Relaxed));
         assert_eq!(rx.recv_timeout(Duration::from_millis(50)), Ok(1002));
         assert!(!alive.load(Ordering::Relaxed));
     }
@@ -336,7 +348,8 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         pending.lock().unwrap().insert(99, tx);
 
-        read_loop(Cursor::new(Vec::<u8>::new()), state, Arc::clone(&pending), alive);
+        let heard = Arc::new(AtomicBool::new(false));
+        read_loop(Cursor::new(Vec::<u8>::new()), state, Arc::clone(&pending), alive, heard);
 
         assert_eq!(
             rx.recv_timeout(Duration::from_millis(50)),

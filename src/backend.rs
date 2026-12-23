@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use linmin_ipc::{self as ipc, Display, Extra, Fault, FaultCode, Phase, Request, Response, Snapshot, Step};
+use linmin_ipc::{self as ipc, Display, Extra, Fault, FaultCode, Health, Phase, Request, Response, Snapshot, Step};
 
 use crate::tr;
 
@@ -40,6 +40,16 @@ pub fn fetch() -> Result<Snapshot, Fault> {
 
 pub fn send(req: &Request) -> Result<(), Fault> {
     ipc::call(req).map(|_| ())
+}
+
+/// Runs a health check or a fix. Slow: it waits for peers, and for the user when
+/// polkit asks.
+pub fn check(req: &Request) -> Result<Health, Fault> {
+    ipc::ensure_running()?;
+    match ipc::call_timeout(req, Duration::from_secs(120))? {
+        Response::Health(h) => Ok(h),
+        other => Err(Fault::new(FaultCode::Internal, format!("unexpected answer: {other:?}"))),
+    }
 }
 
 /// The X display this session offers, for Radmin's own window.

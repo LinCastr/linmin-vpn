@@ -159,19 +159,20 @@ impl Daemon {
         })
     }
 
-    /// Adjusts the interface for this session: `mtu` (u) and `lan_broadcast`
-    /// (b). Also puts the route to the peers back in first place.
+    /// Adjusts the network for this session: `mtu` (u), `lan_broadcast` (b), and
+    /// `route_priority` (b), which puts the VPN's route before any other.
     fn set_tuning(
         &self,
         options: HashMap<String, OwnedValue>,
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<()> {
         let invalid = |key: &str| fdo::Error::InvalidArgs(format!("option {key}"));
-        let (mut mtu, mut broadcast) = (None, None);
+        let (mut mtu, mut broadcast, mut priority) = (None, None, None);
         for (key, value) in &options {
             match key.as_str() {
                 "mtu" => mtu = Some(u32::try_from(value).map_err(|_| invalid(key))?),
                 "lan_broadcast" => broadcast = Some(bool::try_from(value).map_err(|_| invalid(key))?),
+                "route_priority" => priority = Some(bool::try_from(value).map_err(|_| invalid(key))?),
                 _ => return Err(invalid(key)),
             }
         }
@@ -183,7 +184,11 @@ impl Daemon {
                 link::set_broadcast(on)?;
                 session.broadcast = on;
             }
-            link::route()
+            if let Some(on) = priority {
+                link::route()?;
+                link::prioritize(on)?;
+            }
+            Ok(())
         })
     }
 

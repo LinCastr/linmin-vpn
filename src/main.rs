@@ -5,6 +5,7 @@
 //! it reaches through the typed requests in `linmin-ipc` and nothing else.
 
 mod backend;
+mod health;
 mod i18n;
 mod notify;
 mod setup;
@@ -21,7 +22,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use linmin_ipc::{Fault, NetworkId, Phase, Request, Runtime, Snapshot};
+use linmin_ipc::{Fault, Finding, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -405,6 +406,12 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
     if std::env::var("LINMIN_SETTINGS").is_ok() {
         ui.set_show_settings(true);
     }
+    if std::env::var("LINMIN_HEALTH").is_ok() {
+        ui.set_show_health(true);
+        // Once the callbacks are in place.
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::ZERO, move || weak.unwrap().invoke_check_health());
+    }
     let weak = ui.as_weak();
     // The pipe client needs a moment to spawn Wine and receive the first state;
     // LINMIN_SNAPSHOT_DELAY (ms) lets a test wait for it.
@@ -584,12 +591,46 @@ fn start_vpn(ui: &AppWindow) {
     });
 }
 
-/// `linmin-vpn up|down|status|install-service|remove-service` for scripts.
+/// Runs the health check, or the fixes and then the check, and shows the result.
+fn run_check(ui: &AppWindow, tune: bool) {
+    if ui.get_checking() {
+        return;
+    }
+    ui.set_checking(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = backend::check(if tune { &Request::Tune } else { &Request::CheckHealth });
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_checking(false);
+            match result {
+                Ok(found) => {
+                    let lines: Vec<HealthLine> = health::lines(&found)
+                        .into_iter()
+                        .map(|l| HealthLine {
+                            verdict: l.verdict as i32,
+                            title: l.title.into(),
+                            advice: l.advice.into(),
+                        })
+                        .collect();
+                    ui.set_health_lines(ModelRc::new(VecModel::from(lines)));
+                    ui.set_health_summary(health::summary(&found).into());
+                    // The fixes belong to a session.
+                    ui.set_health_tunable(found.tunable() && !found.findings.contains(&Finding::VpnOff));
+                }
+                Err(f) => toast_error(&ui, backend::describe(&f)),
+            }
+        });
+    });
+}
+
+/// `linmin-vpn up|down|status|check|tune|install-service|remove-service` for scripts.
 fn cli(args: &[String]) -> Option<i32> {
     let result = match args.first()?.as_str() {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(),
+        "check" => cli_check(&Request::CheckHealth),
+        "tune" => cli_check(&Request::Tune),
         "install-service" | "install-helper" => cli_service(true),
         "remove-service" | "remove-helper" => cli_service(false),
         _ => return None,
@@ -601,6 +642,28 @@ fn cli(args: &[String]) -> Option<i32> {
             1
         }
     })
+}
+
+/// Prints the health check; fails when something is broken, for scripts.
+fn cli_check(req: &Request) -> Result<(), String> {
+    let found = backend::check(req).map_err(|f| backend::describe(&f))?;
+    for line in health::lines(&found) {
+        let mark = match line.verdict {
+            Verdict::Good => "ok  ",
+            Verdict::Warning => "warn",
+            Verdict::Bad => "BAD ",
+        };
+        println!("{mark}  {}", line.title);
+        if !line.advice.is_empty() {
+            println!("      {}", line.advice);
+        }
+    }
+    let summary = health::summary(&found);
+    if found.verdict() == Verdict::Bad {
+        return Err(summary);
+    }
+    println!("{summary}");
+    Ok(())
 }
 
 fn cli_service(install: bool) -> Result<(), String> {
@@ -1116,6 +1179,15 @@ fn main() {
             }
             refresh_setup(&weak.unwrap());
         });
+    }
+    for tune in [false, true] {
+        let weak = ui.as_weak();
+        let cb = move || run_check(&weak.unwrap(), tune);
+        if tune {
+            ui.on_tune(cb);
+        } else {
+            ui.on_check_health(cb);
+        }
     }
     // Saved, and applied at once when the VPN is on.
     let set_network = |change: fn(&mut linmin_ipc::Options, bool)| {

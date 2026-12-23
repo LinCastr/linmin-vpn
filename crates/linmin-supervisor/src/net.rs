@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs;
 use std::net::Ipv4Addr;
+use std::os::fd::AsRawFd;
 
 use linmin_ipc::{Fault, FaultCode};
 use zbus::blocking::Connection;
@@ -63,8 +64,14 @@ impl Net {
         self.call("OpenPorts", &(ports,)).map(|_| ()).map_err(firewall_fault)
     }
 
+    /// Sets one option of the interface.
     pub fn tune(&self, option: &str, value: Value<'_>) -> Result {
         self.call("SetTuning", &(HashMap::from([(option, value)]),)).map(|_| ())
+    }
+
+    /// Whether the service is there; starts it if needed.
+    pub fn probe(&self) -> Result {
+        self.call("Status", &()).map(|_| ())
     }
 
     /// Waits for the cleanup, so that "off" means off.
@@ -132,6 +139,23 @@ fn interface<T>(find: impl Fn(&libc::ifaddrs) -> Option<T>) -> Option<T> {
             .find_map(find);
         libc::freeifaddrs(list);
         found
+    }
+}
+
+/// 0 without an interface.
+pub fn mtu() -> u32 {
+    // SAFETY: an ifreq with a NUL-terminated name, for an ioctl that reads the
+    // name and writes the MTU.
+    unsafe {
+        let mut request: libc::ifreq = std::mem::zeroed();
+        for (to, from) in request.ifr_name.iter_mut().zip(DEV.bytes()) {
+            *to = from as libc::c_char;
+        }
+        let Ok(socket) = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else { return 0 };
+        match libc::ioctl(socket.as_raw_fd(), libc::SIOCGIFMTU, &mut request) {
+            0 => request.ifr_ifru.ifru_mtu as u32,
+            _ => 0,
+        }
     }
 }
 

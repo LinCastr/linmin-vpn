@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use anyhow::{Context, Result, bail};
 
-use crate::run::{exists, run};
+use crate::run::{exists, output, run};
 
 /// Fixed by the runtime's components, and never taken from a caller.
 pub const DEV: &str = "radminvpn0";
@@ -87,6 +87,27 @@ pub fn route() -> Result<()> {
     run("ip", &["route", "replace", NETWORK, "dev", DEV, "metric", "0"])
 }
 
+/// The rule comes before those of other VPNs, which use 5000 and up, and the
+/// table is ours alone, so that neither can be taken over.
+const RULE: [&str; 6] = ["priority", "2600", "to", NETWORK, "lookup", "2600"];
+
+/// Sends traffic to peers through the VPN whatever other routes and rules say,
+/// or stops insisting.
+pub fn prioritize(on: bool) -> Result<()> {
+    unprioritize();
+    if on {
+        run("ip", &["route", "replace", NETWORK, "dev", DEV, "table", "2600"])?;
+        run("ip", &[&["rule", "add"][..], &RULE].concat())?;
+    }
+    Ok(())
+}
+
+/// The route goes with the interface, the rule does not.
+fn unprioritize() {
+    let there = || output("ip", &["rule", "show", "priority", "2600"]).is_ok_and(|r| r.contains(NETWORK));
+    while there() && run("ip", &[&["rule", "del"][..], &RULE].concat()).is_ok() {}
+}
+
 pub fn add_v6(ip: Ipv6Addr) -> Result<()> {
     // Unique local or link local: never an address of the public internet.
     if !(ip.is_unique_local() || ip.is_unicast_link_local()) {
@@ -121,6 +142,7 @@ pub fn set_broadcast(on: bool) -> Result<()> {
 
 /// Addresses, routes and settings go with the interface.
 pub fn close() {
+    unprioritize();
     if exists_now()
         && let Err(e) = run("ip", &["link", "delete", DEV])
     {
