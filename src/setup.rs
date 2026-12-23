@@ -26,6 +26,8 @@ pub struct Config {
     pub autostart: bool,
     /// Turn the VPN on when the app starts from the session.
     pub connect_on_login: bool,
+    /// Say so when somebody comes online and the window is closed.
+    pub notify_online: bool,
     /// What the VPN does besides connecting.
     pub network: linmin_ipc::Options,
 }
@@ -37,6 +39,7 @@ impl Default for Config {
             language: "auto".into(),
             autostart: false,
             connect_on_login: false,
+            notify_online: true,
             network: linmin_ipc::Options::default(),
         }
     }

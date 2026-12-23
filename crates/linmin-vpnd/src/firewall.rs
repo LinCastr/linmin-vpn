@@ -12,8 +12,11 @@
 //! because its tools refuse tables with rules they did not write.
 //!
 //! The ports the user wants closed to peers work the other way around: one chain
-//! that drops a packet is enough, whatever the others say. They get a table of our
+//! that drops a packet is enough, whatever the others say. So do the peers the user
+//! wants nothing from. They get a table of our
 //! own, so they also stay closed where there is no other firewall.
+
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -131,18 +134,29 @@ fn close_ports(bus: &zbus::blocking::Connection, opened: &mut Opened) {
     }
 }
 
-/// Keeps peers away from these ports, instead of the ones from an earlier call.
-pub fn block(ports: &[u16]) -> Result<()> {
+/// Keeps every peer away from these ports and these peers away from everything,
+/// instead of the ones from an earlier call.
+pub fn block(ports: &[u16], peers: &[Ipv4Addr]) -> Result<()> {
     if exists("nft") {
-        return nft::block(ports);
+        return nft::block(ports, peers);
     }
     if exists("iptables") {
-        return iptables::block(ports);
+        return iptables::block(ports, peers);
     }
-    if ports.is_empty() {
+    if ports.is_empty() && peers.is_empty() {
         return Ok(());
     }
     bail!("neither `nft` nor `iptables` is installed")
+}
+
+/// The IPv6 address Radmin gives a peer: the IPv4 one, in a network of its own.
+fn v6(peer: &Ipv4Addr) -> Ipv6Addr {
+    let [a, b, c, d] = peer.octets().map(u16::from);
+    Ipv6Addr::new(0xfdfd, 0, 0, 0, 0, 0, a << 8 | b, c << 8 | d)
+}
+
+fn list<T: ToString>(items: impl IntoIterator<Item = T>) -> String {
+    items.into_iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ")
 }
 
 /// Undoes all that [`open`] and [`open_ports`] did for a session.
@@ -179,9 +193,9 @@ pub fn close_local() {
     remove(PORT_COMMENT);
 }
 
-/// Opens the ports that [`block`] closed, also those of a crashed session.
+/// Lets in what [`block`] kept out, also those of a crashed session.
 pub fn unblock() {
-    if let Err(e) = block(&[]) {
+    if let Err(e) = block(&[], &[]) {
         eprintln!("linmin-vpnd: {e:#}");
     }
 }
@@ -200,20 +214,29 @@ fn remove(comment: &str) {
 mod nft {
     use super::*;
 
-    /// Holds the blocked ports and nothing else.
+    /// Holds the blocked ports and peers, and nothing else.
     const TABLE: &str = "linmin_vpn";
 
     /// In one transaction, so there is no moment with the ports open.
-    pub fn block(ports: &[u16]) -> Result<()> {
+    pub fn block(ports: &[u16], peers: &[Ipv4Addr]) -> Result<()> {
         // Deleting what is not there is an error; adding what is there is not.
         let mut script = format!("add table inet {TABLE}; delete table inet {TABLE};");
+        let mut what = Vec::new();
         if !ports.is_empty() {
-            let ports = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+            what.push(format!("meta l4proto {{ tcp, udp }} th dport {{ {} }}", list(ports)));
+        }
+        if !peers.is_empty() {
+            what.push(format!("ip saddr {{ {} }}", list(peers)));
+            what.push(format!("ip6 saddr {{ {} }}", list(peers.iter().map(v6))));
+        }
+        if !what.is_empty() {
             script += &format!(
                 " add table inet {TABLE}; \
-                 add chain inet {TABLE} input {{ type filter hook input priority -10; policy accept; }}; \
-                 add rule inet {TABLE} input iifname {DEV} meta l4proto {{ tcp, udp }} th dport {{ {ports} }} drop"
+                 add chain inet {TABLE} input {{ type filter hook input priority -10; policy accept; }};"
             );
+        }
+        for what in what {
+            script += &format!(" add rule inet {TABLE} input iifname {DEV} {what} drop;");
         }
         run("nft", &[&script])
     }
@@ -329,15 +352,20 @@ mod iptables {
     }
 
     /// In the `mangle` table, which comes before every rule in `INPUT`.
-    pub fn block(ports: &[u16]) -> Result<()> {
+    pub fn block(ports: &[u16], peers: &[Ipv4Addr]) -> Result<()> {
         for tool in ["iptables", "ip6tables"].into_iter().filter(|t| exists(t)) {
             let known = output(tool, &["-w", "5", "-t", "mangle", "-S", "INPUT"]).unwrap_or_default();
             let old = ours(&known, COMMENT);
+            let drop = |what: &[&str]| {
+                let start = ["-w", "5", "-t", "mangle", "-I", "INPUT", "-i", DEV];
+                run(tool, &[&start[..], what, &["-m", "comment", "--comment", COMMENT, "-j", "DROP"]].concat())
+            };
             for port in ports.iter().map(u16::to_string) {
-                for protocol in ["tcp", "udp"] {
-                    let rule = ["-i", DEV, "-p", protocol, "--dport", &port, "-m", "comment", "--comment", COMMENT, "-j", "DROP"];
-                    run(tool, &[&["-w", "5", "-t", "mangle", "-I", "INPUT"], &rule[..]].concat())?;
-                }
+                drop(&["-p", "tcp", "--dport", &port])?;
+                drop(&["-p", "udp", "--dport", &port])?;
+            }
+            for peer in peers {
+                drop(&["-s", &if tool == "iptables" { peer.to_string() } else { v6(peer).to_string() }])?;
             }
             for rule in old {
                 run(tool, &[&["-w", "5", "-t", "mangle", "-D"], &rule[1..]].concat())?;

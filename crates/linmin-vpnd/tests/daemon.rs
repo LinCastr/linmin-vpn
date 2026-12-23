@@ -270,6 +270,23 @@ fn blocked_ports(app: &Connection) {
     assert_eq!(reached(), [true, false]);
     block(&[]).unwrap();
     assert_eq!(reached(), [true, true]);
+    // `arrives` sends from 26.9.9.9. Ports and peers do not undo each other.
+    let peers = |peers: &[&str]| call(app, "BlockPeers", &(peers.to_vec(),));
+    peers(&["26.9.9.8"]).unwrap();
+    assert_eq!(reached(), [true, true]);
+    peers(&["26.9.9.8", "26.9.9.9"]).unwrap();
+    assert_eq!(reached(), [false, false]);
+    block(&[27100]).unwrap();
+    assert_eq!(reached(), [false, false]);
+    assert!(sh("nft list ruleset inet").contains("fdfd::1a09:908"));
+    assert_eq!(status(app)["blocked_peers"], OwnedValue::from(2u32));
+    for bad in [&["10.0.0.1"][..], &["26.1.1.1; flush ruleset"], &["26.1.1.1"; 65]] {
+        assert!(peers(bad).is_err());
+    }
+    peers(&[]).unwrap();
+    assert_eq!(reached(), [false, true]);
+    block(&[]).unwrap();
+    assert_eq!(reached(), [true, true]);
     // A system with iptables only.
     if exists("iptables") {
         let nft = sh("readlink -f \"$(command -v nft)\"");
@@ -278,7 +295,11 @@ fn blocked_ports(app: &Connection) {
         assert_eq!(reached(), [false, true]);
         block(&[27101]).unwrap();
         assert_eq!(reached(), [true, false]);
+        peers(&["26.9.9.9"]).unwrap();
+        assert_eq!(reached(), [false, false]);
         block(&[]).unwrap();
+        assert_eq!(reached(), [false, false]);
+        peers(&[]).unwrap();
         assert_eq!(reached(), [true, true]);
         sh(&format!("umount {nft}"));
     }

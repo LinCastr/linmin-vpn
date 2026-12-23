@@ -24,6 +24,7 @@ pub struct Report {
     pub firewall: Extra,
     pub port_mapping: Extra,
     pub blocked: Extra,
+    pub blocked_peers: Extra,
     /// The router's outside address, once it mapped something.
     pub router: Option<IpAddr>,
 }
@@ -48,7 +49,13 @@ pub fn run(net: &Net, prefix: &Path, wanted: &Receiver<Options>, report: &Mutex<
         net,
         prefix,
         report,
-        now: Options { firewall: false, port_mapping: false, lan_broadcast: false, blocked_ports: Vec::new() },
+        now: Options {
+            firewall: false,
+            port_mapping: false,
+            lan_broadcast: false,
+            blocked_ports: Vec::new(),
+            blocked_peers: Vec::new(),
+        },
         ports: Vec::new(),
         since: Instant::now(),
         firewall: None,
@@ -71,6 +78,9 @@ impl Extras<'_> {
         // Before the firewall opens.
         if next.blocked_ports != before.blocked_ports {
             self.block();
+        }
+        if next.blocked_peers != before.blocked_peers {
+            self.block_peers();
         }
         if next.lan_broadcast != before.lan_broadcast
             && let Err(f) = self.net.tune("lan_broadcast", next.lan_broadcast.into())
@@ -113,6 +123,9 @@ impl Extras<'_> {
             if !self.now.blocked_ports.is_empty() {
                 self.block();
             }
+            if !self.now.blocked_peers.is_empty() {
+                self.block_peers();
+            }
             self.map();
             self.since = Instant::now();
         }
@@ -126,6 +139,16 @@ impl Extras<'_> {
             Err(f) => failed(f),
         };
         self.report.lock().unwrap().blocked = state;
+    }
+
+    fn block_peers(&self) {
+        let peers = &self.now.blocked_peers;
+        let state = match self.net.block_peers(peers) {
+            Ok(()) if peers.is_empty() => Extra::Off,
+            Ok(()) => Extra::Active(peers.len().to_string()),
+            Err(f) => failed(f),
+        };
+        self.report.lock().unwrap().blocked_peers = state;
     }
 
     /// Radmin's own ports, in the firewall that is open.

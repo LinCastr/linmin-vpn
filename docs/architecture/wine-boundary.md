@@ -130,7 +130,7 @@ before any Wine session: Radmin's `Alias`, `RID`, `IPv4` and `IPv6`, its `Regist
 and `Networks` keys, Windows' `MachineGuid`, and the adapter's MAC. The other settings
 do not, since they may be what is wrong. One earlier prefix is kept; undoing the reset
 puts it back and deletes the new one. The test with Wine confirms that the service
-loads the identity. That Famatech's servers accept it has not been tried.
+loads the identity, and resets on live networks showed that Famatech's servers accept it.
 
 How a start can fail, and what the front end gets: `prefix_failed`,
 `install_failed`, `network_failed`, `service_exited`, `unsupported_version` (1.x),

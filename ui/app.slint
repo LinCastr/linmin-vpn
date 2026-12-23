@@ -5,11 +5,15 @@ struct PeerInfo {
     ip: string,
     online: bool,
     latency: string,
+    // Reached through Radmin's servers and not directly.
+    relayed: bool,
     // Node id (decimal), used to approve an applicant.
     id: string,
     // Asked to join and waits for an administrator's approval.
     applicant: bool,
     admin: bool,
+    // Nothing of theirs reaches this machine.
+    blocked: bool,
     unread: int,
 }
 
@@ -30,6 +34,8 @@ struct HealthLine {
     verdict: int, // 0 good, 1 note, 2 warning, 3 bad
     title: string,
     advice: string,
+    // Has a button that turns on "Send LAN searches to the VPN".
+    offers-searches: bool,
 }
 
 struct PingBar {
@@ -514,6 +520,7 @@ export component AppWindow inherits Window {
     in-out property <string> selected-peer-net-name: "";
     in-out property <bool> selected-peer-net-admin: false;
     in-out property <bool> selected-peer-admin: false;
+    in-out property <bool> selected-peer-blocked: false;
     in-out property <string> selected-net-id: "";
     in-out property <string> selected-net-name: "";
     in-out property <bool> selected-net-can-delete: true;
@@ -595,6 +602,7 @@ export component AppWindow inherits Window {
     in property <int> language;
     in property <bool> autostart;
     in property <bool> connect-on-login;
+    in property <bool> notify-online;
     in property <bool> open-firewall;
     in property <string> firewall-status;
     in property <bool> port-mapping;
@@ -602,6 +610,8 @@ export component AppWindow inherits Window {
     in property <bool> lan-broadcast;
     in property <string> blocked-ports;
     in property <string> blocked-status;
+    /// Who is blocked, by name when it is known.
+    in property <string> blocked-people;
     in property <bool> can-undo-reset;
     in-out property <bool> show-reset-dialog: false;
     in-out property <bool> show-undo-dialog: false;
@@ -622,6 +632,9 @@ export component AppWindow inherits Window {
     callback join-network(string, string, bool);
     // (network id, node id)
     callback kick-member(string, string);
+    // (address, whether to block)
+    callback block-peer(string, bool);
+    callback unblock-everyone;
     callback set-admin(string, string, bool);
     callback set-network-enabled(string, bool);
     callback search-public(string);
@@ -652,6 +665,7 @@ export component AppWindow inherits Window {
     callback set-language(int);
     callback set-autostart(bool);
     callback set-connect-on-login(bool);
+    callback set-notify-online(bool);
     callback set-open-firewall(bool);
     callback set-port-mapping(bool);
     callback set-lan-broadcast(bool);
@@ -1189,6 +1203,7 @@ export component AppWindow inherits Window {
                                                     root.selected-peer-net-name = net.name;
                                                     root.selected-peer-net-admin = net.admin;
                                                     root.selected-peer-admin = peer.admin;
+                                                    root.selected-peer-blocked = peer.blocked;
                                                     root.context-x = self.absolute-position.x + self.mouse-x;
                                                     root.context-y = self.absolute-position.y + self.mouse-y;
                                                     root.show-context-peer = true;
@@ -1234,6 +1249,20 @@ export component AppWindow inherits Window {
                                             if peer.admin: Text {
                                                 text: @tr("admin");
                                                 color: Theme.faint;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                            }
+
+                                            if peer.blocked: Text {
+                                                text: @tr("blocked");
+                                                color: Theme.error;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                            }
+
+                                            if peer.online && peer.relayed && !peer.blocked: Text {
+                                                text: @tr("relay");
+                                                color: Theme.warn;
                                                 font-size: 11px;
                                                 vertical-alignment: center;
                                             }
@@ -1314,6 +1343,19 @@ export component AppWindow inherits Window {
                             spacing: 2px;
                             Text { text: line.title; color: Theme.text; font-size: 13px; wrap: word-wrap; }
                             if line.advice != "": Text { text: line.advice; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                            if line.offers-searches: HorizontalLayout {
+                                alignment: start;
+                                Text {
+                                    text: @tr("Send LAN searches to the VPN");
+                                    color: root.checking ? Theme.faint : searches-ta.has-hover ? Theme.accent.brighter(25%) : Theme.accent;
+                                    font-size: 12px;
+                                    searches-ta := TouchArea {
+                                        enabled: !root.checking;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-lan-broadcast(true); root.check-health(); }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1578,6 +1620,17 @@ export component AppWindow inherits Window {
                         toggled => { root.set-connect-on-login(!root.connect-on-login); }
                     }
                 }
+                Row {
+                    clickable: true;
+                    clicked => { root.set-notify-online(!root.notify-online); }
+                    title: @tr("Tell me when a friend comes online");
+                    hint: @tr("While this window is closed.");
+                    Switch {
+                        passive: true;
+                        checked: root.notify-online;
+                        toggled => { root.set-notify-online(!root.notify-online); }
+                    }
+                }
                 Divider { }
                 SectionLabel { text: @tr("NETWORK"); }
                 Row {
@@ -1634,6 +1687,14 @@ export component AppWindow inherits Window {
                         text: @tr("Save");
                         enabled: blocked-edit.text != root.blocked-ports;
                         clicked => { if root.set-blocked-ports(blocked-edit.text) { blocked-edit.text = root.blocked-ports; } }
+                    }
+                }
+                if root.blocked-people != "": Row {
+                    title: @tr("Blocked people");
+                    hint: root.blocked-people;
+                    Button {
+                        text: @tr("Unblock all");
+                        clicked => { root.unblock-everyone(); }
                     }
                 }
                 Row {
@@ -1834,6 +1895,13 @@ export component AppWindow inherits Window {
                 text: @tr("Ping");
                 clicked => {
                     root.ping-peer(root.selected-peer-ip, root.selected-peer-alias);
+                    root.close-menus();
+                }
+            }
+            if root.selected-peer-ip != "" && root.selected-peer-ip != root.ip: MenuItem {
+                text: root.selected-peer-blocked ? @tr("Unblock") : @tr("Block");
+                clicked => {
+                    root.block-peer(root.selected-peer-ip, !root.selected-peer-blocked);
                     root.close-menus();
                 }
             }
