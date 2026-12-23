@@ -37,7 +37,7 @@ mod tests {
     use super::*;
     use std::net::Ipv4Addr;
 
-    /// The exact strings in radmin-vpn-linux v1.1.0, `src/netsh_wrapper.c`.
+    /// The exact strings in radmin-vpn-linux v1.1.3, `src/netsh_wrapper.c`.
     #[test]
     fn every_shape_the_stand_in_writes() {
         assert_eq!(
