@@ -40,6 +40,9 @@ pub fn is_there(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// Radmin's own window. Nothing here needs it.
+pub const GUI: &str = "RvRvpnGui.exe";
+
 impl Prefix {
     pub fn radmin_dir(&self) -> PathBuf {
         self.0.join("drive_c/Program Files (x86)/Radmin VPN")
@@ -47,6 +50,12 @@ impl Prefix {
 
     pub fn has_radmin(&self) -> bool {
         self.radmin_dir().join("RvControlSvc.exe").is_file()
+    }
+
+    /// Radmin updates itself, and under Wine that update takes the old window away
+    /// without bringing the new one.
+    pub fn has_window(&self) -> bool {
+        self.radmin_dir().join(GUI).is_file()
     }
 
     fn windows(&self, rest: &str) -> PathBuf {
