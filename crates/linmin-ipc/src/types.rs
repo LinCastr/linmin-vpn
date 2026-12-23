@@ -13,7 +13,9 @@ pub enum Request {
     /// Current state. Cheap; the front end polls it.
     Snapshot,
     /// Turns the VPN on. Returns at once; progress shows in the snapshot.
-    Start,
+    Start(Options),
+    /// Applies other options, now if the VPN is on.
+    Configure(Options),
     /// Turns the VPN off. Returns at once.
     Stop,
     /// Forgets the last failure, so the snapshot reads "off" again.
@@ -38,6 +40,37 @@ pub enum Request {
     OpenRadminWindow { display: Display },
     /// Asks an idle supervisor to exit, so an updated one can take its place.
     Shutdown,
+}
+
+/// What a session does besides connecting. All of it is undone at the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// Let Radmin peers through the local firewall.
+    pub firewall: bool,
+    /// Ask the router (UPnP) to forward Radmin's port, for direct connections.
+    pub port_mapping: bool,
+    /// Send LAN broadcasts to the VPN, for games that search the LAN that way.
+    pub lan_broadcast: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { firewall: true, port_mapping: true, lan_broadcast: false }
+    }
+}
+
+/// How one of the [`Options`] is doing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "detail", rename_all = "snake_case")]
+pub enum Extra {
+    #[default]
+    Off,
+    Working,
+    /// The text says what exactly: which firewall, which ports.
+    Active(String),
+    /// The VPN works without it, but maybe not as well.
+    Failed(Fault),
 }
 
 /// The X display for the one feature that needs it. The cookie travels by value
@@ -91,6 +124,14 @@ pub enum FaultCode {
     NetworkFailed,
     /// Another Radmin session holds the interface.
     InterfaceBusy,
+    /// The local firewall could not be opened.
+    FirewallFailed,
+    /// Radmin has no port open for others yet, so there is nothing to forward.
+    NoOpenPort,
+    /// No router on this network answers UPnP.
+    NoGateway,
+    /// The router refused to forward the port.
+    PortMappingFailed,
     /// The Radmin service stopped.
     ServiceExited,
     /// The Radmin servers never registered this machine.
@@ -181,6 +222,8 @@ pub struct Snapshot {
     /// Peers the kernel has seen, for when `networks` is not available yet.
     pub seen: Vec<Ipv4Addr>,
     pub notices: Vec<Notice>,
+    pub firewall: Extra,
+    pub port_mapping: Extra,
     /// Log file of the current or last session.
     pub log: String,
 }

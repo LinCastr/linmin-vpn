@@ -12,7 +12,7 @@ mod client;
 mod types;
 mod wire;
 
-pub use client::{call, call_timeout, ensure_running, is_running};
+pub use client::{call, call_timeout, ensure_running, find_component, is_running};
 pub use types::*;
 pub use wire::{MAX_LINE, read_message, write_message};
 

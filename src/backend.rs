@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use linmin_ipc::{self as ipc, Display, Fault, FaultCode, Phase, Request, Response, Snapshot, Step};
+use linmin_ipc::{self as ipc, Display, Extra, Fault, FaultCode, Phase, Request, Response, Snapshot, Step};
 
 use crate::tr;
 
@@ -95,6 +95,20 @@ pub fn describe(f: &Fault) -> String {
             "Another Radmin VPN session is using the interface; close it first",
             "Outra sessão do Radmin VPN está usando a interface; feche-a primeiro"
         ),
+        FaultCode::FirewallFailed => {
+            tr!("Could not open the firewall: {m}", "Não foi possível abrir o firewall: {m}")
+        }
+        FaultCode::NoOpenPort => tr!(
+            "Waiting for Radmin to open its port.",
+            "Esperando o Radmin abrir a porta dele."
+        ),
+        FaultCode::NoGateway => tr!(
+            "The router does not answer UPnP.",
+            "O roteador não responde a UPnP."
+        ),
+        FaultCode::PortMappingFailed => {
+            tr!("The router refused the port: {m}", "O roteador recusou a porta: {m}")
+        }
         FaultCode::ServiceExited => {
             tr!("The Radmin service stopped: {m}", "O serviço do Radmin parou: {m}")
         }
@@ -111,6 +125,16 @@ pub fn describe(f: &Fault) -> String {
             "Esta versão do Radmin não é compatível: {m}"
         ),
         FaultCode::BadRequest | FaultCode::Internal => m.clone(),
+    }
+}
+
+/// The state of an extra, or nothing while it is off.
+pub fn describe_extra(e: &Extra) -> String {
+    match e {
+        Extra::Off => String::new(),
+        Extra::Working => tr!("Working…", "Trabalhando…"),
+        Extra::Active(what) => tr!("Open: {what}", "Aberto: {what}"),
+        Extra::Failed(f) => describe(f),
     }
 }
 

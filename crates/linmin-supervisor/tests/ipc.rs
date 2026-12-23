@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{FaultCode, NetworkId, Phase, Request, Response, Runtime, read_message, write_message};
+use linmin_ipc::{FaultCode, NetworkId, Options, Phase, Request, Response, Runtime, read_message, write_message};
 
 struct Supervisor {
     dir: PathBuf,
@@ -82,7 +82,7 @@ fn a_fresh_supervisor_reports_off_and_a_missing_runtime() {
     assert_eq!(snap.phase, Phase::Off);
     assert_eq!(snap.runtime, Runtime::Missing);
     assert_eq!(snap.networks, None);
-    assert_eq!(fault(s.call(&Request::Start)), FaultCode::RuntimeMissing);
+    assert_eq!(fault(s.call(&Request::Start(Options::default()))), FaultCode::RuntimeMissing);
 }
 
 #[test]

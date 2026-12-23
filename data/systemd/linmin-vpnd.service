@@ -1,0 +1,45 @@
+[Unit]
+Description=Linmin VPN network interface and firewall helper
+Documentation=https://github.com/LinCastr/linmin-vpn/blob/main/SECURITY.md
+
+[Service]
+# Started by D-Bus when the app asks for something; exits when idle.
+Type=dbus
+BusName=io.github.lincastr.LinminVpn1
+ExecStart=/usr/lib/linmin-vpn/linmin-vpnd
+ExecStopPost=/usr/lib/linmin-vpn/linmin-vpnd cleanup
+
+# Interfaces, routes and firewall rules. NET_RAW is only for systems that still
+# use the legacy iptables, which opens a raw socket to talk to the kernel.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
+# It talks to the kernel and the bus, never to a network.
+IPAddressDeny=any
+
+# The one device it needs.
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+
+# Everything is read-only except the settings of network interfaces.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=/proc/sys
+ReadWritePaths=/proc/sys/net/ipv4/conf
+ReadWritePaths=-/run/xtables.lock
+
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077

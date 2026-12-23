@@ -11,13 +11,13 @@
 //! root is needed and no machine gets registered with Radmin.
 
 use std::io::{Read, Write};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{Fault, FaultCode, Notice, Phase, Request, Response, Runtime, Snapshot, read_message, write_message};
+use linmin_ipc::{Extra, Fault, FaultCode, Notice, Options, Phase, Request, Response, Runtime, Snapshot, read_message, write_message};
 
 struct Session {
     dir: PathBuf,
@@ -38,26 +38,20 @@ impl Session {
         }
         let file = installer.file_name().unwrap();
         std::fs::copy(&installer, dir.join("data/radmin-vpn-linux").join(file)).unwrap();
-        // The helper as shipped, minus the polkit question: root in the
-        // namespace is root over nothing else.
-        let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/radmin-net");
-        let pkexec = dir.join("bin/pkexec");
-        std::fs::write(
-            &pkexec,
-            format!("#!/bin/sh\nshift\nPKEXEC_UID=0 exec bash '{}' \"$@\"\n", helper.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&pkexec, PermissionsExt::from_mode(0o755)).unwrap();
+        // The real linmin-vpnd on a private bus; see that program.
+        let supervisor = Path::new(env!("CARGO_BIN_EXE_linmin-supervisor"));
+        let bus = supervisor.with_file_name("examples/test-bus");
+        assert!(bus.exists() && supervisor.with_file_name("linmin-vpnd").exists(), "run `cargo build --workspace --examples` first");
         if !sandboxed {
             // A system that forbids user namespaces, as far as we can tell.
             symlink("/bin/false", dir.join("bin/bwrap")).unwrap();
         }
 
         let child = Command::new("unshare")
-            .args(["--user", "--map-root-user", "--net", "--mount", "--kill-child"])
+            .args(["--user", "--map-root-user", "--net", "--mount", "--pid", "--fork", "--kill-child"])
             // sysfs shows the network namespace it was mounted from.
-            .args(["sh", "-c", "mount -t sysfs sysfs /sys && exec \"$0\""])
-            .arg(env!("CARGO_BIN_EXE_linmin-supervisor"))
+            .args(["sh", "-c", "mount -t sysfs sysfs /sys && mount -t proc proc /proc && exec \"$0\" \"$@\""])
+            .args([&bus, &dir, supervisor])
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", dir.join("bin").display()))
             .env("HOME", &dir)
@@ -167,7 +161,7 @@ fn from_nothing_to_teardown_and_back() {
     assert!(matches!(snap.runtime, Runtime::Ready { .. }));
     assert_eq!(snap.notices, [], "this test needs bubblewrap");
 
-    assert_eq!(s.call(&Request::Start), Response::Done);
+    assert_eq!(s.call(&Request::Start(Options::default())), Response::Done);
     s.wait_service(300);
     let prefix = s.dir.join("data/radmin-vpn-linux/wineprefix");
     assert!(prefix.join("drive_c/Program Files (x86)/Radmin VPN/RvControlSvc.exe").is_file());
@@ -191,10 +185,15 @@ fn from_nothing_to_teardown_and_back() {
     log.write_all(&lines.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()).unwrap();
     s.wait("the VPN", 10, || s.phase() == Phase::On);
     assert_eq!(s.snapshot().ip, Some("26.1.2.3".parse().unwrap()));
+    // Nothing filters in this namespace, and offline Radmin opens no port.
+    s.wait("the firewall", 10, || s.snapshot().firewall == Extra::Active("no firewall".into()));
+    s.wait("the port mapping", 30, || !matches!(s.snapshot().port_mapping, Extra::Off | Extra::Working));
+    let Extra::Failed(f) = s.snapshot().port_mapping else { panic!("a router?") };
+    assert_eq!(f.code, FaultCode::NoOpenPort, "{f}");
     s.stop();
 
     // Again, on the existing prefix, as the same machine.
-    assert_eq!(s.call(&Request::Start), Response::Done);
+    assert_eq!(s.call(&Request::Start(Options::default())), Response::Done);
     s.wait_service(60);
     assert_eq!(std::fs::read(prefix.join("radmin_mac")).unwrap(), mac);
     s.stop();
@@ -207,7 +206,7 @@ fn from_nothing_to_teardown_and_back() {
 fn unreachable_servers_are_reported() {
     let s = Session::start("unreachable", false);
     assert_eq!(s.snapshot().notices, [Notice::NoSandbox]);
-    assert_eq!(s.call(&Request::Start), Response::Done);
+    assert_eq!(s.call(&Request::Start(Options::default())), Response::Done);
     s.wait("the failure", 300, || matches!(s.phase(), Phase::Failed(_)));
     let Phase::Failed(Fault { code, message }) = s.phase() else { unreachable!() };
     assert_eq!(code, FaultCode::HandshakeRejected, "{message}");
