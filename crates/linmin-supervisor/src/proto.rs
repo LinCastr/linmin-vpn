@@ -78,14 +78,6 @@ impl Attr {
     pub fn container(tag: u16, attrs: Vec<Attr>) -> Self {
         Attr::new(tag, Value::Container(attrs))
     }
-
-    /// Finds the first direct child attribute with this tag (containers only).
-    pub fn get(&self, tag: u16) -> Option<&Attr> {
-        match &self.value {
-            Value::Container(a) => a.iter().find(|x| x.tag == tag),
-            _ => None,
-        }
-    }
 }
 
 /// Error from decoding a frame body or a frame reader.
@@ -284,6 +276,11 @@ impl FrameReader {
 mod tests {
     use super::*;
 
+    fn child(of: &Attr, tag: u16) -> &Value {
+        let Value::Container(attrs) = &of.value else { panic!("not a container") };
+        &attrs.iter().find(|a| a.tag == tag).unwrap().value
+    }
+
     #[test]
     fn roundtrip_scalars() {
         let attrs = vec![
@@ -307,7 +304,7 @@ mod tests {
         let got = decode_body(&body).unwrap();
         assert_eq!(got, attrs);
         // The string round-trips without the wire terminator leaking in.
-        assert_eq!(got[0].get(0x0306).unwrap().value, Value::Str("Volakia2".into()));
+        assert_eq!(child(&got[0], 0x0306), &Value::Str("Volakia2".into()));
     }
 
     #[test]

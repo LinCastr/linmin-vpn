@@ -11,17 +11,48 @@ the pinned AppImage. No Famatech binary was disassembled for this document.
 ```
 linmin-vpn (UI, CLI, tray)
     │  JSON lines, versioned, Unix socket 0700          crates/linmin-ipc
-linmin-supervisor
-    │  Radmin frames over stdin/stdout                  docs/PROTOCOL.md
-rvrelay.exe ── \\.\pipe\RadminVpnGuiChannel ── RvControlSvc.exe ── Famatech servers
-                                                    │
-                                     rvpnnetmp.sys (virtual adapter)
-                                                    │  FIFOs in /tmp
-                                               tap_bridge ── TAP radminvpn0 ── kernel
+linmin-supervisor ── network changes ── privileged helper
+    │  JSON lines over stdin/stdout: steps, net requests, orders
+    │  Radmin frames over a Unix socket                 docs/PROTOCOL.md
+╔═══╪═══════════════════════ sandbox (bubblewrap) ═════════════════════════╗
+║ linmin-supervisor host                                                   ║
+║ rvrelay.exe ── \\.\pipe\RadminVpnGuiChannel ── RvControlSvc.exe ─────────╫── Famatech
+║                                                    │                     ║
+║                                     rvpnnetmp.sys (virtual adapter)      ║
+║                                                    │  FIFOs in /tmp      ║
+║                                               tap_bridge ────────────────╫── TAP radminvpn0
+╚══════════════════════════════════════════════════════════════════════════╝
 ```
 
 The front end links only `linmin-ipc`. It cannot name a prefix, a Wine binary or
 a pipe, because no type in that crate describes one.
+
+## The host
+
+`linmin-supervisor host` is the same binary in a second role: the only process
+that starts Wine. It replaces the runtime's `AppRun` and `run.sh`, so there is no
+bash, python3 or sudo in the path. It has no bus, no supervisor socket and no
+privileges. It gets one configuration line, reports steps, and *asks* for network
+changes, which come in four shapes (`Open`, `AddV4`, `AddV6`, `Flush`).
+
+Inside the sandbox:
+
+| | |
+|---|---|
+| System | `/usr`, `/sys` and the few `/etc` files a networked program needs, read-only |
+| Home | empty, except the prefix (writable), the runtime and the installer (read-only) |
+| `/tmp` | private, so the fixed paths below cannot clash with or be read by others |
+| Processes | own PID namespace: when the host goes, everything in it goes |
+| Network | the machine's own; a VPN is the point |
+| Devices | the minimal `/dev`, plus `/dev/net/tun` |
+| X11 | the socket is visible; the cookie arrives only when the user opens Radmin's own window |
+
+SysV shared memory stays shared, because the X server identifies Wine's segments
+by number. Where user namespaces are forbidden the host runs without a sandbox,
+and the snapshot carries `no_sandbox` so that the user knows.
+
+If the host dies, hangs (20 s after a stop) or the supervisor dies, the sandbox
+is killed and the interface removed.
 
 ## Supervisor IPC
 
@@ -66,7 +97,9 @@ launcher uses, so an existing identity carries over. On every start:
 1. Remove the real NDIS driver (`RvNetMP60`) from `system.reg`, offline. Wine 11
    crashes in every process of a prefix that has it registered.
 2. If `RvControlSvc.exe` is missing: `wineboot --init`, then the official
-   installer with `/VERYSILENT /NORESTART`.
+   installer with `/VERYSILENT /NORESTART`. Wine's `Graphics` is set to
+   `x11,null`, because the installer needs to create a window and there may be no
+   display.
 3. Copy the runtime components: `rvpnnetmp.sys`, `adapter_hook.dll`,
    `rvpn_launcher.exe`, `drvinst.exe` (a stub), and both `netsh.exe`.
 4. Write the adapter's registry keys and set `RvControlSvc` to `Start=4`, or
@@ -78,19 +111,35 @@ launcher uses, so an existing identity carries over. On every start:
 
 Shutdown is `wineserver -k`, then the bridge, then the interface.
 
+How a start can fail, and what the front end gets: `prefix_failed`,
+`install_failed`, `network_failed`, `service_exited`, `unsupported_version` (1.x),
+`handshake_rejected` (90 s without an answer from the servers) and
+`service_not_ready` (an answer, but no adapter).
+
+## The runtime
+
+`crates/linmin-supervisor/runtime.lock` pins the upstream AppImage, the official
+Radmin installer, the files that get executed, and a digest of the whole tree.
+The AppImage serves as an archive: its `--appimage-extract` needs no FUSE. What
+comes out is trimmed (headers, static libraries, man pages), compared with the
+digest and moved into place in one rename, to
+`~/.local/share/linmin-vpn/runtime/<version>`. A package can ship the same tree as
+`runtime/` next to the supervisor (`linmin-supervisor runtime build`). The files
+that get executed are checked again before every start.
+
 ## Virtual adapter handoff
 
 | Path | Writer | Reader | Content |
 |---|---|---|---|
-| `/tmp/rvpn_mac` | launcher | driver | 6 raw bytes, must equal the TAP's MAC |
+| `/tmp/rvpn_mac` | host | driver | 6 raw bytes, must equal the TAP's MAC |
 | `/tmp/rvpn_b2d` | `tap_bridge` | driver | frames from Linux to Radmin |
 | `/tmp/rvpn_d2b_high`, `/tmp/rvpn_d2b_low` | driver | `tap_bridge` | frames from Radmin, by priority |
-| `/tmp/radmin_netsh_cmd` | `netsh.exe` stand-in | launcher | address changes, as shell text |
+| `/tmp/radmin_netsh_cmd` | `netsh.exe` stand-in | host | address changes, as shell text |
 
 The names are compiled into the components. `radmin_netsh_cmd` holds exactly four
 shapes: add an IPv4 address and bring the link up, bring it up, add an IPv6 /128,
-and flush all addresses.
+and flush all addresses. The host parses those and refuses the rest.
 
 LAN discovery relies on the TAP having multicast and allmulticast on, reverse-path
-filtering off, membership in 224.0.2.60 and a /32 route to it (Minecraft).
+filtering off, and a /32 route to 224.0.2.60 (Minecraft).
 Broadcast and general multicast stay on the default route.

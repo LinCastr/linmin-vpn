@@ -21,7 +21,7 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 - **Native Interface & Tray:** Small, responsive desktop window powered by Slint and a System Tray (StatusNotifierItem) icon — zero terminal windows.
 - **Direct Service IPC:** Communicates directly with the background Radmin control service via an internal named-pipe relay. Create, join, approve members, and manage networks without ever opening the Wine window.
 - **Passwordless After Setup:** A tiny, restricted root helper allowed via Polkit configures only the `radminvpn0` interface. No repeated sudo prompts every time you turn on the VPN.
-- **Automated Runtime Setup:** Automatically downloads and verifies the runtime AppImage if not already installed.
+- **Automated Runtime Setup:** Downloads, verifies and unpacks a pinned runtime on first use. No FUSE, no system Wine, no Python.
 - **Dynamic Theming:** Seamless support for desktop color schemes (including optional [wallust](https://github.com/huacnlee/wallust) integration).
 - **Multilingual:** Full support for English and Brazilian Portuguese (pt-BR).
 
@@ -30,8 +30,8 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 ## Prerequisites
 
 - **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch)
-- **FUSE:** `fusermount3` or `fusermount` (package `fuse3` or `fuse`), to mount the runtime AppImage.
-- **python3**, plus **wl-clipboard** (Wayland) or **xclip** (X11) for copying addresses. Wine is bundled.
+- **bubblewrap** (`bwrap`), recommended: isolates Wine from your files.
+- **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses. Wine is bundled.
 - **Polkit Agent:** A graphical Polkit agent (standard on KDE, GNOME, XFCE, or daemons like `polkit-kde-authentication-agent-1` on window managers like Hyprland/Sway).
 - **Tray:** stock GNOME has none (install the AppIndicator extension); without it, closing the window quits and turns the VPN off.
 - **Firewall:** if friends cannot reach a game you host, allow the VPN interface, e.g. `sudo ufw allow in on radminvpn0` or `sudo firewall-cmd --zone=trusted --change-interface=radminvpn0`. This trusts everyone in your networks.

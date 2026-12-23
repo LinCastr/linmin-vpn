@@ -1,18 +1,19 @@
 //! Native client for the Radmin service pipe, over the `rvrelay.exe` bridge.
 //!
 //! Wine owns the named pipe, so a Linux process cannot open it directly. The
-//! app spawns `rvrelay.exe` inside the service's own Wine prefix with its
-//! stdin/stdout wired here; the relay bridges raw bytes to the pipe. This client
-//! frames commands out, reassembles event frames in, and folds them into a
-//! shared [`State`].
+//! host runs one `rvrelay.exe` in the service's own Wine prefix for every
+//! connection to its Unix socket; the relay bridges raw bytes to the pipe. This
+//! client frames commands out, reassembles event frames in, and folds them into
+//! a shared [`State`].
 //!
 //! The real GUI window must not run at the same time: the service allows one GUI
 //! client on the pipe.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::os::unix::process::CommandExt;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -21,10 +22,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use crate::launcher;
 use crate::msg;
 use crate::proto::{decode_body, encode_frame, Attr, FrameReader, Value};
-use crate::runtime;
 use crate::state::State;
 
 const TAG_REQ_ID: u16 = 0x034a;
@@ -63,8 +62,8 @@ type PendingReplies = Arc<Mutex<HashMap<u32, mpsc::Sender<u32>>>>;
 /// A live connection to the service through the relay. Dropping it stops the
 /// relay and the reader/heartbeat threads.
 pub struct Client {
-    child: Child,
-    stdin: Mutex<ChildStdin>,
+    socket: UnixStream,
+    writer: Mutex<UnixStream>,
     state: Arc<Mutex<State>>,
     pending: PendingReplies,
     next_id: AtomicU32,
@@ -73,46 +72,34 @@ pub struct Client {
 }
 
 impl Client {
-    /// Spawns the relay in the service's Wine prefix and starts pumping frames.
-    pub fn connect() -> Result<Client> {
-        let env = launcher::wine_env()?;
-        let mut child = Command::new(&env.wine)
-            .arg(runtime::ensure_relay()?)
-            .current_dir(&env.radmin_dir)
-            .env_clear()
-            .envs(env.vars.iter().map(|(k, v)| (k, v)))
-            .env("WINEDEBUG", "-all")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .context("wine rvrelay.exe")?;
-
-        let stdin = child.stdin.take().context("relay stdin")?;
-        let stdout = child.stdout.take().context("relay stdout")?;
+    /// Connects through the host's relay socket and starts pumping frames.
+    pub fn connect(relay: &Path) -> Result<Client> {
+        let socket = UnixStream::connect(relay).context("relay socket")?;
+        // A stuck relay fails the command instead of freezing its caller.
+        socket.set_write_timeout(Some(COMMAND_TIMEOUT))?;
+        let reader = socket.try_clone()?;
+        let writer = Mutex::new(socket.try_clone()?);
         let state = Arc::new(Mutex::new(State::default()));
         let pending: PendingReplies = Arc::new(Mutex::new(HashMap::new()));
         let alive = Arc::new(AtomicBool::new(true));
 
-        // Reader: relay stdout -> frames -> pending replies & state.
+        // Reader: relay -> frames -> pending replies & state.
         {
             let state = Arc::clone(&state);
             let pending = Arc::clone(&pending);
             let alive = Arc::clone(&alive);
-            thread::spawn(move || read_loop(stdout, state, pending, alive));
+            thread::spawn(move || read_loop(reader, state, pending, alive));
         }
 
-        let client = Client {
-            child,
-            stdin: Mutex::new(stdin),
+        Ok(Client {
+            socket,
+            writer,
             state,
             pending,
             next_id: AtomicU32::new(1),
             alive,
             born: Instant::now(),
-        };
-        Ok(client)
+        })
     }
 
     /// Snapshot of the current state for the UI to render.
@@ -138,7 +125,7 @@ impl Client {
 
     fn send(&self, attrs: &[Attr]) -> CommandResult {
         let frame = encode_frame(attrs);
-        let mut w = self.stdin.lock().unwrap();
+        let mut w = self.writer.lock().unwrap();
         w.write_all(&frame).and_then(|()| w.flush()).map_err(CommandError::Io)
     }
 
@@ -247,14 +234,8 @@ impl Client {
 impl Drop for Client {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Relaxed);
-        // Closing stdin makes the relay's input pump exit; then kill the child
-        // so Wine does not leave a lingering process.
-        // Reap off-thread: Drop runs on the UI thread on every resync.
-        let _ = self.child.kill();
-        let pid = self.child.id() as i32;
-        thread::spawn(move || unsafe {
-            libc::waitpid(pid, std::ptr::null_mut(), 0);
-        });
+        // The host ends this connection's relay when the socket closes.
+        let _ = self.socket.shutdown(Shutdown::Both);
     }
 }
 
@@ -274,10 +255,10 @@ fn parse_reply(attrs: &[Attr]) -> Option<(u32, u32)> {
     Some((req_id?, result?))
 }
 
-/// Reads relay stdout until it closes, dispatching command replies and folding
+/// Reads the relay until it closes, dispatching command replies and folding
 /// events into the state.
 fn read_loop(
-    mut stdout: impl Read,
+    mut relay: impl Read,
     state: Arc<Mutex<State>>,
     pending: PendingReplies,
     alive: Arc<AtomicBool>,
@@ -285,7 +266,7 @@ fn read_loop(
     let mut reader = FrameReader::new();
     let mut buf = [0u8; 4096];
     loop {
-        let n = match stdout.read(&mut buf) {
+        let n = match relay.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };

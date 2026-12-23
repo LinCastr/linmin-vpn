@@ -2342,6 +2342,7 @@ dependencies = [
  "anyhow",
  "libc",
  "linmin-ipc",
+ "serde",
  "serde_json",
  "sha2",
  "ureq",

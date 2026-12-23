@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use linmin_ipc::{self as ipc, Display, Fault, FaultCode, Phase, Request, Response, Snapshot};
+use linmin_ipc::{self as ipc, Display, Fault, FaultCode, Phase, Request, Response, Snapshot, Step};
 
 use crate::tr;
 
@@ -111,6 +111,29 @@ pub fn describe(f: &Fault) -> String {
             "Esta versão do Radmin não é compatível: {m}"
         ),
         FaultCode::BadRequest | FaultCode::Internal => m.clone(),
+    }
+}
+
+/// What the user reads while the VPN starts.
+pub fn describe_step(step: Step) -> String {
+    match step {
+        Step::CheckingRuntime => tr!("Checking the Radmin files…", "Conferindo os arquivos do Radmin…"),
+        Step::CreatingPrefix => tr!(
+            "First run: creating the Wine prefix…",
+            "Primeira vez: criando o prefixo do Wine…"
+        ),
+        Step::InstallingRadmin => {
+            tr!("First run: installing Radmin VPN…", "Primeira vez: instalando o Radmin VPN…")
+        }
+        Step::PreparingPrefix => tr!("Preparing Wine…", "Preparando o Wine…"),
+        Step::CreatingInterface => {
+            tr!("Creating the network interface…", "Criando a interface de rede…")
+        }
+        Step::ConfiguringAdapter => tr!("Configuring the adapter…", "Configurando o adaptador…"),
+        Step::StartingService => tr!("Starting the Radmin service…", "Iniciando o serviço do Radmin…"),
+        Step::Connecting => {
+            tr!("Connecting to the Radmin servers…", "Conectando aos servidores do Radmin…")
+        }
     }
 }
 

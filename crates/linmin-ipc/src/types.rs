@@ -126,11 +126,27 @@ impl std::error::Error for Fault {}
 pub enum Phase {
     #[default]
     Off,
-    /// The text is the current step.
-    Starting(String),
+    Starting(Step),
     On,
     Stopping,
     Failed(Fault),
+}
+
+/// Where a start is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    CheckingRuntime,
+    /// First run only.
+    CreatingPrefix,
+    /// First run only.
+    InstallingRadmin,
+    PreparingPrefix,
+    CreatingInterface,
+    ConfiguringAdapter,
+    StartingService,
+    /// The service is up and talks to the Radmin servers.
+    Connecting,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
