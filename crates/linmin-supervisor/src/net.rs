@@ -64,6 +64,11 @@ impl Net {
         self.call("OpenPorts", &(ports,)).map(|_| ()).map_err(firewall_fault)
     }
 
+    /// Keeps peers away from these ports, in place of earlier ones.
+    pub fn block_ports(&self, ports: &[u16]) -> Result {
+        self.call("BlockPorts", &(ports,)).map(|_| ()).map_err(firewall_fault)
+    }
+
     /// Sets one option of the interface.
     pub fn tune(&self, option: &str, value: Value<'_>) -> Result {
         self.call("SetTuning", &(HashMap::from([(option, value)]),)).map(|_| ())

@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSoc
 use std::os::fd::FromRawFd;
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{Nat, Ping};
+use linmin_ipc::{Nat, Ping, jitter};
 
 /// IPv4 header (20) and ICMP header (8).
 const OVERHEAD: u32 = 28;
@@ -66,20 +66,25 @@ impl Pinger {
         }
     }
 
+    /// One ordinary ping, in milliseconds.
+    pub fn ping(&mut self) -> Option<f32> {
+        self.echo(OVERHEAD + 56, Duration::from_secs(1)).map(|t| t.as_secs_f32() * 1000.0)
+    }
+
     pub fn measure(&mut self) -> Option<Ping> {
-        let mut times = Vec::new();
+        let mut times: Vec<f32> = Vec::new();
         for i in 0..PINGS {
             // Silence at the start is silence: do not make the user wait for it.
             if i == 3 && times.is_empty() {
                 return None;
             }
-            times.extend(self.echo(OVERHEAD + 56, Duration::from_secs(1)));
+            times.extend(self.ping());
             std::thread::sleep(Duration::from_millis(50));
         }
-        let total: Duration = times.iter().sum();
         Some(Ping {
-            average_ms: total.as_secs_f32() * 1000.0 / times.len() as f32,
+            average_ms: times.iter().sum::<f32>() / times.len() as f32,
             loss_percent: (100 * (PINGS as usize - times.len()) / PINGS as usize) as u8,
+            jitter_ms: jitter(&times),
         })
     }
 

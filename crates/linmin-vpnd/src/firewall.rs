@@ -10,6 +10,10 @@
 //! A packet has to be accepted by every input chain on the machine, so each one
 //! gets the rules. Chains that belong to iptables are changed with iptables,
 //! because its tools refuse tables with rules they did not write.
+//!
+//! The ports the user wants closed to peers work the other way around: one chain
+//! that drops a packet is enough, whatever the others say. They get a table of our
+//! own, so they also stay closed where there is no other firewall.
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -127,6 +131,20 @@ fn close_ports(bus: &zbus::blocking::Connection, opened: &mut Opened) {
     }
 }
 
+/// Keeps peers away from these ports, instead of the ones from an earlier call.
+pub fn block(ports: &[u16]) -> Result<()> {
+    if exists("nft") {
+        return nft::block(ports);
+    }
+    if exists("iptables") {
+        return iptables::block(ports);
+    }
+    if ports.is_empty() {
+        return Ok(());
+    }
+    bail!("neither `nft` nor `iptables` is installed")
+}
+
 /// Undoes all that [`open`] and [`open_ports`] did for a session.
 pub fn end(bus: &zbus::blocking::Connection, mut opened: Opened) {
     close_ports(bus, &mut opened);
@@ -161,6 +179,13 @@ pub fn close_local() {
     remove(PORT_COMMENT);
 }
 
+/// Opens the ports that [`block`] closed, also those of a crashed session.
+pub fn unblock() {
+    if let Err(e) = block(&[]) {
+        eprintln!("linmin-vpnd: {e:#}");
+    }
+}
+
 fn remove(comment: &str) {
     if exists("iptables") {
         iptables::remove(comment);
@@ -174,6 +199,24 @@ fn remove(comment: &str) {
 
 mod nft {
     use super::*;
+
+    /// Holds the blocked ports and nothing else.
+    const TABLE: &str = "linmin_vpn";
+
+    /// In one transaction, so there is no moment with the ports open.
+    pub fn block(ports: &[u16]) -> Result<()> {
+        // Deleting what is not there is an error; adding what is there is not.
+        let mut script = format!("add table inet {TABLE}; delete table inet {TABLE};");
+        if !ports.is_empty() {
+            let ports = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+            script += &format!(
+                " add table inet {TABLE}; \
+                 add chain inet {TABLE} input {{ type filter hook input priority -10; policy accept; }}; \
+                 add rule inet {TABLE} input iifname {DEV} meta l4proto {{ tcp, udp }} th dport {{ {ports} }} drop"
+            );
+        }
+        run("nft", &[&script])
+    }
 
     /// Input filter chains that are not managed by iptables or firewalld.
     pub fn input_chains() -> Result<Vec<Chain>> {
@@ -196,7 +239,7 @@ mod nft {
                 })
             })
             .filter(|c| matches!(c.family.as_str(), "ip" | "inet"))
-            .filter(|c| c.table != "firewalld" && !iptables_owns(c))
+            .filter(|c| c.table != "firewalld" && c.table != TABLE && !iptables_owns(c))
             // They become words of a command: plain identifiers only.
             .filter(|c| [&c.table, &c.name].iter().all(|n| plain(n)))
             .collect()
@@ -283,6 +326,24 @@ mod iptables {
 
     pub fn open_port(dev: &str, port: &Port) -> Result<()> {
         insert(&["-i", dev, "-p", port.protocol, "--dport", &port.number], PORT_COMMENT)
+    }
+
+    /// In the `mangle` table, which comes before every rule in `INPUT`.
+    pub fn block(ports: &[u16]) -> Result<()> {
+        for tool in ["iptables", "ip6tables"].into_iter().filter(|t| exists(t)) {
+            let known = output(tool, &["-w", "5", "-t", "mangle", "-S", "INPUT"]).unwrap_or_default();
+            let old = ours(&known, COMMENT);
+            for port in ports.iter().map(u16::to_string) {
+                for protocol in ["tcp", "udp"] {
+                    let rule = ["-i", DEV, "-p", protocol, "--dport", &port, "-m", "comment", "--comment", COMMENT, "-j", "DROP"];
+                    run(tool, &[&["-w", "5", "-t", "mangle", "-I", "INPUT"], &rule[..]].concat())?;
+                }
+            }
+            for rule in old {
+                run(tool, &[&["-w", "5", "-t", "mangle", "-D"], &rule[1..]].concat())?;
+            }
+        }
+        Ok(())
     }
 
     pub fn remove(comment: &str) {
@@ -385,6 +446,7 @@ mod tests {
             { "chain": { "family": "inet", "table": "filter", "name": "forward", "type": "filter", "hook": "forward" } },
             { "chain": { "family": "inet", "table": "firewalld", "name": "filter_INPUT", "type": "filter", "hook": "input" } },
             { "chain": { "family": "ip6", "table": "filter", "name": "INPUT", "type": "filter", "hook": "input" } },
+            { "chain": { "family": "inet", "table": "linmin_vpn", "name": "input", "type": "filter", "hook": "input" } },
             { "chain": { "family": "inet", "table": "odd name", "name": "input", "type": "filter", "hook": "input" } },
             { "chain": { "family": "inet", "table": "t", "name": "helper" } },
         ]});

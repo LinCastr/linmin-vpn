@@ -172,7 +172,8 @@ fn from_nothing_to_teardown_and_back() {
     assert!(matches!(snap.runtime, Runtime::Ready { .. }));
     assert_eq!(snap.notices, [], "this test needs bubblewrap");
 
-    assert_eq!(s.call(&Request::Start(Options::default())), Response::Done);
+    let options = Options { blocked_ports: vec![8080], ..Options::default() };
+    assert_eq!(s.call(&Request::Start(options)), Response::Done);
     s.wait_service(300);
     let prefix = s.dir.join("data/radmin-vpn-linux/wineprefix");
     assert!(prefix.join("drive_c/Program Files (x86)/Radmin VPN/RvControlSvc.exe").is_file());
@@ -202,6 +203,17 @@ fn from_nothing_to_teardown_and_back() {
     let Extra::Failed(f) = s.snapshot().port_mapping else { panic!("a router?") };
     assert_eq!(f.code, FaultCode::NoOpenPort, "{f}");
 
+    s.wait("the blocked port", 10, || s.snapshot().blocked == Extra::Active("8080".into()));
+    // Allowed everywhere by systemd, but not in a new namespace. The kernel answers
+    // for our own address.
+    s.inside("echo 0 0 >/proc/sys/net/ipv4/ping_group_range && ip link set lo up");
+    let ping = s.call(&Request::Ping { ip: "26.1.2.3".parse().unwrap() });
+    assert!(matches!(ping, Response::Ping(Some(ms)) if ms < 100.0), "{ping:?}");
+    let refused = s.call(&Request::ResetRadmin { keep_identity: true });
+    assert!(matches!(refused, Response::Error(_)), "not while it is on");
+    let Response::Logs(logs) = s.call(&Request::Logs) else { panic!("no logs") };
+    assert!(logs[0].text.contains("Connecting") && logs[1].text.contains("Registered as 7/26.1.2.3"));
+
     // The health check: all well here, except for having no internet.
     let start = Instant::now();
     let health = |req: &Request| match s.call(req) {
@@ -214,11 +226,12 @@ fn from_nothing_to_teardown_and_back() {
         Finding::Interface { up: true, mtu: 1500 },
         Finding::Address(Some("26.1.2.3".parse().unwrap())),
         Finding::RadminService { answers: true },
-            Finding::Isolation { active: true },
+        Finding::Isolation { active: true },
         Finding::Route { elsewhere: None },
         Finding::Firewall(Extra::Active("no firewall".into())),
         Finding::PortMapping(Extra::Failed(f)),
         Finding::Nat(Nat::Unknown),
+        Finding::Blocked(Extra::Active("8080".into())),
     ];
     assert_eq!(found.findings, expected);
 
@@ -236,6 +249,51 @@ fn from_nothing_to_teardown_and_back() {
     s.wait_service(60);
     assert_eq!(std::fs::read(prefix.join("radmin_mac")).unwrap(), mac);
     s.stop();
+    reset_and_back(&s, &prefix, &mac);
+}
+
+/// A new installation that is the same machine to Radmin, and the old one again.
+fn reset_and_back(s: &Session, prefix: &Path, mac: &[u8]) {
+    let hive = prefix.join("system.reg");
+    // What the servers would have given it, in the sizes they use: the service
+    // must take them for a registration it made itself.
+    let password = "\"ServerPassword\"=hex:0a,0b,0c,0d,0e,0f,10,11,12,13,14,15,16,17,18,19,1a,1b,1c,1d";
+    let values = [
+        "\"Alias\"=\"RESET-TEST\"",
+        "\"IPv4\"=dword:1a010203",
+        "\"IPv6\"=hex:fd,fd,00,00,00,00,00,00,00,00,00,00,1a,01,02,03",
+        "\"RID\"=hex(b):07,00,00,00,00,00,00,00",
+    ];
+    let key = r"[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0";
+    let given = format!("\n{key}] 1\n{}\n\n{key}\\\\Registration] 1\n{password}\n", values.join("\n"));
+    std::fs::OpenOptions::new().append(true).open(&hive).unwrap().write_all(given.as_bytes()).unwrap();
+    let text = std::fs::read_to_string(&hive).unwrap();
+    let machine = text.lines().find(|l| l.starts_with("\"MachineGuid\"=")).expect("a machine id").to_string();
+    std::fs::write(prefix.join("old"), "").unwrap();
+    assert!(!s.snapshot().can_undo_reset);
+    assert_eq!(s.call(&Request::ResetRadmin { keep_identity: true }), Response::Done);
+    assert!(s.snapshot().can_undo_reset);
+    assert!(!hive.exists());
+
+    assert_eq!(s.call(&Request::Start(Options::default())), Response::Done);
+    s.wait_service(300);
+    s.wait("the relay after a reset", 60, || s.relay_answers());
+    s.stop();
+    let Response::Logs(logs) = s.call(&Request::Logs) else { panic!("no logs") };
+    assert!(logs[1].text.contains("RID: 7") && logs[1].text.contains("IP: 26.1.2.3"), "{}", logs[1].text);
+    // Wine has read the registry and written it anew by now.
+    let new = std::fs::read_to_string(&hive).unwrap().replace("\\\n  ", "");
+    for kept in values.into_iter().chain([password, &machine]) {
+        let found: Vec<_> = new.lines().filter(|l| l.starts_with(&kept[..5])).collect();
+        assert_eq!(new.matches(kept).count(), 1, "{kept}: {found:?}");
+    }
+    assert_eq!(std::fs::read(prefix.join("radmin_mac")).unwrap(), mac);
+    assert!(!prefix.join("old").exists() && !prefix.join("radmin_identity").exists());
+
+    assert_eq!(s.call(&Request::UndoReset), Response::Done);
+    assert!(prefix.join("old").exists());
+    let snapshot = s.snapshot();
+    assert!(!snapshot.can_undo_reset && matches!(snapshot.runtime, Runtime::Ready { .. }));
 }
 
 /// No network at all must end in an explanation, not in a hang. Without a

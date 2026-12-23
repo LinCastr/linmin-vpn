@@ -17,12 +17,14 @@ report here.
 | Radmin's service and Wine | the VPN's traffic, the Wine prefix, the internet | your files, D-Bus, root |
 | `linmin-supervisor` | everything your user can do | root |
 | `linmin-vpnd` | `CAP_NET_ADMIN`, `CAP_NET_RAW`, `/dev/net/tun` | your files, the internet, other devices |
-| Members of your networks | pings and ports 1024–65535 on `radminvpn0` | ports below 1024 (SSH, file sharing, printing) |
+| Members of your networks | pings and ports 1024–65535 on `radminvpn0` | ports below 1024 (SSH, file sharing, printing), if your system has a firewall; the ports you block |
 
 **The people in your networks are the main exposure.** With the firewall switch on,
 any program of yours listening on all addresses on a high port can be reached by
-them, as in a LAN. Join networks of people you know, or turn the switch off under
-Settings → Network when you do not host.
+them, as in a LAN. **Without a firewall on your system, so can the ones below 1024.**
+The connection check lists what friends can reach, and "Ports closed to friends" under
+Settings → Network closes what is not for them, with or without a firewall. Join
+networks of people you know, or turn the switch off when you do not host.
 
 **"Send LAN searches to the VPN" tells them more.** While it is on, broadcasts of the
 programs on this computer also reach every member of your networks. Common services at
@@ -51,6 +53,9 @@ the service cannot tell whose they are.
 | `stun.cloudflare.com`, `stun.l.google.com` | only when you run the connection check | an empty STUN request |
 
 There is no telemetry. A copy installed by a package manager does not check for updates.
+
+A report for bug reports stays on your computer until you send it. It leaves out names
+and addresses, but read it first.
 
 Network passwords go straight to Radmin's service. They are not stored or logged by us.
 
