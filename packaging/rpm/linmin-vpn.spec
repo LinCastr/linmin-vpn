@@ -1,7 +1,7 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        0.3.7
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later
@@ -79,6 +79,12 @@ rm -r %{buildroot}%{_datadir}/licenses
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.4.0-1
+- Connect again after sleep, another network or a crash of Radmin's service
+- Block a person; notifications; networks from the terminal
+- Update this package from the app
+- Spanish and Russian; keyboard and screen readers
+
 * Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.3.7-1
 - Newer runtime that no longer drops packets sent in bursts
 

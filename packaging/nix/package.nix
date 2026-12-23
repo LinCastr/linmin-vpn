@@ -34,7 +34,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "linmin-vpn";
-  version = "0.3.7";
+  version = "0.4.0";
   src = lib.cleanSource ../..;
   cargoLock.lockFile = ../../Cargo.lock;
 
