@@ -76,6 +76,10 @@ fn status(bus: &Connection) -> HashMap<String, OwnedValue> {
     call(bus, "Status", &()).unwrap().body().deserialize().unwrap()
 }
 
+fn exists(program: &str) -> bool {
+    Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
 fn has_link() -> bool {
     PathBuf::from("/sys/class/net/radminvpn0").exists()
 }
@@ -233,6 +237,54 @@ fn searches(app: &Connection) {
 }
 
 /// A UDP socket on a port that others use as well.
+/// Ports that stay closed to friends, with the firewall open and with none.
+fn blocked_ports(app: &Connection) {
+    let mut tap = Tap::attach();
+    let ours: Ipv4Addr = "26.1.2.3".parse().unwrap();
+    let servers = [27100u16, 27101].map(|port| {
+        let socket = UdpSocket::bind(("0.0.0.0", port)).unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        (port, socket)
+    });
+    let block = |ports: &[u16]| call(app, "BlockPorts", &(ports.to_vec(),));
+    let mut reached = || {
+        servers.each_ref().map(|(port, socket)| {
+            tap.arrives(ours, *port, b"hello");
+            socket.recv(&mut [0; 16]).is_ok()
+        })
+    };
+    call(app, "SetFirewall", &(true,)).unwrap();
+    // The interface takes a moment after something attaches.
+    (0..50).find(|_| reached() == [true, true]).expect("packets arrive");
+    block(&[27100, 8080]).unwrap();
+    assert_eq!(reached(), [false, true]);
+    // Opening the firewall again does not open them.
+    call(app, "SetFirewall", &(true,)).unwrap();
+    assert_eq!(reached(), [false, true]);
+    block(&[27101]).unwrap();
+    assert_eq!(reached(), [true, false]);
+    assert_eq!(status(app)["blocked_ports"], OwnedValue::from(1u32));
+    // Not a request to close nothing.
+    assert!(block(&[0]).is_err());
+    assert!(block(&[1; 65]).is_err());
+    assert_eq!(reached(), [true, false]);
+    block(&[]).unwrap();
+    assert_eq!(reached(), [true, true]);
+    // A system with iptables only.
+    if exists("iptables") {
+        let nft = sh("readlink -f \"$(command -v nft)\"");
+        sh(&format!("mount --bind /dev/null {nft}"));
+        block(&[27100]).unwrap();
+        assert_eq!(reached(), [false, true]);
+        block(&[27101]).unwrap();
+        assert_eq!(reached(), [true, false]);
+        block(&[]).unwrap();
+        assert_eq!(reached(), [true, true]);
+        sh(&format!("umount {nft}"));
+    }
+    call(app, "SetFirewall", &(false,)).unwrap();
+}
+
 fn reusing(ip: Ipv4Addr, port: u16) -> UdpSocket {
     unsafe {
         let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
@@ -314,7 +366,7 @@ fn inside() {
     let rules = || {
         let filter = if iptables { sh("iptables -S INPUT") } else { String::new() };
         // Handles differ from run to run; the rules are what matters.
-        (sh("nft list table inet filter"), filter)
+        (sh("nft list ruleset inet"), filter)
     };
     let untouched = rules();
 
@@ -398,6 +450,10 @@ fn inside() {
     assert_eq!(rules(), untouched);
     assert!(call(&app, "OpenPorts", &(vec![("tcp", 50000u16)],)).unwrap_err().contains("not open"));
 
+    blocked_ports(&app);
+    assert!(call(&other, "BlockPorts", &(vec![8080u16],)).unwrap_err().contains("AccessDenied"));
+    assert_eq!(rules(), untouched);
+
     // Tuning.
     let tune = |key: &'static str, value: Value<'static>| call(&app, "SetTuning", &(HashMap::from([(key, value)]),));
     tune("mtu", 1380u32.into()).unwrap();
@@ -431,6 +487,8 @@ fn inside() {
     let crashing = connect();
     call(&crashing, "OpenSession", &(MAC,)).unwrap();
     call(&crashing, "SetFirewall", &(true,)).unwrap();
+    call(&crashing, "BlockPorts", &(vec![8080u16],)).unwrap();
+    assert!(rules().0.contains("linmin_vpn"));
     crashing.close().unwrap();
     wait("the cleanup after a crash", || !has_link());
     assert_eq!(rules(), untouched);
@@ -438,6 +496,7 @@ fn inside() {
     // The daemon crashes, and the next one cleans up.
     call(&app, "OpenSession", &(MAC,)).unwrap();
     call(&app, "SetFirewall", &(true,)).unwrap();
+    call(&app, "BlockPorts", &(vec![8080u16],)).unwrap();
     drop(daemon);
     assert!(has_link());
     assert_ne!(rules(), untouched);

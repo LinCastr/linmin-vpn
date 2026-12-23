@@ -4,25 +4,27 @@ Answers to paste, notes for ProtonDB, and drafts for posts.
 
 ## Troubleshooting
 
-Start with `linmin-vpn check`, or System → Check connection. It names most problems.
-**Its output has your friends' names and 26.x addresses: remove them before posting.**
+Start with System → Check connection. It names most problems, and "Fix" does what can
+be done. To ask others, use "Save report" there: it has the check and the logs, without
+names and addresses. Read it before you post it. **The output of `linmin-vpn check` does
+have your friends' names and addresses.**
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Friends see you, but not your game | firewall, or the game listens elsewhere | Settings → Network → "Open the firewall for games". Then have them join by your 26.x address |
 | "Friends cannot reach" names your game in the check | it listens on `127.0.0.1` or on the home network's address only | set its server address to `0.0.0.0`, or leave it empty |
 | The game does not show up in the LAN list | it announces itself by broadcast on another interface | Settings → Network → "Send LAN searches to the VPN", or join by address |
-| Joining works, then freezes when loading | large packets get lost on the way | "Fix for now" in the connection check lowers the MTU |
+| Joining works, then freezes when loading | large packets get lost on the way | "Fix" in the connection check lowers the MTU |
 | High ping, "through Radmin's servers" | both routers block direct connections | turn on UPnP in one of the two routers |
-| Another VPN is on and nothing connects | its routes come first | "Fix for now", or turn the other VPN off |
+| Another VPN is on and nothing connects | its routes come first | "Fix", or turn the other VPN off |
 | Stuck on connecting, then a message about the Radmin servers | no way to Famatech's servers | try another network; check whether Radmin works for others today |
 | Asks for a password on every start | the network service is missing, or no Polkit agent runs | `linmin-vpn install-service`; on Hyprland or Sway start a Polkit agent |
 | "Wine is running without isolation" | bubblewrap missing or user namespaces forbidden | install `bubblewrap`. The VPN works meanwhile |
+| It used to work and nothing above helps | the Wine side is broken | Settings → "Reset Radmin". It keeps your name and networks, and you can go back |
+| "Friends can reach" lists something private | it listens on all addresses | Settings → Network → "Ports closed to friends" |
 | No tray icon | the desktop has no tray (stock GNOME) | open the app again to get the window |
 
-Logs: Settings → Session log. A useful report has the distribution, the version from
-`linmin-vpn --version`, what the check says, and the log, all without names, addresses
-and passwords.
+From a terminal, `linmin-vpn report > report.txt` writes the same report.
 
 ## ProtonDB notes
 

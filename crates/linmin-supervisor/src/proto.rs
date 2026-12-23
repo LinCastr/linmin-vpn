@@ -298,13 +298,13 @@ mod tests {
     fn roundtrip_container_and_string() {
         let attrs = vec![Attr::container(
             0x132b,
-            vec![Attr::bool(0x0308, false), Attr::str(0x0306, "Volakia2")],
+            vec![Attr::bool(0x0308, false), Attr::str(0x0306, "Friends 2")],
         )];
         let body = encode_body(&attrs);
         let got = decode_body(&body).unwrap();
         assert_eq!(got, attrs);
         // The string round-trips without the wire terminator leaking in.
-        assert_eq!(child(&got[0], 0x0306), &Value::Str("Volakia2".into()));
+        assert_eq!(child(&got[0], 0x0306), &Value::Str("Friends 2".into()));
     }
 
     #[test]

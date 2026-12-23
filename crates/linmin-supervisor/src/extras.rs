@@ -19,10 +19,11 @@ use crate::upnp::{self, Mapping};
 const LOOK: Duration = Duration::from_secs(20);
 
 /// What the snapshot shows.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Report {
     pub firewall: Extra,
     pub port_mapping: Extra,
+    pub blocked: Extra,
     /// The router's outside address, once it mapped something.
     pub router: Option<IpAddr>,
 }
@@ -47,7 +48,7 @@ pub fn run(net: &Net, prefix: &Path, wanted: &Receiver<Options>, report: &Mutex<
         net,
         prefix,
         report,
-        now: Options { firewall: false, port_mapping: false, lan_broadcast: false },
+        now: Options { firewall: false, port_mapping: false, lan_broadcast: false, blocked_ports: Vec::new() },
         ports: Vec::new(),
         since: Instant::now(),
         firewall: None,
@@ -66,7 +67,11 @@ pub fn run(net: &Net, prefix: &Path, wanted: &Receiver<Options>, report: &Mutex<
 
 impl Extras<'_> {
     fn change(&mut self, next: Options) {
-        let before = std::mem::replace(&mut self.now, next);
+        let before = std::mem::replace(&mut self.now, next.clone());
+        // Before the firewall opens.
+        if next.blocked_ports != before.blocked_ports {
+            self.block();
+        }
         if next.lan_broadcast != before.lan_broadcast
             && let Err(f) = self.net.tune("lan_broadcast", next.lan_broadcast.into())
         {
@@ -104,9 +109,23 @@ impl Extras<'_> {
         if changed || self.since.elapsed() > upnp::RENEW {
             self.ports = ports;
             self.open_ports();
+            // Reloading the system's firewall may have dropped them.
+            if !self.now.blocked_ports.is_empty() {
+                self.block();
+            }
             self.map();
             self.since = Instant::now();
         }
+    }
+
+    fn block(&self) {
+        let ports = &self.now.blocked_ports;
+        let state = match self.net.block_ports(ports) {
+            Ok(()) if ports.is_empty() => Extra::Off,
+            Ok(()) => Extra::Active(ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")),
+            Err(f) => failed(f),
+        };
+        self.report.lock().unwrap().blocked = state;
     }
 
     /// Radmin's own ports, in the firewall that is open.

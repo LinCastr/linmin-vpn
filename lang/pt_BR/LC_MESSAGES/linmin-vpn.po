@@ -291,5 +291,71 @@ msgstr "Verificando…"
 msgid "Check again"
 msgstr "Verificar de novo"
 
-msgid "Fix for now"
-msgstr "Corrigir por ora"
+msgid "Fix"
+msgstr "Corrigir"
+
+msgid "Save report"
+msgstr "Salvar relatório"
+
+msgid "40 s ago"
+msgstr "há 40 s"
+
+msgid "now"
+msgstr "agora"
+
+msgid "Lost"
+msgstr "Perdido"
+
+msgid "Ports closed to friends"
+msgstr "Portas fechadas para amigos"
+
+msgid "For servers that are not games, such as 8080. Works with any firewall."
+msgstr "Para servidores que não são jogos, como 8080. Vale com qualquer firewall."
+
+msgid "None"
+msgstr "Nenhuma"
+
+msgid "Reset Radmin"
+msgstr "Redefinir o Radmin"
+
+msgid "Installs it again, for when it stops working."
+msgstr "Instala de novo, para quando ele para de funcionar."
+
+msgid "Turn the VPN off first."
+msgstr "Desligue a VPN antes."
+
+msgid "Reset…"
+msgstr "Redefinir…"
+
+msgid "Previous Radmin installation"
+msgstr "Instalação anterior do Radmin"
+
+msgid "Kept from before the reset."
+msgstr "Guardada antes da redefinição."
+
+msgid "Restore…"
+msgstr "Restaurar…"
+
+msgid "Reset Radmin?"
+msgstr "Redefinir o Radmin?"
+
+msgid "Reset"
+msgstr "Redefinir"
+
+msgid "The next start installs it again and takes a little longer. The current installation is kept, so you can go back."
+msgstr "Ao ligar, ele é instalado de novo, o que demora um pouco mais. A instalação atual fica guardada, e dá para voltar."
+
+msgid "Keep my name and networks"
+msgstr "Manter meu nome e redes"
+
+msgid "Radmin will see a new computer: another address, and you have to join your networks again."
+msgstr "O Radmin verá um computador novo: outro endereço, e você terá que entrar nas redes de novo."
+
+msgid "Go back to the previous installation?"
+msgstr "Voltar para a instalação anterior?"
+
+msgid "Restore"
+msgstr "Restaurar"
+
+msgid "The current one is deleted. If it has another identity, the networks you joined with it are lost."
+msgstr "A atual é apagada. Se ela tiver outra identidade, as redes em que você entrou com ela se perdem."

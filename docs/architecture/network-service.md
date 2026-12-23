@@ -30,6 +30,7 @@ The bus starts it on the first call and it exits after a minute without work.
 | `AddAddress(s)`, `FlushAddresses()` | session owner | IPv4 in 26.0.0.0/8 or a private IPv6, nothing else |
 | `SetFirewall(b) → s` | `….firewall` | opens or closes the firewall, returns which one |
 | `OpenPorts(a(sq))` | session owner, firewall open | Radmin's own ports on the internet-facing interface |
+| `BlockPorts(aq)` | session owner | closes these TCP and UDP ports to the VPN, at most 64; an empty list opens them |
 | `SetTuning(a{sv})` | session owner | `mtu` (576–1500), `lan_broadcast`, `route_priority` |
 | `CloseSession()` | session owner | removes everything |
 | `Status() → a{sv}` | none | what is in place now |
@@ -75,14 +76,24 @@ from our 26.x address so that answers come back. The local network keeps its own
 | other nftables input chains | rules in each `filter` input chain | session end or reload |
 
 What opens is pings and TCP/UDP ports 1024–65535, only on `radminvpn0`, only from
-26.0.0.0/8. System services below 1024 (SSH, SMB, CUPS, RPC) stay closed to peers.
-Services on high ports do not: anything listening there on all addresses can be
-reached by members of the networks you join. The switch in the settings turns this
-off.
+26.0.0.0/8. System services below 1024 (SSH, SMB, CUPS, RPC) stay as closed as the
+system's firewall keeps them; **without a firewall nothing closes them**. Services on
+high ports do not: anything listening there on all addresses can be reached by members
+of the networks you join. The switch in the settings turns this off.
 
 Every rule carries the comment `linmin-vpn` or `linmin-vpn-port`; that is how they
 are found again. A firewall that cannot be changed is reported in the app and
 leaves the VPN running.
+
+## Blocked ports
+
+"Ports closed to friends" in the settings drops what arrives on `radminvpn0` for those
+ports, IPv4 and IPv6. The rules are in a table of our own, `inet linmin_vpn`, which runs
+before the others: in nftables a drop is final, so this works beside any firewall and
+without one. Where there is no `nft`, they go to `INPUT` of the `mangle` table.
+
+They are in place before the firewall opens and go away with the session. If they cannot
+be set, the VPN stays on and the app says so.
 
 ## Port mapping
 
@@ -102,6 +113,6 @@ No shell is involved. Where `/usr` is read-only the files go to `/usr/local/shar
 
 `cargo test -p linmin-vpnd` runs the real service on a private bus inside user,
 network and PID namespaces, with a stand-in for polkit: refusals, foreign callers,
-`iptables` and `nft` rules, LAN searches read as frames on the other side of the
+`iptables` and `nft` rules, blocked ports with real packets, LAN searches read as frames on the other side of the
 interface, client crash, service crash and termination. Not
 covered there: firewalld, polkit itself, and the systemd sandbox.

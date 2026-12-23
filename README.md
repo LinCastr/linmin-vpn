@@ -22,7 +22,8 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 - **The official service underneath:** Radmin's own Windows service runs under Wine, so your friends on Windows notice no difference. Create, join, approve and manage networks from the native window.
 - **Wine kept apart:** it runs in a bubblewrap sandbox with an empty home and no privileges.
 - **No password on every start:** a small network service does the few things that need root, and nothing else.
-- **Ready to host games:** opens the firewall for the VPN only, asks the router for a port over UPnP, and has a connection check that says what is wrong and fixes what it can.
+- **Ready to host games:** opens the firewall for the VPN only, asks the router for a port over UPnP, has a connection check that says what is wrong and fixes what it can, and closes the ports you choose to friends.
+- **Ways out of trouble:** a report for bug reports without names or addresses, and a reset of Radmin that can be undone.
 - **Nothing to prepare:** a pinned, verified runtime is downloaded on first use. No FUSE, no system Wine, no Python.
 - **Theming:** follows [wallust](https://github.com/huacnlee/wallust) colors when present.
 - **English and Brazilian Portuguese.**
@@ -67,7 +68,9 @@ linmin-vpn up             # Connect / turn on the VPN
 linmin-vpn down           # Disconnect / turn off the VPN
 linmin-vpn status         # Output JSON status with IP, phase, and peers
 linmin-vpn check          # Find out what keeps games from connecting
-linmin-vpn tune           # Fix what can be fixed, until the VPN turns off
+linmin-vpn tune           # Fix what can be fixed, and check again
+linmin-vpn report         # Print a report for bug reports, without names or addresses
+linmin-vpn reset-radmin   # Install Radmin again, keeping the identity (undo-reset goes back)
 linmin-vpn install-service  # Install the network service (remove-service undoes it)
 linmin-vpn --tray         # Start directly minimized in the tray
 ```

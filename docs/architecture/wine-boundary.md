@@ -4,7 +4,8 @@ What sits on the far side of the supervisor, and every contract that crosses it.
 Compiled from this repository and from the sources of the pinned runtime,
 [radmin-vpn-linux v1.1.0](https://github.com/baptisterajaut/radmin-vpn-linux/tree/v1.1.0)
 (GPL-3.0). `run.sh` and `lib.sh` at that tag are byte-identical to the ones inside
-the pinned AppImage. No Famatech binary was disassembled for this document.
+the pinned AppImage. Of Famatech's binaries, only the function of `RvControlSvc.exe`
+that loads the identity was disassembled, to find out why a reset lost it.
 
 ## Who talks to whom
 
@@ -65,8 +66,11 @@ in a 0700 directory and the peer's uid is checked as well.
 | `hello` | version check | supervisor version |
 | `snapshot` | none | phase, address, networks, runtime state, notices |
 | `start` (options), `stop` | turn the VPN on or off | at once; progress is in the snapshot |
-| `configure` (options) | firewall, port mapping and LAN broadcast, applied live | |
+| `configure` (options) | firewall, port mapping, LAN broadcast and blocked ports, applied live | |
 | `check_health`, `tune` | measure the connection; `tune` first applies the fixes | findings and one entry per peer ([health-check.md](health-check.md)) |
+| `ping` | one ping to a 26.x address | the time, or nothing |
+| `logs` | none | the ends of `session.log` and `service.log` |
+| `reset_radmin`, `undo_reset` | below; refused while the VPN is on | when done |
 | `clear_failure` | forget the last error | |
 | `install_runtime` | fetch and verify the pinned runtime | at once; progress is in the snapshot |
 | `create_network`, `join_network` | Radmin commands 2 and 3 | after the service replies (15 s limit) |
@@ -86,7 +90,8 @@ in a 0700 directory and the peer's uid is checked as well.
 
 - **Machine identity.** Radmin registers the prefix with Famatech on first start
   and keeps the resulting id in the prefix's registry. Deleting the prefix
-  deletes the identity. Nothing in this project reads or copies it.
+  deletes the identity. A reset copies it from the old prefix to the new one, unless
+  the user wants a new one. It never leaves the machine or enters a log or report.
 - **Network passwords.** They cross the pipe in the `030d` blob described in
   `docs/PROTOCOL.md`. They are never written to disk or logged.
 - **Local user.** Peer uid on the supervisor socket; polkit for root operations.
@@ -101,7 +106,9 @@ launcher uses, so an existing identity carries over. On every start:
 2. If `RvControlSvc.exe` is missing: `wineboot --init`, then the official
    installer with `/VERYSILENT /NORESTART`. Wine's `Graphics` is set to
    `x11,null`, because the installer needs to create a window and there may be no
-   display.
+   display. The installer has the service start with Windows, which is turned off
+   right away, offline: Wine would start it in the next session, before the adapter
+   is set up, and the service would clear the identity it found.
 3. Copy the runtime components: `rvpnnetmp.sys`, `adapter_hook.dll`,
    `rvpn_launcher.exe`, `drvinst.exe` (a stub), and both `netsh.exe`.
 4. Write the adapter's registry keys and set `RvControlSvc` to `Start=4`, or
@@ -112,6 +119,14 @@ launcher uses, so an existing identity carries over. On every start:
 7. Wait for `adapter ready` and `Registered as 26.…` in the UTF-16 `service.log`.
 
 Shutdown is `wineserver -k`, then the bridge, then the interface.
+
+A **reset** (`reset.rs`) renames the prefix to `wineprefix.before-reset` and the next
+start makes a new one. To keep the identity, these go along, put into the new registry
+before any Wine session: Radmin's `Alias`, `RID`, `IPv4` and `IPv6`, its `Registration`
+and `Networks` keys, Windows' `MachineGuid`, and the adapter's MAC. The other settings
+do not, since they may be what is wrong. One earlier prefix is kept; undoing the reset
+puts it back and deletes the new one. The test with Wine confirms that the service
+loads the identity. That Famatech's servers accept it has not been tried.
 
 How a start can fail, and what the front end gets: `prefix_failed`,
 `install_failed`, `network_failed`, `service_exited`, `unsupported_version` (1.x),
