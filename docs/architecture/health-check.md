@@ -19,6 +19,7 @@ typed facts; the front end words them (`src/health.rs`).
 | Firewall | what `linmin-vpnd` opened | opens it |
 | Router | the UPnP mapping | asks for one |
 | NAT | the same socket seen by two STUN servers, compared with what the router says | |
+| LAN searches | whether they go to the VPN; a note with a link that turns it on, only with friends online | |
 | Blocked ports | what `linmin-vpnd` closed, when the settings name any | turns the VPN off and on |
 | Friends can reach | programs that wait on all addresses or on ours, from `/proc`; a note, so that the user can block what is not for friends | |
 | Programs out of reach | the user's sockets that wait on `127.0.0.1` or on the local network's address only, from `/proc`; a note, since most do so on purpose | |

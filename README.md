@@ -34,7 +34,10 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 - **Ways out of trouble:** a report for bug reports without names or addresses, and a reset of Radmin that can be undone.
 - **Nothing to prepare:** a pinned, verified runtime is downloaded on first use. No FUSE, no system Wine, no Python.
 - **Theming:** follows [wallust](https://github.com/huacnlee/wallust) colors when present.
-- **English and Brazilian Portuguese.**
+- **Stays connected:** after sleep, another network or a crash of Radmin's service, it connects again by itself.
+- **Tells you who is there:** a notification when a friend comes online or asks to join while the window is closed, and a mark on friends reached through Radmin's servers instead of directly.
+- **Block a person:** nothing they send reaches your machine, in any network.
+- **English, Brazilian Portuguese, Spanish and Russian**, and it works with the keyboard alone and with screen readers.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how the parts fit; [SECURITY.md](SECURITY.md) says what each may do and what leaves your machine.
 
@@ -75,13 +78,22 @@ Linmin VPN can also be controlled headlessly or through scripts:
 linmin-vpn up             # Connect / turn on the VPN
 linmin-vpn down           # Disconnect / turn off the VPN
 linmin-vpn status         # Output JSON status with IP, phase, and peers
+linmin-vpn networks       # List the networks and who is in them
+linmin-vpn create NAME    # Create a network; asks for the password
+linmin-vpn join NAME      # Join a network; asks for the password
+linmin-vpn leave NAME     # Leave a network
+linmin-vpn block PERSON   # Let nothing of theirs in, by name or address (unblock undoes it)
 linmin-vpn check          # Find out what keeps games from connecting
 linmin-vpn tune           # Fix what can be fixed, and check again
 linmin-vpn report         # Print a report for bug reports, without names or addresses
 linmin-vpn reset-radmin   # Install Radmin again, keeping the identity (undo-reset goes back)
 linmin-vpn install-service  # Install the network service (remove-service undoes it)
 linmin-vpn --tray         # Start directly minimized in the tray
+linmin-vpn --help         # All commands
 ```
+
+`create` and `join` also read the password from standard input, for scripts. It is never
+an argument, since every user of the machine can see those.
 
 ---
 

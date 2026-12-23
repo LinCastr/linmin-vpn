@@ -45,6 +45,34 @@ Points that come up:
 
 Do not report a game as working because it should. Say what you tried.
 
+## Being listed
+
+### An issue for radmin-vpn-linux
+
+> **A native front end built on this project**
+>
+> Thank you for radmin-vpn-linux. We maintain Linmin VPN, a native window, tray icon and
+> command line that uses your runtime underneath, pinned by checksum and credited in the
+> README. It replaces the Wine window and the password on every start.
+>
+> Would you link it in your README for people who want a graphical interface? A line like
+> this would do:
+>
+> `[Linmin VPN](https://github.com/LinCastr/linmin-vpn): native Linux front end (GPL-3.0)`
+>
+> If you see something we should do differently with your work, tell us.
+
+### AlternativeTo and similar directories
+
+- **Name:** Linmin VPN
+- **License, price, platform:** GPL-3.0, free, Linux
+- **Alternative to:** Radmin VPN, LogMeIn Hamachi, ZeroTier
+- **Tags:** virtual LAN, LAN gaming, VPN client, Wine
+- **Description:** Native Linux client for Radmin VPN networks. Create and join the same
+  networks as friends on Windows, chat, and host games. It runs the official Radmin VPN
+  service, which is closed source, under Wine in a sandbox. A community project, not
+  affiliated with Famatech.
+
 ## Post drafts
 
 Read the rules of each community about own projects first, say that it is yours if it is,
@@ -58,8 +86,8 @@ and post once. Fill in what you tested; leave out what you did not.
 > Linux. It runs the official Radmin service under Wine in a sandbox and puts a native
 > window and tray icon on top. No terminal, no password on every start.
 >
-> New in 0.2: opens the firewall for the VPN only, asks the router for a port, and has a
-> check that says why a friend cannot reach your game.
+> It opens the firewall for the VPN only, asks the router for a port, connects again after
+> sleep, and has a check that says why a friend cannot reach your game.
 >
 > Good to know: Radmin itself is closed source and downloaded from its maker. The front
 > end is GPL-3.0. It builds on radmin-vpn-linux by baptisterajaut. Not affiliated with
