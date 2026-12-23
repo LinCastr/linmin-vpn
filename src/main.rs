@@ -6,6 +6,7 @@
 
 mod backend;
 mod i18n;
+mod notify;
 mod setup;
 mod theme;
 mod update;
@@ -218,6 +219,19 @@ fn phase_text(p: &Phase, ip: &str) -> String {
 fn quit_and_disconnect() {
     QUITTING.store(true, Ordering::Relaxed);
     std::thread::spawn(|| backend::send(&Request::Stop));
+}
+
+/// The window was closed and there is no tray icon to come back from. The
+/// supervisor keeps the VPN up on its own, so only this process ends, and the
+/// user is told how to get back: opening the app again finds the same session.
+fn leave_without_tray() {
+    if matches!(backend::latest().map(|s| s.phase), Some(Phase::On | Phase::Starting(_))) {
+        notify::send(&tr!(
+            "The VPN is still on. Open Linmin VPN again to see it or turn it off.",
+            "A VPN continua ligada. Abra o Linmin VPN de novo para ver ou desligar."
+        ));
+    }
+    let _ = slint::quit_event_loop();
 }
 
 fn peer_info(node: &linmin_ipc::Node) -> PeerInfo {
@@ -760,11 +774,10 @@ fn main() {
             .ok()
         })
         .flatten();
-    // Without a tray to come back from, closing the window has to quit.
     let has_tray = tray.is_some();
     ui.window().on_close_requested(move || {
         if !has_tray || !TRAY_ONLINE.load(Ordering::Relaxed) {
-            quit_and_disconnect();
+            leave_without_tray();
         }
         slint::CloseRequestResponse::HideWindow
     });
@@ -1300,8 +1313,8 @@ fn main() {
     }
 
     let cfg = setup::load();
-    // At login, give the session a moment (polkit agent, tray host) before
-    // connecting: installing or updating the helper needs the agent's dialog.
+    // At login, give the session a moment before connecting: the network may
+    // not be up yet, and a first authorization needs the desktop's dialog.
     let connect_timer = slint::Timer::default();
     if cfg.connect_on_login && !snapshot {
         let weak = ui.as_weak();

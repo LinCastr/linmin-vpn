@@ -6,6 +6,7 @@ graph itself is regenerated on demand and not committed.
 | Checkpoint | Files | Nodes | Edges | UI modules that touch Wine |
 |---|---|---|---|---|
 | v0.1.5, before the split | 25 | 548 | 1069 | `main`, `pipe`, `setup`, `vpn` |
+| after the managed runtime and tray cleanup | 48 | 911 | 1953 | none |
 
 Findings on v0.1.5 that shaped the split:
 
@@ -15,3 +16,16 @@ Findings on v0.1.5 that shaped the split:
 - The launcher's environment was recovered by scanning `/proc` for `run.sh`.
 - Three wrappers stood between the UI and an `ip` command: the AppImage's
   `AppRun`, `run.sh`, and a fake `sudo` that forwarded to `pkexec`.
+
+After the split, counting edges between directories:
+
+- `src/` (the front end) reaches `linmin-ipc` and nothing else of ours. The graph
+  lists two edges from it to the supervisor, both name collisions: zbus' `Value`
+  with `proto::Value`, and `update.rs` calling its own `download`. Cargo settles
+  it: the UI crate does not depend on the supervisor.
+- `linmin-ipc` has no edge to either side.
+- The host shares three things with the rest of the supervisor: the message types
+  in `host/proto.rs`, the prefix layout, and the interface's name and index.
+- `launcher.rs`, `data/sudo-shim`, the `/proc` scans and the polkit agent search
+  are gone. The compiler reports no unused code in any crate, with no `allow`
+  attributes to silence it.
