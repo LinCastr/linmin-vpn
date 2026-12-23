@@ -131,21 +131,24 @@ impl Daemon {
         }
         self.own(&header, |session| {
             if open {
+                // Opening starts by closing, so a failure leaves nothing open.
+                if let Some(old) = session.firewall.take() {
+                    firewall::end(&self.tools, old);
+                }
                 let opened = firewall::open(&self.tools)?;
                 let text = opened.describe();
                 session.firewall = Some(opened);
                 return Ok(text);
             }
-            if session.firewall.take().is_some() {
-                firewall::close(&self.tools);
+            if let Some(opened) = session.firewall.take() {
+                firewall::end(&self.tools, opened);
             }
             Ok(String::new())
         })
     }
 
     /// Opens Radmin's own ports, for direct connections, instead of the ones
-    /// from an earlier call. Needs an open firewall, and closes with it. In
-    /// firewalld a port closes by itself after an hour unless asked for again.
+    /// from an earlier call. Needs an open firewall, and closes with it.
     fn open_ports(&self, ports: Vec<(String, u16)>, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         let ports = ports
             .iter()
@@ -154,7 +157,7 @@ impl Daemon {
             .collect::<Result<Vec<_>>>()
             .map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
         self.own(&header, |session| {
-            let opened = session.firewall.as_ref().context("the firewall is not open")?;
+            let opened = session.firewall.as_mut().context("the firewall is not open")?;
             firewall::open_ports(&self.tools, opened, &ports)
         })
     }
@@ -218,8 +221,8 @@ impl Daemon {
 /// Puts everything back.
 fn end(s: &mut State, tools: &zbus::blocking::Connection) {
     if let Some(session) = s.session.take() {
-        if session.firewall.is_some() {
-            firewall::close(tools);
+        if let Some(opened) = session.firewall {
+            firewall::end(tools, opened);
         }
         link::close();
     }
@@ -291,6 +294,11 @@ pub fn serve() -> Result<()> {
 
 /// For `ExecStopPost`: works even when the bus does not.
 pub fn cleanup() {
+    // After a normal exit [`serve`] has already put everything back, and an
+    // interface that is there now belongs to another program.
+    if std::env::var("SERVICE_RESULT").is_ok_and(|result| result == "success") {
+        return;
+    }
     match zbus::blocking::Connection::system() {
         Ok(bus) => firewall::close(&bus),
         Err(_) => firewall::close_local(),

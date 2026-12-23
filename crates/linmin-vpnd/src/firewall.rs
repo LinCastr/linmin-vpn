@@ -55,6 +55,9 @@ struct Chain {
 /// What `open` changed, for `close` and for the user.
 pub struct Opened {
     pub backends: Vec<&'static str>,
+    /// Zones and rules for Radmin's own ports in firewalld, which has no comments
+    /// to find them by. After a crash they expire.
+    leased: Vec<(String, String)>,
 }
 
 impl Opened {
@@ -94,14 +97,13 @@ fn try_open(bus: &zbus::blocking::Connection) -> Result<Opened> {
     } else if backends.is_empty() && std::path::Path::new("/proc/net/nf_tables_names").exists() {
         bail!("this system filters with nftables, but the `nft` command is not installed");
     }
-    Ok(Opened { backends })
+    Ok(Opened { backends, leased: Vec::new() })
 }
 
 /// Opens Radmin's own ports, in place of the ones from an earlier call. `opened`
 /// says which firewalls that takes.
-pub fn open_ports(bus: &zbus::blocking::Connection, opened: &Opened, ports: &[Port]) -> Result<()> {
-    // firewalld has no comments to find old ones by; there they expire.
-    remove(PORT_COMMENT);
+pub fn open_ports(bus: &zbus::blocking::Connection, opened: &mut Opened, ports: &[Port]) -> Result<()> {
+    close_ports(bus, opened);
     if opened.backends.is_empty() || ports.is_empty() {
         return Ok(());
     }
@@ -109,13 +111,26 @@ pub fn open_ports(bus: &zbus::blocking::Connection, opened: &Opened, ports: &[Po
     for port in ports {
         for backend in &opened.backends {
             match *backend {
-                "firewalld" => firewalld::open_port(bus, &dev, port)?,
+                "firewalld" => opened.leased.push(firewalld::open_port(bus, &dev, port)?),
                 "iptables" => iptables::open_port(&dev, port)?,
                 _ => nft::input_chains()?.iter().try_for_each(|c| nft::open_port(c, &dev, port))?,
             }
         }
     }
     Ok(())
+}
+
+fn close_ports(bus: &zbus::blocking::Connection, opened: &mut Opened) {
+    remove(PORT_COMMENT);
+    for (zone, rule) in opened.leased.drain(..) {
+        firewalld::remove(bus, &zone, &rule);
+    }
+}
+
+/// Undoes all that [`open`] and [`open_ports`] did for a session.
+pub fn end(bus: &zbus::blocking::Connection, mut opened: Opened) {
+    close_ports(bus, &mut opened);
+    close(bus);
 }
 
 /// The interface of the default route with the lowest metric.
@@ -332,22 +347,28 @@ mod firewalld {
         Ok(())
     }
 
-    /// Closes by itself after [`PORT_LEASE`]; asking again starts over.
-    pub fn open_port(bus: &zbus::blocking::Connection, dev: &str, port: &Port) -> Result<()> {
+    /// Closes by itself after [`PORT_LEASE`], in case nobody is left to do it.
+    /// Returns the zone and the rule.
+    pub fn open_port(bus: &zbus::blocking::Connection, dev: &str, port: &Port) -> Result<(String, String)> {
         let zone = zone(bus, dev).context("firewalld")?;
         let Port { protocol, number } = port;
         let rule = format!(r#"rule family="ipv4" port port="{number}" protocol="{protocol}" accept"#);
-        let _ = bus.call_method(Some(NAME), PATH, Some(ZONE), "removeRichRule", &(&zone, &rule));
+        // Left by a crashed session, it would keep its own, shorter time.
+        remove(bus, &zone, &rule);
         bus.call_method(Some(NAME), PATH, Some(ZONE), "addRichRule", &(&zone, &rule, PORT_LEASE))
             .context("firewalld")?;
-        Ok(())
+        Ok((zone, rule))
+    }
+
+    /// Fails when the rule is not there, which is the goal.
+    pub fn remove(bus: &zbus::blocking::Connection, zone: &str, rule: &str) {
+        let _ = bus.call_method(Some(NAME), PATH, Some(ZONE), "removeRichRule", &(zone, rule));
     }
 
     pub fn close(bus: &zbus::blocking::Connection) {
         let Ok(zone) = zone(bus, DEV) else { return };
         for rule in rules() {
-            // Fails when the rule is not there.
-            let _ = bus.call_method(Some(NAME), PATH, Some(ZONE), "removeRichRule", &(&zone, rule));
+            remove(bus, &zone, &rule);
         }
     }
 }

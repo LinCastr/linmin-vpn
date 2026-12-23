@@ -49,7 +49,7 @@ installer adds the equivalent `.pkla`.
 
 | Found | Changed with | Lasts until |
 |---|---|---|
-| firewalld | runtime rich rules in the interface's zone, over D-Bus | session end or reload |
+| firewalld | runtime rich rules in the interface's zone, over D-Bus | session end or reload; after a crash of the service, Radmin's own port closes within an hour |
 | iptables, including ufw | rules in `INPUT` | session end or reload |
 | other nftables input chains | rules in each `filter` input chain | session end or reload |
 

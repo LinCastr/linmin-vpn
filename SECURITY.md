@@ -31,7 +31,9 @@ there is no sandbox at all, and the app says so.
 **Without a password** means this: a member of `wheel`, `sudo` or `netdev` at an active
 local session may start the VPN without typing one. So may any program that person
 runs. What it gains is `radminvpn0` with an address in 26.0.0.0/8, and firewall
-openings limited to that interface and to the ports Radmin listens on.
+openings on that interface. It may also open up to eight ports from 1024 up on the
+interface that leads to the internet: the app asks for the ones Radmin listens on, but
+the service cannot tell whose they are.
 
 ## What leaves your machine
 

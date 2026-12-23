@@ -565,27 +565,34 @@ fn service_error(ui: &AppWindow, e: &anyhow::Error) {
     }
 }
 
-fn request_start(ui: &AppWindow) {
-    if let Err(f) = backend::send(&Request::Start(setup::load().network)) {
-        toast_error(ui, backend::describe(&f));
-    }
-}
-
+/// Turns the VPN on, after installing the network service if it is missing. The
+/// supervisor may still be starting, and the user may have to type a password.
 fn start_vpn(ui: &AppWindow) {
-    if setup::service_state().ready() {
-        return request_start(ui);
+    enum Failure {
+        Service(anyhow::Error),
+        Vpn(Fault),
+    }
+    fn start() -> Result<(), Failure> {
+        backend::ready().map_err(Failure::Vpn)?;
+        if !setup::service_state().ready() {
+            setup::set_service(true).map_err(Failure::Service)?;
+        }
+        backend::send(&Request::Start(setup::load().network)).map_err(Failure::Vpn)
+    }
+    if ui.get_busy() {
+        return;
     }
     ui.set_busy(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let result = setup::set_service(true);
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else { return };
+        let result = start();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_busy(false);
             refresh_setup(&ui);
             match result {
-                Ok(()) => request_start(&ui),
-                Err(e) => service_error(&ui, &e),
+                Ok(()) => {}
+                Err(Failure::Service(e)) => service_error(&ui, &e),
+                Err(Failure::Vpn(f)) => toast_error(&ui, backend::describe(&f)),
             }
         });
     });
@@ -625,7 +632,9 @@ fn run_check(ui: &AppWindow, tune: bool) {
 
 /// `linmin-vpn up|down|status|check|tune|install-service|remove-service` for scripts.
 fn cli(args: &[String]) -> Option<i32> {
-    let result = match args.first()?.as_str() {
+    let command = args.first()?;
+    i18n::apply_text(&setup::load().language);
+    let result = match command.as_str() {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(),
@@ -676,16 +685,15 @@ fn cli_service(install: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts the VPN and stays until it is up, so scripts can rely on the result.
 fn no_sandbox() -> String {
     let advice = health::no_sandbox_advice();
     tr!("Wine is running without isolation. {advice}", "O Wine está rodando sem isolamento. {advice}")
 }
 
+/// Starts the VPN and stays until it is up, so scripts can rely on the result.
 fn cli_up() -> Result<(), String> {
     let text = |f: Fault| f.to_string();
-    update::complete_install().map_err(|e| format!("{e:#}"))?;
-    linmin_ipc::ensure_running().map_err(text)?;
+    backend::ready().map_err(text)?;
     backend::send(&Request::Start(setup::load().network)).map_err(text)?;
     let mut last = None;
     loop {

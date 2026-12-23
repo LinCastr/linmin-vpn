@@ -72,7 +72,9 @@ impl Extras<'_> {
         {
             eprintln!("linmin-supervisor: LAN broadcast: {f}");
         }
-        self.ports = ports::of_radmin(self.prefix);
+        let ports = ports::of_radmin(self.prefix);
+        let moved = ports != self.ports;
+        self.ports = ports;
         if next.firewall != before.firewall {
             self.show_firewall(if next.firewall { Extra::Working } else { Extra::Off });
             match self.net.set_firewall(next.firewall) {
@@ -85,11 +87,15 @@ impl Extras<'_> {
                     self.show_firewall(failed(f));
                 }
             }
+        } else if moved {
+            self.open_ports();
         }
-        if next.port_mapping != before.port_mapping {
+        if moved || next.port_mapping != before.port_mapping {
             self.map();
         }
-        self.since = Instant::now();
+        if moved {
+            self.since = Instant::now();
+        }
     }
 
     fn look(&mut self) {
@@ -119,7 +125,7 @@ impl Extras<'_> {
             self.mapping = None;
             return self.show_mapping(Extra::Off);
         }
-        if self.mapping.as_ref().is_some_and(|m| m.ports() == self.ports && m.renew().is_ok()) {
+        if self.mapping.as_mut().is_some_and(|m| m.ports() == self.ports && m.renew().is_ok()) {
             return;
         }
         // The old one goes first: it may hold the same ports.

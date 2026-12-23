@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use linmin_ipc::{Fault, FaultCode, Request, Response, ensure_runtime_dir, read_message, socket_path, write_message};
+use linmin_ipc::{Fault, FaultCode, Request, Response, ensure_runtime_dir, read_message, same_user, socket_path, write_message};
 
 use crate::session::Session;
 
@@ -71,20 +71,4 @@ fn serve(stream: &UnixStream, session: &Arc<Session>) {
     };
     let mut w = stream;
     let _ = write_message(&mut w, &answer);
-}
-
-/// The socket lives in a 0700 directory; this also holds if that ever changes.
-fn same_user(stream: &UnixStream) -> bool {
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
-    let rc = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut cred).cast(),
-            &mut len,
-        )
-    };
-    rc == 0 && cred.uid == unsafe { libc::getuid() }
 }
