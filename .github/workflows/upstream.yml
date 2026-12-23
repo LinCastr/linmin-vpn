@@ -91,5 +91,5 @@ jobs:
             success) report "Upstream update works: $name" \
               "The Wine tests pass with it. The run has the runtime.lock that pins it; try it with a Windows peer before a release." ;;
             failure | cancelled) report "Upstream update FAILS: $name" \
-              "The Wine tests fail with it. Radmin updates itself, so users may meet this version soon." ;;
+              "The attempt failed, in the Wine tests or before them: read the run first. Radmin updates itself, so users may meet this version soon." ;;
           esac
