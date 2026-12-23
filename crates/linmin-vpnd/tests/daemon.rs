@@ -3,6 +3,10 @@
 //! else, so this needs no privileges and cannot touch the machine's network.
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, UdpSocket};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -74,6 +78,182 @@ fn status(bus: &Connection) -> HashMap<String, OwnedValue> {
 
 fn has_link() -> bool {
     PathBuf::from("/sys/class/net/radminvpn0").exists()
+}
+
+/// The side of the interface that Radmin's bridge holds: whole frames.
+struct Tap(std::fs::File);
+
+impl Tap {
+    fn attach() -> Self {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open("/dev/net/tun")
+            .unwrap();
+        unsafe {
+            let mut request: libc::ifreq = std::mem::zeroed();
+            for (to, from) in request.ifr_name.iter_mut().zip(b"radminvpn0") {
+                *to = *from as _;
+            }
+            request.ifr_ifru.ifru_flags = (libc::IFF_TAP | libc::IFF_NO_PI) as _;
+            assert_eq!(libc::ioctl(file.as_raw_fd(), libc::TUNSETIFF as _, &request), 0);
+        }
+        Self(file)
+    }
+
+    /// All UDP packets for this port that come within a moment: source,
+    /// destination, content.
+    fn udp(&mut self, port: u16) -> Vec<(Ipv4Addr, Ipv4Addr, Vec<u8>)> {
+        let ip = |f: &[u8]| Ipv4Addr::new(f[0], f[1], f[2], f[3]);
+        let mut found = Vec::new();
+        let mut frame = [0; 2000];
+        let end = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < end {
+            let Ok(n) = self.0.read(&mut frame) else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            let f = &frame[..n];
+            if n >= 42 && f[12..14] == [8, 0] && f[23] == 17 && f[36..38] == port.to_be_bytes() {
+                assert!(f[0] & 1 == 1, "a frame for everyone");
+                found.push((ip(&f[26..]), ip(&f[30..]), f[42..].to_vec()));
+            }
+        }
+        found
+    }
+
+    /// A friend's packet arrives.
+    fn arrives(&mut self, to: Ipv4Addr, port: u16, payload: &[u8]) {
+        let total = 28 + payload.len() as u16;
+        let mut ip = vec![0x45, 0, 0, 0, 0, 1, 0, 0, 64, 17, 0, 0, 26, 9, 9, 9];
+        ip[2..4].copy_from_slice(&total.to_be_bytes());
+        ip.extend(to.octets());
+        let sum = ip.chunks(2).map(|w| u32::from(u16::from_be_bytes([w[0], w[1]]))).sum::<u32>();
+        let sum = !((sum & 0xffff) + (sum >> 16)) as u16;
+        ip[10..12].copy_from_slice(&sum.to_be_bytes());
+        let [_, b, c, d] = to.octets();
+        let mac = if to.is_multicast() { [1, 0, 0x5e, b & 0x7f, c, d] } else { [0xff; 6] };
+        let mut frame = [&mac[..], &[2, 0, 0, 0, 0, 9, 8, 0], &ip].concat();
+        for word in [port, port, total - 20, 0] {
+            frame.extend(word.to_be_bytes());
+        }
+        frame.extend(payload);
+        self.0.write_all(&frame).unwrap();
+    }
+}
+
+/// LAN searches on the way to the VPN and back, with a local network and a
+/// second one beside it.
+fn searches(app: &Connection) {
+    let copy = |on: bool| {
+        call(app, "SetTuning", &(HashMap::from([("lan_broadcast", Value::from(on))]),)).unwrap();
+        assert_eq!(status(app)["lan_broadcast"], OwnedValue::from(on));
+    };
+    let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+    // Without ARP the kernel does not address frames to everyone.
+    sh("ip link add wan1 type dummy && ip addr add 198.51.100.2/25 dev wan1 && \
+        ip link set wan1 arp on up && ip link set wan0 arp on");
+    let mut tap = Tap::attach();
+    let routes = sh("ip route");
+    let game = UdpSocket::bind("0.0.0.0:6112").unwrap();
+    game.set_broadcast(true).unwrap();
+    let send = |to: &str, port: u16, what: &str| {
+        game.send_to(what.as_bytes(), (ip(to), port)).unwrap();
+    };
+
+    send("255.255.255.255", 6112, "off");
+    assert_eq!(tap.udp(6112), []);
+
+    copy(true);
+    assert_eq!(sh("ip route"), routes, "the local network keeps its own");
+    let ours = ip("26.1.2.3");
+    send("255.255.255.255", 6112, "everyone");
+    // The local networks' own broadcast addresses, one of which looks like any other.
+    send("192.0.2.255", 6112, "first");
+    send("198.51.100.127", 6112, "second");
+    send("239.1.2.3", 6112, "group");
+    let all = ip("26.255.255.255");
+    assert_eq!(
+        tap.udp(6112),
+        [
+            (ours, ip("255.255.255.255"), b"everyone".to_vec()),
+            (ours, all, b"first".to_vec()),
+            (ours, all, b"second".to_vec()),
+            (ours, ip("239.1.2.3"), b"group".to_vec()),
+        ]
+    );
+    // Not for everyone, though it goes the same way.
+    send("192.0.2.77", 6112, "one");
+    assert_eq!(tap.udp(6112), []);
+    for port in [137, 5353, 57621] {
+        send("255.255.255.255", port, "home");
+        assert_eq!(tap.udp(port), [], "{port}");
+    }
+    // The same from every interface, as some games do, is one search.
+    for source in ["192.0.2.2", "198.51.100.2"] {
+        let each = reusing(ip(source), 6200);
+        each.set_broadcast(true).unwrap();
+        let name = if source.starts_with("192") { "wan0" } else { "wan1" };
+        bind_to(&each, name);
+        each.send_to(b"each", (ip("255.255.255.255"), 6201)).unwrap();
+    }
+    assert_eq!(tap.udp(6201), [(ours, ip("255.255.255.255"), b"each".to_vec())]);
+
+    // Friends search too. The game joined its group on the local network only.
+    call(app, "SetFirewall", &(true,)).unwrap();
+    game.join_multicast_v4(&ip("239.1.2.3"), &ip("192.0.2.2")).unwrap();
+    wait("the group on the VPN", || sh("ip maddr show dev radminvpn0").contains("239.1.2.3"));
+    game.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    for to in ["255.255.255.255", "26.255.255.255", "239.1.2.3"] {
+        tap.arrives(ip(to), 6112, to.as_bytes());
+        let mut buffer = [0; 100];
+        let (n, from) = game.recv_from(&mut buffer).expect(to);
+        assert_eq!((&buffer[..n], from.ip()), (to.as_bytes(), ip("26.9.9.9").into()));
+    }
+    // What came from the VPN does not go back there.
+    assert_eq!(tap.udp(6112), []);
+    game.leave_multicast_v4(&ip("239.1.2.3"), &ip("192.0.2.2")).unwrap();
+    wait("the group to end", || !sh("ip maddr show dev radminvpn0").contains("239.1.2.3"));
+    call(app, "SetFirewall", &(false,)).unwrap();
+
+    // Radmin sets another address.
+    call(app, "FlushAddresses", &()).unwrap();
+    send("255.255.255.255", 6112, "no address");
+    assert_eq!(tap.udp(6112), []);
+    call(app, "AddAddress", &("26.1.2.3",)).unwrap();
+    send("255.255.255.255", 6112, "back");
+    assert_eq!(tap.udp(6112).len(), 1);
+
+    copy(false);
+    std::thread::sleep(Duration::from_millis(300));
+    send("255.255.255.255", 6112, "off");
+    assert_eq!(tap.udp(6112), []);
+    sh("ip link del wan1");
+}
+
+/// A UDP socket on a port that others use as well.
+fn reusing(ip: Ipv4Addr, port: u16) -> UdpSocket {
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+        let one = 1i32;
+        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, (&raw const one).cast(), 4);
+        let mut address: libc::sockaddr_in = std::mem::zeroed();
+        address.sin_family = libc::AF_INET as _;
+        address.sin_port = port.to_be();
+        address.sin_addr.s_addr = u32::from(ip).to_be();
+        assert_eq!(libc::bind(fd, (&raw const address).cast(), size_of_val(&address) as _), 0);
+        UdpSocket::from_raw_fd(fd)
+    }
+}
+
+fn bind_to(socket: &UdpSocket, interface: &str) {
+    let name = std::ffi::CString::new(interface).unwrap();
+    let length = name.as_bytes().len() as _;
+    let set = unsafe {
+        libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_BINDTODEVICE, name.as_ptr().cast(), length)
+    };
+    assert_eq!(set, 0);
 }
 
 /// Starts this test again inside the namespaces.
@@ -225,9 +405,7 @@ fn inside() {
     assert!(tune("mtu", 9000u32.into()).is_err());
     assert!(tune("mtu", "1380".into()).is_err());
     assert!(tune("gateway", true.into()).is_err());
-    tune("lan_broadcast", true.into()).unwrap();
-    assert!(sh("ip route").contains("224.0.0.0/4 dev radminvpn0"));
-    tune("lan_broadcast", false.into()).unwrap();
+    searches(&app);
     // Another VPN with a more specific route, and one with a rule of its own.
     sh("ip route add 26.0.0.0/9 dev wan0 && ip route add default dev wan0 table 52 && ip rule add priority 5270 lookup 52");
     assert!(sh("ip route get 26.9.9.9").contains("dev wan0"));
@@ -237,14 +415,10 @@ fn inside() {
         assert_eq!(sh("ip rule").matches("lookup 2600").count(), 1);
     }
     // Radmin sets its address anew, and the kernel drops every route meanwhile.
-    tune("lan_broadcast", true.into()).unwrap();
     call(&app, "FlushAddresses", &()).unwrap();
     call(&app, "AddAddress", &("26.1.2.3",)).unwrap();
-    let routes = sh("ip route");
-    assert!(routes.contains("224.0.2.60 dev radminvpn0") && routes.contains("224.0.0.0/4 dev radminvpn0"), "{routes}");
+    assert!(sh("ip route").contains("224.0.2.60 dev radminvpn0"));
     assert!(sh("ip route get 26.9.9.9").contains("dev radminvpn0"));
-    tune("lan_broadcast", false.into()).unwrap();
-    assert!(!sh("ip route").contains("224.0.0.0/4"));
 
     // The app says goodbye.
     call(&app, "SetFirewall", &(true,)).unwrap();
