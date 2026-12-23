@@ -21,6 +21,7 @@ const NAME: &str = "io.github.lincastr.LinminVpn1";
 const PATH: &str = "/io/github/lincastr/LinminVpn1";
 /// Radmin uses one or two.
 const MAX_PORTS: usize = 8;
+const MAX_BLOCKED: usize = 64;
 const IDLE_EXIT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
@@ -39,6 +40,8 @@ struct Session {
     /// Copies LAN searches to the VPN while it is there.
     searches: Option<Copier>,
     priority: bool,
+    /// How many ports are closed to peers.
+    blocked: usize,
 }
 
 struct Daemon {
@@ -105,6 +108,7 @@ impl Daemon {
                 address: Address::default(),
                 searches: None,
                 priority: false,
+                blocked: 0,
             });
         }
         // It may have left during the password dialog, before there was a
@@ -184,6 +188,19 @@ impl Daemon {
         })
     }
 
+    /// Keeps peers away from these TCP and UDP ports, instead of the ones from an
+    /// earlier call and whether or not the firewall is open.
+    fn block_ports(&self, ports: Vec<u16>, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        if ports.len() > MAX_BLOCKED || ports.contains(&0) {
+            return Err(fdo::Error::InvalidArgs(format!("up to {MAX_BLOCKED} ports from 1 to 65535")));
+        }
+        self.own(&header, |session| {
+            firewall::block(&ports)?;
+            session.blocked = ports.len();
+            Ok(())
+        })
+    }
+
     /// Adjusts the network for this session: `mtu` (u), `lan_broadcast` (b), and
     /// `route_priority` (b), which puts the VPN's route before any other.
     fn set_tuning(
@@ -233,6 +250,7 @@ impl Daemon {
         if let Some(session) = &s.session {
             let firewall = session.firewall.as_ref().map(firewall::Opened::describe);
             out.insert("firewall".into(), firewall.unwrap_or_default().into());
+            out.insert("blocked_ports".into(), (session.blocked as u32).into());
             out.insert("lan_broadcast".into(), session.searches.is_some().into());
             out.insert("mtu".into(), link::mtu().unwrap_or_default().into());
         }
@@ -246,6 +264,7 @@ fn end(s: &mut State, tools: &zbus::blocking::Connection) {
         if let Some(opened) = session.firewall {
             firewall::end(tools, opened);
         }
+        firewall::unblock();
         link::close();
     }
 }
@@ -269,6 +288,7 @@ pub fn serve() -> Result<()> {
     // A crash may have left rules and an interface behind.
     if !link::busy() {
         firewall::close(&tools);
+        firewall::unblock();
         link::close();
     }
     let state = Arc::new(Mutex::new(State { last_call: Some(Instant::now()), ..State::default() }));
@@ -325,5 +345,6 @@ pub fn cleanup() {
         Ok(bus) => firewall::close(&bus),
         Err(_) => firewall::close_local(),
     }
+    firewall::unblock();
     link::close();
 }
