@@ -3,7 +3,7 @@
 
 It never starts Wine and never touches the network. Run it with its own runtime
 directory, so that the real supervisor is left alone, and take pictures as
-docs/COMMUNITY.md says:
+docs/RELEASING.md says:
 
     XDG_RUNTIME_DIR=/tmp/demo tools/demo_supervisor.py
 """
