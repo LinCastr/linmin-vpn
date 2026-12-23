@@ -9,6 +9,7 @@
 use std::ffi::CStr;
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::net::Ipv4Addr;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -16,34 +17,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use linmin_ipc::{Display, Fault, FaultCode, Phase};
 
-pub const DEV: &str = "radminvpn0";
+use crate::runtime::{data_dir, ensure_shim};
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Phase {
-    Off,
-    /// Launcher running, not connected yet; the text is its latest step.
-    Starting(String),
-    On,
-    Stopping,
-    /// The launcher stopped on its own; the text is its last useful line.
-    Failed(String),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Status {
-    pub phase: Phase,
-    pub ip: Option<String>,
-    pub peers: Vec<String>,
-}
-
-pub fn data_dir() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| crate::home().join(".local/share"))
-        .join("linmin-vpn")
-}
+const DEV: &str = "radminvpn0";
 
 /// Where the upstream launcher keeps its Wine prefix and log.
 fn upstream_dir() -> PathBuf {
@@ -79,7 +57,7 @@ fn cmdline(pid: i32) -> String {
 }
 
 /// Processes whose command line contains `needle`.
-pub fn find_procs(needle: &str) -> Vec<i32> {
+fn find_procs(needle: &str) -> Vec<i32> {
     let Ok(dir) = fs::read_dir("/proc") else { return vec![] };
     let me = std::process::id() as i32;
     dir.flatten()
@@ -125,7 +103,7 @@ fn reap(r: &mut Runner) {
     }
 }
 
-pub fn start(appimage: &Path, use_helper: bool) -> Result<()> {
+pub fn start(appimage: &Path) -> Result<()> {
     let mut r = RUNNER.lock().unwrap();
     reap(&mut r);
     if r.pid.is_some() {
@@ -144,12 +122,8 @@ pub fn start(appimage: &Path, use_helper: bool) -> Result<()> {
     }
     let dir = data_dir();
     fs::create_dir_all(&dir)?;
-    let mut path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
-    if use_helper {
-        let _ = crate::setup::ensure_shim();
-        let shim_dir = crate::setup::shim_path().parent().unwrap().to_path_buf();
-        path = format!("{}:{path}", shim_dir.display());
-    }
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
+    let path = format!("{}:{path}", ensure_shim()?.display());
     let child = Command::new(appimage)
         .arg("--no-ui")
         .arg("--no-broadcast-routes")
@@ -212,31 +186,17 @@ fn enforce_stop(r: &mut Runner) {
     }
 }
 
-pub fn status() -> Status {
-    let (pid, stopping, failed) = {
-        let mut r = RUNNER.lock().unwrap();
-        reap(&mut r);
-        enforce_stop(&mut r);
-        (r.pid, r.stop_requested.is_some(), r.failed.clone())
-    };
-    // A leftover interface from an interrupted run means nothing while off.
-    let ip = pid.and_then(|_| interface_ip());
-    let phase = match pid {
-        None => match failed {
-            Some(msg) => Phase::Failed(msg),
-            None => Phase::Off,
-        },
-        Some(_) if stopping => Phase::Stopping,
-        Some(_) => {
-            if ip.is_some() && log_says_running() {
-                Phase::On
-            } else {
-                Phase::Starting(last_log_line(false).unwrap_or_default())
-            }
-        }
-    };
-    let peers = if phase == Phase::On { peers() } else { vec![] };
-    Status { phase, ip, peers }
+pub fn phase() -> Phase {
+    let mut r = RUNNER.lock().unwrap();
+    reap(&mut r);
+    enforce_stop(&mut r);
+    match (r.pid, &r.failed) {
+        (None, Some(msg)) => Phase::Failed(Fault::new(FaultCode::ServiceExited, msg.clone())),
+        (None, None) => Phase::Off,
+        (Some(_), _) if r.stop_requested.is_some() => Phase::Stopping,
+        (Some(_), _) if interface_ip().is_some() && log_says_running() => Phase::On,
+        (Some(_), _) => Phase::Starting(last_log_line(false).unwrap_or_default()),
+    }
 }
 
 pub fn clear_failure() {
@@ -290,7 +250,7 @@ fn last_log_line(errors: bool) -> Option<String> {
 }
 
 /// IPv4 address of the VPN interface.
-pub fn interface_ip() -> Option<String> {
+pub fn interface_ip() -> Option<Ipv4Addr> {
     let mut found = None;
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
@@ -305,7 +265,7 @@ pub fn interface_ip() -> Option<String> {
                 && CStr::from_ptr(ifa.ifa_name).to_bytes() == DEV.as_bytes()
             {
                 let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-                found = Some(std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)).to_string());
+                found = Some(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
                 break;
             }
             cur = ifa.ifa_next;
@@ -317,32 +277,27 @@ pub fn interface_ip() -> Option<String> {
 
 /// Radmin addresses the kernel has resolved on the VPN interface: the peers
 /// this machine has talked to. Radmin keeps names to itself, so only IPs.
-pub fn peers() -> Vec<String> {
-    let Ok(arp) = fs::read_to_string("/proc/net/arp") else { return vec![] };
-    let mut out: Vec<String> = arp
+pub fn peers() -> Vec<Ipv4Addr> {
+    let arp = fs::read_to_string("/proc/net/arp").unwrap_or_default();
+    let mut out: Vec<Ipv4Addr> = arp
         .lines()
         .skip(1)
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
-            (f.len() >= 6 && f[5] == DEV && f[2] == "0x2" && f[0].starts_with("26."))
-                .then(|| f[0].to_string())
+            let ip: Ipv4Addr = f.first()?.parse().ok()?;
+            (f.len() >= 6 && f[5] == DEV && f[2] == "0x2" && ip.octets()[0] == 26).then_some(ip)
         })
         .collect();
-    out.sort_by_key(|ip| ip.parse::<std::net::Ipv4Addr>().map(u32::from).unwrap_or(0));
+    out.sort();
     out.dedup();
     out
 }
 
-/// Opens Radmin's own window (networks, rooms, chat). Needs the service running.
-/// A window that is already open, or hidden because Radmin "minimised to tray"
-/// (there is no Wine tray here), is closed and opened again.
 /// The launcher's Wine environment, recovered from the running service so other
 /// Wine processes (the GUI window, the pipe relay) share its prefix exactly.
 pub struct WineEnv {
     /// All of the launcher's env vars except `LD_PRELOAD` (service-only DNS shim).
     pub vars: Vec<(String, String)>,
-    #[allow(dead_code)]
-    pub prefix: PathBuf,
     /// The bundled `wine` binary, resolved through the launcher's PATH.
     pub wine: PathBuf,
     /// The Radmin VPN install dir inside the prefix.
@@ -373,10 +328,17 @@ pub fn wine_env() -> Result<WineEnv> {
         .find(|p| p.exists())
         .unwrap_or_else(|| PathBuf::from("wine"));
     let radmin_dir = prefix.join("drive_c/Program Files (x86)/Radmin VPN");
-    Ok(WineEnv { vars, prefix, wine, radmin_dir })
+    Ok(WineEnv { vars, wine, radmin_dir })
 }
 
-pub fn open_radmin_window() -> Result<()> {
+pub fn radmin_window_open() -> bool {
+    !find_procs("RvRvpnGui.exe").is_empty()
+}
+
+/// Opens Radmin's own window (networks, rooms, chat). Needs the service running.
+/// A window that is already open, or hidden because Radmin "minimised to tray"
+/// (there is no Wine tray here), is closed and opened again.
+pub fn open_radmin_window(display: &Display) -> Result<()> {
     let env = wine_env()?;
     for p in find_procs("RvRvpnGui.exe") {
         unsafe { libc::kill(p, libc::SIGTERM) };
@@ -386,6 +348,7 @@ pub fn open_radmin_window() -> Result<()> {
     cmd.env_clear().envs(env.vars.iter().map(|(k, v)| (k, v)));
     cmd.arg("RvRvpnGui.exe")
         .current_dir(&env.radmin_dir)
+        .env("DISPLAY", &display.name)
         .env("WINEDEBUG", "-all")
         .env("LIBGL_ALWAYS_SOFTWARE", "1")
         .env("GALLIUM_DRIVER", "llvmpipe")

@@ -9,8 +9,6 @@
 //! Commands that need the `030d` password blob (CreateNetwork, JoinNetwork)
 //! are implemented using the UTF-16LE one-time pad cipher.
 
-#![allow(dead_code)]
-
 use crate::proto::{Attr, Value};
 
 /// Request id that suppresses the service reply.
@@ -70,10 +68,11 @@ pub fn encode_password_blob(password: &str) -> Vec<u8> {
 
     let n = utf16.len();
     let mut nonce = vec![0u8; n];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut nonce);
-    }
+    // Without randomness the "mask" would be zeros and the password would go out
+    // readable, so this must never be skipped.
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut nonce))
+        .expect("/dev/urandom");
     let mut out = Vec::with_capacity(2 * n);
     for i in 0..n {
         out.push(utf16[i] ^ nonce[i]);

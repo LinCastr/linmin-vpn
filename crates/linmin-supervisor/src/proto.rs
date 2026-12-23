@@ -13,8 +13,6 @@
 //!
 //! See `docs/PROTOCOL.md` for the full reverse-engineering notes.
 
-#![allow(dead_code)]
-
 // Attribute type bytes.
 pub mod ty {
     pub const CONTAINER: u8 = 0x00;

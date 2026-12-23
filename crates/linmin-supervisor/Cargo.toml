@@ -1,0 +1,15 @@
+[package]
+name = "linmin-supervisor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Owns the Wine side of Linmin VPN: runtime, prefix, Radmin service and pipe relay"
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+linmin-ipc.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true

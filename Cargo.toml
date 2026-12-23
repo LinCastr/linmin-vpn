@@ -1,21 +1,40 @@
-[package]
-name = "linmin-vpn"
+[workspace]
+members = ["crates/linmin-ipc", "crates/linmin-supervisor"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.5"
 edition = "2024"
-description = "Native Linux front end for Radmin VPN (via radmin-vpn-linux): tray, no terminal, no sudo prompts"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/LinCastr/linmin-vpn"
-homepage = "https://github.com/LinCastr/linmin-vpn"
 
-[dependencies]
+[workspace.dependencies]
 anyhow = "1"
+libc = "0.2"
+linmin-ipc = { path = "crates/linmin-ipc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+ureq = "2"
+
+[package]
+name = "linmin-vpn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native Linux front end for Radmin VPN (via radmin-vpn-linux): tray, no terminal, no sudo prompts"
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+linmin-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
 slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit-wayland", "backend-winit-x11", "renderer-software"] }
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
-ureq = "2"
-sha2 = "0.10"
-libc = "0.2"
 png = "0.17"
 
 [build-dependencies]

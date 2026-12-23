@@ -481,8 +481,7 @@ export component AppWindow inherits Window {
     in-out property <string> props-new-pw-confirm;
 
     // Setup
-    in property <bool> has-appimage;
-    in property <bool> has-local-copy;
+    in property <bool> runtime-ready;
     in property <bool> downloading;
     in property <float> download-progress;
     in property <string> download-text;
@@ -745,7 +744,7 @@ export component AppWindow inherits Window {
             spacing: 12px;
             vertical-stretch: 1;
 
-            if !root.has-appimage: VerticalLayout {
+            if !root.runtime-ready: VerticalLayout {
                 spacing: 8px;
                 vertical-stretch: 0;
                 Text {
@@ -755,7 +754,6 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     text: root.downloading ? root.download-text
-                        : root.has-local-copy ? @tr("The file is already in your Downloads folder; nothing to download.")
                         : @tr("It runs the official Radmin VPN through Wine (radmin-vpn-linux, about 180 MB).");
                     color: Theme.dim;
                     font-size: 12px;
@@ -775,7 +773,7 @@ export component AppWindow inherits Window {
                 if !root.downloading: HorizontalLayout {
                     alignment: start;
                     Button {
-                        text: root.has-local-copy ? @tr("Install") : @tr("Download");
+                        text: @tr("Download");
                         primary: true;
                         clicked => { root.download(); }
                     }
@@ -783,7 +781,7 @@ export component AppWindow inherits Window {
             }
 
             // Identity Header Card (Power Button + Name + IP + Status Pill)
-            if root.has-appimage: Rectangle {
+            if root.runtime-ready: Rectangle {
                 vertical-stretch: 0;
                 background: Theme.surface;
                 border-radius: 6px;
@@ -801,7 +799,7 @@ export component AppWindow inherits Window {
                         PowerButton {
                             checked: root.phase == 2;
                             connecting: root.phase == 1;
-                            enabled: root.has-appimage && root.phase != 3;
+                            enabled: root.runtime-ready && root.phase != 3;
                             clicked => { root.toggle-vpn(); }
                         }
                     }
@@ -856,7 +854,7 @@ export component AppWindow inherits Window {
             }
 
             // Networks Section
-            if root.has-appimage: VerticalLayout {
+            if root.runtime-ready: VerticalLayout {
                 spacing: 6px;
                 vertical-stretch: 1;
 
