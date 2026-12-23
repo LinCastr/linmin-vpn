@@ -2,7 +2,7 @@
 
 What sits on the far side of the supervisor, and every contract that crosses it.
 Compiled from this repository and from the sources of the pinned runtime,
-[radmin-vpn-linux v1.1.0](https://github.com/baptisterajaut/radmin-vpn-linux/tree/v1.1.0)
+[radmin-vpn-linux v1.1.3](https://github.com/baptisterajaut/radmin-vpn-linux/tree/v1.1.3)
 (GPL-3.0). `run.sh` and `lib.sh` at that tag are byte-identical to the ones inside
 the pinned AppImage. Of Famatech's binaries, only the function of `RvControlSvc.exe`
 that loads the identity was disassembled, to find out why a reset lost it.
