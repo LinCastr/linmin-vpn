@@ -236,6 +236,14 @@ fn inside() {
         assert!(sh("ip route get 26.9.9.9").contains("dev radminvpn0"));
         assert_eq!(sh("ip rule").matches("lookup 2600").count(), 1);
     }
+    // Radmin sets its address anew, and the kernel drops every route meanwhile.
+    tune("lan_broadcast", true.into()).unwrap();
+    call(&app, "FlushAddresses", &()).unwrap();
+    call(&app, "AddAddress", &("26.1.2.3",)).unwrap();
+    let routes = sh("ip route");
+    assert!(routes.contains("224.0.2.60 dev radminvpn0") && routes.contains("224.0.0.0/4 dev radminvpn0"), "{routes}");
+    assert!(sh("ip route get 26.9.9.9").contains("dev radminvpn0"));
+    tune("lan_broadcast", false.into()).unwrap();
     assert!(!sh("ip route").contains("224.0.0.0/4"));
 
     // The app says goodbye.

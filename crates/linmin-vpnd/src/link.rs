@@ -79,6 +79,8 @@ pub fn add_v4(ip: Ipv4Addr) -> Result<()> {
         bail!("{ip} is not a Radmin address");
     }
     run("ip", &["addr", "replace", &format!("{ip}/8"), "dev", DEV])?;
+    // The kernel dropped it if there was no address for a moment.
+    run("ip", &["route", "replace", DISCOVERY_GROUP, "dev", DEV])?;
     route()
 }
 
