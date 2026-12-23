@@ -20,7 +20,9 @@ pinned() { awk -v key="$1" -v field="$2" '$1 == key { print $field }' "$lock"; }
 # Sets version, appimage and installer. The names come from the network and end
 # up in files and issues, so they have to look like what they should be.
 newest() {
-    version=${UPSTREAM_VERSION:-$(get "https://api.github.com/repos/$repo/releases/latest" | sed -nE 's/^ *"tag_name": *"v([0-9.]+)".*/\1/p')}
+    # Not the API: it refuses GitHub's own runners without a token.
+    version=${UPSTREAM_VERSION:-$(get --head --output /dev/null --write-out '%{url_effective}' "https://github.com/$repo/releases/latest" |
+        sed -nE 's#.*/releases/tag/v([0-9.]+)$#\1#p')}
     [[ $version =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "no release found in $repo" >&2; return 1; }
     installer=${RADMIN_INSTALLER:-$(get https://www.radmin-vpn.com/ |
         grep -oE 'https://download\.radmin-vpn\.com/download/files/Radmin_VPN_[0-9.]+\.exe' | sort -Vu | tail -1)}
@@ -48,7 +50,7 @@ try_newest() {
     newest
     get --output "$dir/upstream.AppImage" "$appimage"
     get --output "$dir/${installer##*/}" "$installer"
-    cargo build --locked --workspace --examples
+    cargo build --locked --workspace --bins --examples
     pins=$(target/debug/linmin-supervisor runtime pin "$dir/upstream.AppImage" "$dir/runtime")
     line() { echo "$1 $(sha256sum "$2" | cut -d' ' -f1) $(stat -c %s "$2") $3"; }
     {
@@ -60,7 +62,7 @@ try_newest() {
     } >"$dir/runtime.lock"
     cp "$dir/runtime.lock" "$lock"
     git --no-pager diff --stat -- "$lock"
-    cargo build --locked --workspace --examples
+    cargo build --locked --workspace --bins --examples
     LINMIN_E2E_RUNTIME=$dir/runtime LINMIN_E2E_INSTALLER=$dir/${installer##*/} \
         cargo test --locked -p linmin-supervisor --test wine -- --ignored --nocapture
 }

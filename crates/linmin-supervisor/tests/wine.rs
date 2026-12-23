@@ -41,7 +41,7 @@ impl Session {
         // The real linmin-vpnd on a private bus; see that program.
         let supervisor = Path::new(env!("CARGO_BIN_EXE_linmin-supervisor"));
         let bus = supervisor.with_file_name("examples/test-bus");
-        assert!(bus.exists() && supervisor.with_file_name("linmin-vpnd").exists(), "run `cargo build --workspace --examples` first");
+        assert!(bus.exists() && supervisor.with_file_name("linmin-vpnd").exists(), "run `cargo build --workspace --bins --examples` first");
         if !sandboxed {
             // A system that forbids user namespaces, as far as we can tell.
             symlink("/bin/false", dir.join("bin/bwrap")).unwrap();
