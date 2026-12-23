@@ -5,6 +5,7 @@
 //! it reaches through the typed requests in `linmin-ipc` and nothing else.
 
 mod backend;
+mod chat;
 mod health;
 mod i18n;
 mod notify;
@@ -179,13 +180,6 @@ impl ksni::Tray for Tray {
         }
         items.extend([
             StandardItem {
-                label: tr!("Manage networks", "Gerenciar redes"),
-                enabled: self.phase == Phase::On,
-                activate: Box::new(|t: &mut Self| t.on_ui(|ui| ui.invoke_open_radmin())),
-                ..Default::default()
-            }
-            .into(),
-            StandardItem {
                 label: tr!("Open window", "Abrir janela"),
                 activate: Box::new(|t: &mut Self| {
                     t.on_ui(|ui| {
@@ -257,6 +251,8 @@ fn peer_info(node: &linmin_ipc::Node) -> PeerInfo {
         latency: latency.into(),
         id: node.id.to_string().into(),
         applicant: node.applicant,
+        admin: node.admin,
+        unread: node.unread as i32,
     }
 }
 
@@ -281,6 +277,10 @@ fn network_rows(snap: &Snapshot) -> Vec<NetInfo> {
                     block_new_members: saved.map_or(net.block_new_members, |s| s.block_new_members),
                     can_delete: net.can_delete,
                     last_admin: net.last_admin,
+                    admin: net.admin,
+                    disabled: net.disabled,
+                    chat: net.chat,
+                    unread: net.unread as i32,
                     id: id.into(),
                     peers: ModelRc::from(Rc::new(VecModel::from(peers))),
                 }
@@ -302,6 +302,8 @@ fn network_rows(snap: &Snapshot) -> Vec<NetInfo> {
             latency: SharedString::new(),
             id: SharedString::new(),
             applicant: false,
+            admin: false,
+            unread: 0,
         })
         .collect();
     vec![NetInfo {
@@ -314,38 +316,20 @@ fn network_rows(snap: &Snapshot) -> Vec<NetInfo> {
         block_new_members: false,
         can_delete: false,
         last_admin: false,
+        admin: false,
+        disabled: false,
+        chat: false,
+        unread: 0,
         peers: ModelRc::from(Rc::new(VecModel::from(peers))),
     }]
 }
 
-/// A cheap content signature of the network rows, to skip model rebuilds (which
-/// would reset hover/scroll) when nothing changed.
-fn rows_signature(rows: &[NetInfo]) -> String {
-    let mut s = String::new();
-    for r in rows {
-        s.push_str(r.id.as_str());
-        s.push('|');
-        s.push_str(r.name.as_str());
-        s.push('|');
-        s.push_str(if r.allow_without_password { "1|" } else { "0|" });
-        s.push_str(if r.block_new_members { "1|" } else { "0|" });
-        s.push_str(if r.can_delete { "1|" } else { "0|" });
-        s.push_str(if r.last_admin { "1|" } else { "0|" });
-        for p in r.peers.iter() {
-            s.push_str(p.alias.as_str());
-            s.push(':');
-            s.push_str(p.ip.as_str());
-            s.push(':');
-            s.push(if p.online { '1' } else { '0' });
-            s.push(':');
-            s.push_str(p.latency.as_str());
-            s.push(':');
-            s.push(if p.applicant { 'a' } else { 'm' });
-            s.push(',');
-        }
-        s.push(';');
-    }
-    s
+/// Whether two lists show the same, to skip model rebuilds (which would reset
+/// hover and scroll) when nothing changed.
+fn same_rows(a: &[NetInfo], b: &[NetInfo]) -> bool {
+    // A model compares by identity; its rows compare by value.
+    let bare = |net: &NetInfo| NetInfo { peers: ModelRc::default(), ..net.clone() };
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| bare(a) == bare(b) && a.peers.iter().eq(b.peers.iter()))
 }
 
 // Helpers ----------------------------------------------------------------------
@@ -701,6 +685,41 @@ fn run_pings(ui: &AppWindow, ip: std::net::Ipv4Addr, name: SharedString) {
             }
             std::thread::sleep(Duration::from_secs(1).saturating_sub(started.elapsed()));
         }
+    });
+}
+
+/// Sends a request without holding the window up. The list shows what it changed.
+fn request(ui: &AppWindow, request: Request) {
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        if let Err(f) = backend::send(&request) {
+            let _ = weak.upgrade_in_event_loop(move |ui| toast_error(&ui, backend::describe(&f)));
+        }
+    });
+}
+
+fn search_public(ui: &AppWindow, filter: String) {
+    if ui.get_public_busy() {
+        return;
+    }
+    ui.set_public_busy(true);
+    ui.set_public_note(tr!("Searching…", "Procurando…").into());
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = backend::public_networks(filter);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_public_busy(false);
+            let (mut found, note) = match result {
+                Ok(found) if found.is_empty() => (found, tr!("No public network found", "Nenhuma rede pública encontrada")),
+                Ok(found) => (found, String::new()),
+                Err(f) => (Vec::new(), backend::describe(&f)),
+            };
+            found.sort_by(|a, b| b.members.cmp(&a.members).then_with(|| a.name.cmp(&b.name)));
+            let rows: Vec<PublicInfo> =
+                found.into_iter().map(|n| PublicInfo { name: n.name.into(), members: n.members as i32 }).collect();
+            ui.set_public_note(note.into());
+            ui.set_public_networks(ModelRc::new(VecModel::from(rows)));
+        });
     });
 }
 
@@ -1118,7 +1137,7 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
-        ui.on_join_network(move |name, password| {
+        ui.on_join_network(move |name, password, public| {
             let ui = weak.unwrap();
             let fail = |msg: String| {
                 ui.set_dialog_error(msg.into());
@@ -1132,16 +1151,18 @@ fn main() {
             let password = password.to_string();
             let weak = weak.clone();
             std::thread::spawn(move || {
-                let res = backend::send(&Request::JoinNetwork { name, password, public: false });
+                let res = backend::send(&Request::JoinNetwork { name, password, public });
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
-                    if !ui.get_show_join_dialog() {
+                    if !(if public { ui.get_show_public_dialog() } else { ui.get_show_join_dialog() }) {
                         return;
                     }
                     ui.set_dialog_busy(false);
                     match res {
                         Ok(()) => {
                             ui.set_show_join_dialog(false);
+                            ui.set_show_public_dialog(false);
+                            ui.set_show_public(false);
                             ui.set_dialog_error("".into());
                         }
                         Err(e) => {
@@ -1202,6 +1223,32 @@ fn main() {
             }
         });
     }
+    {
+        let weak = ui.as_weak();
+        ui.on_kick_member(move |net_id, node_id| {
+            let (Ok(id), Ok(node)) = (net_id.parse(), node_id.parse()) else { return };
+            request(&weak.unwrap(), Request::KickMember { id, node });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_set_admin(move |net_id, node_id, admin| {
+            let (Ok(id), Ok(node)) = (net_id.parse(), node_id.parse()) else { return };
+            request(&weak.unwrap(), Request::SetAdmin { id, node, admin });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_set_network_enabled(move |id, enabled| {
+            let Ok(id) = id.parse() else { return };
+            request(&weak.unwrap(), Request::SetNetworkEnabled { id, enabled });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_search_public(move |filter| search_public(&weak.unwrap(), filter.trim().to_string()));
+    }
+    chat::connect(&ui);
     {
         let weak = ui.as_weak();
         ui.on_leave_network(move |id| {
@@ -1560,7 +1607,8 @@ fn main() {
         let mut last_runtime: Option<Runtime> = None;
         let mut last_palette = palette_mtime();
         let mut last_alias = String::new();
-        let mut last_sig = String::new();
+        let mut last_rows: Vec<NetInfo> = Vec::new();
+        let mut last_unread = 0;
         let mut tick = 0u32;
         timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -1605,9 +1653,15 @@ fn main() {
             for row in &mut rows {
                 row.collapsed = collapsed.borrow().contains(&row.id);
             }
-            let sig = rows_signature(&rows);
-            if sig != last_sig {
-                last_sig = sig;
+            let visible = ui.window().is_visible();
+            chat::WATCHED.store(visible, Ordering::Relaxed);
+            let unread = rows.iter().map(|n| n.unread + n.peers.iter().map(|p| p.unread).sum::<i32>()).sum();
+            if unread > last_unread && !visible {
+                std::thread::spawn(|| notify::send(&tr!("New message in the chat", "Nova mensagem na conversa")));
+            }
+            last_unread = unread;
+            if !same_rows(&rows, &last_rows) {
+                last_rows = rows.clone();
                 networks_model.set_vec(rows);
             }
             let exposed = snap.notices.contains(&Notice::NoSandbox);
