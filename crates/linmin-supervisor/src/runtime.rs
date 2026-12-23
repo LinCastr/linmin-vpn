@@ -91,8 +91,46 @@ pub fn installer() -> PathBuf {
     upstream_dir().join(LOCK.installer.file_name())
 }
 
+fn user_runtimes() -> PathBuf {
+    data_dir().join("runtime")
+}
+
 fn user_runtime() -> PathBuf {
-    data_dir().join("runtime").join(LOCK.version)
+    user_runtimes().join(LOCK.version)
+}
+
+/// Whether an earlier version of the app left its runtime, and ours is not there.
+pub fn outdated() -> bool {
+    !user_runtime().is_dir() && !other_versions(&user_runtimes(), LOCK.version).is_empty()
+}
+
+/// Removes the runtimes of other versions once ours is there and whole. The one
+/// supervisor of this user is the only program that runs them.
+pub fn remove_outdated() {
+    if locate().is_ok_and(|found| found == user_runtime()) {
+        remove_others(&user_runtimes(), LOCK.version);
+    }
+}
+
+fn remove_others(dir: &Path, version: &str) {
+    for old in other_versions(dir, version) {
+        if let Err(e) = fs::remove_dir_all(&old) {
+            eprintln!("linmin-supervisor: {}: {e}", old.display());
+        }
+    }
+}
+
+/// The directories of `dir` named after another version. Links are not followed,
+/// and what is still being built has another kind of name.
+fn other_versions(dir: &Path, version: &str) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| e.file_name() != version && e.file_name().as_bytes()[0].is_ascii_digit())
+        .map(|e| e.path())
+        .collect()
 }
 
 /// Finds the runtime and checks it. A package puts one next to the supervisor;
@@ -279,8 +317,13 @@ pub fn install(progress: &(dyn Fn(u64, u64) + Sync)) -> Result<()> {
     let total = runtime_size + if need_installer { LOCK.installer.size } else { 0 };
     fs::create_dir_all(data_dir())?;
     if need_runtime {
+        if check_space(&data_dir()).is_err() {
+            // This version of the app cannot use them, and they take half of it.
+            remove_others(&user_runtimes(), LOCK.version);
+        }
         check_space(&data_dir())?;
         install_runtime(&|done| progress(done, total))?;
+        remove_outdated();
     }
     if need_installer {
         fs::create_dir_all(upstream_dir())?;
@@ -394,6 +437,29 @@ mod tests {
         for needed in ["components/tap_bridge", "components/rvpn_launcher.exe", "wine/bin/wineserver"] {
             assert!(LOCK.files.iter().any(|(s, p)| *p == needed && sha(s)), "{needed}");
         }
+    }
+
+    #[test]
+    fn only_runtimes_of_other_versions_are_removed() {
+        let root = std::env::temp_dir().join(format!("linmin-runtimes-{}", std::process::id()));
+        let elsewhere = root.join("elsewhere");
+        let dir = root.join("runtime");
+        for kept in [&elsewhere, &dir.join("1.1.3"), &dir.join(".staging-7"), &dir.join("notes")] {
+            fs::create_dir_all(kept).unwrap();
+            fs::write(kept.join("file"), "").unwrap();
+        }
+        fs::create_dir_all(dir.join("1.1.0/wine")).unwrap();
+        fs::create_dir_all(dir.join("1.1.30")).unwrap();
+        fs::write(dir.join("1.0"), "a file").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join("1.0.9")).unwrap();
+        assert_eq!(other_versions(&dir, "1.1.3").len(), 2);
+        remove_others(&dir, "1.1.3");
+        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, [".staging-7", "1.0", "1.0.9", "1.1.3", "notes"]);
+        assert!(elsewhere.join("file").exists() && dir.join("1.1.3/file").exists());
+        assert!(other_versions(&root.join("nothing here"), "1.1.3").is_empty());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -45,6 +45,12 @@ msgstr "Só altera a interface da VPN."
 msgid "Open"
 msgstr "Abrir"
 
+msgid "This version needs newer Radmin files."
+msgstr "Esta versão precisa de arquivos mais novos do Radmin."
+
+msgid "The download is about 180 MB. Your name and networks stay the same."
+msgstr "São cerca de 180 MB. Seu nome e suas redes continuam os mesmos."
+
 msgid "Radmin VPN for Linux is not installed yet."
 msgstr "O Radmin VPN para Linux ainda não está instalado."
 

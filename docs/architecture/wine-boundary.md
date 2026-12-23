@@ -148,6 +148,10 @@ digest and moved into place in one rename, to
 `runtime/` next to the supervisor (`linmin-supervisor runtime build`). The files
 that get executed are checked again before every start.
 
+When a release pins another version, the snapshot says `runtime_outdated` until the
+user downloads it. The runtimes of other versions are removed after that, or before
+the download if there is no room for both.
+
 ## Virtual adapter handoff
 
 | Path | Writer | Reader | Content |

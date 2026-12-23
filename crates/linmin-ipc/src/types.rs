@@ -292,6 +292,10 @@ pub enum Notice {
 pub struct Snapshot {
     pub phase: Phase,
     pub runtime: Runtime,
+    /// The runtime of an earlier version is there, and the one this version needs
+    /// is not. Not a state of `runtime`: an app from before would not know it.
+    #[serde(default)]
+    pub runtime_outdated: bool,
     /// This machine's address on the VPN.
     pub ip: Option<Ipv4Addr>,
     pub alias: String,
