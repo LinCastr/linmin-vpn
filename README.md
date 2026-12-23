@@ -6,20 +6,28 @@
 
 **A lightweight, native Linux front end for [Radmin VPN](https://www.radmin-vpn.com/).**
 
-![Linux](https://img.shields.io/badge/platform-Linux-1d2026?style=flat-square&logo=linux&logoColor=white)
-![Rust](https://img.shields.io/badge/made%20with-Rust-1d2026?style=flat-square&logo=rust&logoColor=white)
-![Slint](https://img.shields.io/badge/UI-Slint-1d2026?style=flat-square)
+![Linux](https://img.shields.io/badge/platform-Linux-35373b?style=flat-square&logo=linux&logoColor=white)
+![Rust](https://img.shields.io/badge/made%20with-Rust-35373b?style=flat-square&logo=rust&logoColor=white)
+![Slint](https://img.shields.io/badge/UI-Slint-35373b?style=flat-square)
 ![License](https://img.shields.io/badge/license-GPL--3.0-4d8eff?style=flat-square)
 
 </div>
 
+
+<div align="center">
+
+<img src="assets/screenshots/networks.png" width="270" alt="The main window: this computer's name and address, and three networks with their members">
+<img src="assets/screenshots/members.png" width="270" alt="The menu of a member: chat, ping, administrator, remove from the network">
+<img src="assets/screenshots/chat.png" width="270" alt="The chat of a network">
+
+</div>
 
 Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.com/baptisterajaut/radmin-vpn-linux) enables running it on Linux through Wine, it relies on the bundled legacy Wine GUI, requires a terminal window, and prompts for your administrator (`sudo`) password every single launch.
 
 **Linmin VPN** replaces the Wine GUI with a clean, native desktop application in Rust:
 
 - **Native window and tray:** a small Slint window and a tray icon (StatusNotifierItem). No terminal.
-- **The official service underneath:** Radmin's own Windows service runs under Wine, so your friends on Windows notice no difference. Create, join, approve and manage networks from the native window.
+- **The official service underneath:** Radmin's own Windows service runs under Wine, so your friends on Windows notice no difference. Create, join and manage networks, approve and remove members, and chat, all from the native window.
 - **Wine kept apart:** it runs in a bubblewrap sandbox with an empty home and no privileges.
 - **No password on every start:** a small network service does the few things that need root, and nothing else.
 - **Ready to host games:** opens the firewall for the VPN only, asks the router for a port over UPnP, has a connection check that says what is wrong and fixes what it can, and closes the ports you choose to friends.

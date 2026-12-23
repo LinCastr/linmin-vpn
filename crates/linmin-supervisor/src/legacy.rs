@@ -67,7 +67,13 @@ mod tests {
     use std::process::Command;
 
     fn sleeper(args: &[&str]) -> std::process::Child {
-        Command::new("sh").args(["-c", "sleep 60 & wait", "launcher"]).args(args).process_group(0).spawn().unwrap()
+        let child =
+            Command::new("sh").args(["-c", "sleep 60 & wait", "launcher"]).args(args).process_group(0).spawn().unwrap();
+        // `spawn` may return a moment before /proc has the command line.
+        while words(child.id() as i32).len() < 4 + args.len() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        child
     }
 
     #[test]

@@ -30,7 +30,13 @@ pub enum Request {
     /// Fetches, verifies and installs the pinned runtime in the background.
     InstallRuntime,
     CreateNetwork { name: String, password: String, allow_without_password: bool },
-    JoinNetwork { name: String, password: String },
+    JoinNetwork {
+        name: String,
+        password: String,
+        /// One of [`Request::PublicNetworks`]. Those have no password.
+        #[serde(default)]
+        public: bool,
+    },
     UpdateNetwork {
         id: NetworkId,
         name: String,
@@ -41,6 +47,16 @@ pub enum Request {
     LeaveNetwork { id: NetworkId },
     DeleteNetwork { id: NetworkId },
     ApproveJoin { id: NetworkId, node: u64 },
+    /// Removes a member, or turns down somebody who asked to join.
+    KickMember { id: NetworkId, node: u64 },
+    SetAdmin { id: NetworkId, node: u64, admin: bool },
+    /// Disconnects from a network without leaving it, or connects again.
+    SetNetworkEnabled { id: NetworkId, enabled: bool },
+    /// The public networks with `filter` in their name.
+    PublicNetworks { filter: String },
+    /// The last messages of a chat. Asking also marks them as read here.
+    Chat { with: ChatWith },
+    SendChat { with: ChatWith, text: String },
     Rename { alias: String },
     /// One ping, for a front end that shows them live.
     Ping { ip: Ipv4Addr },
@@ -59,6 +75,32 @@ pub enum Request {
     OpenRadminWindow { display: Display },
     /// Asks an idle supervisor to exit, so an updated one can take its place.
     Shutdown,
+}
+
+/// The other side of a chat: everybody in a network, or one person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatWith {
+    Network(NetworkId),
+    Node(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: u64,
+    /// Empty when the author is not known any more.
+    pub author: String,
+    /// Sent from this machine.
+    pub mine: bool,
+    /// Seconds since 1970, or 0 when the service did not say.
+    pub time: i64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicNetwork {
+    pub name: String,
+    pub members: u32,
 }
 
 /// What a session does besides connecting. All of it is undone at the end.
@@ -119,6 +161,8 @@ pub enum Response {
     /// How long the answer took, in milliseconds; `None` when none came in time.
     Ping(Option<f32>),
     Logs(Vec<Log>),
+    PublicNetworks(Vec<PublicNetwork>),
+    Chat(Vec<Message>),
     /// The request was accepted and has nothing to return.
     Done,
     Error(Fault),
@@ -140,6 +184,8 @@ pub enum FaultCode {
     /// The supervisor could not be found, started or reached.
     SupervisorUnavailable,
     BadRequest,
+    /// This Radmin installation has no window of its own (any more).
+    WindowMissing,
     /// The runtime has not been downloaded yet.
     RuntimeMissing,
     /// A runtime file does not match its pinned checksum.
@@ -277,6 +323,18 @@ pub struct Network {
     pub props_known: bool,
     pub can_delete: bool,
     pub last_admin: bool,
+    /// This machine is an administrator of it.
+    #[serde(default)]
+    pub admin: bool,
+    /// See [`Request::SetNetworkEnabled`].
+    #[serde(default)]
+    pub disabled: bool,
+    /// It has a chat.
+    #[serde(default)]
+    pub chat: bool,
+    /// Chat messages nobody looked at yet.
+    #[serde(default)]
+    pub unread: u32,
     pub nodes: Vec<Node>,
 }
 
@@ -289,6 +347,12 @@ pub struct Node {
     pub rtt_ms: Option<u32>,
     /// Asked to join and still waits for an administrator.
     pub applicant: bool,
+    /// An administrator of the network it is listed under.
+    #[serde(default)]
+    pub admin: bool,
+    /// Messages of the chat with only this person that nobody looked at yet.
+    #[serde(default)]
+    pub unread: u32,
 }
 
 /// A Radmin network GUID, as 32 lower-case hex digits on the wire.

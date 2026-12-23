@@ -243,8 +243,8 @@ msgstr "Atualizando…"
 msgid "A new version ({}) is available! Your current version is {}."
 msgstr "Uma nova versão ({}) está disponível! Sua versão atual é {}."
 
-msgid "Do you want to download and install the update now?"
-msgstr "Deseja baixar e instalar a atualização agora?"
+msgid "The app restarts by itself, and the VPN stays as it is."
+msgstr "O aplicativo reinicia sozinho, e a VPN fica como está."
 
 msgid "Downloading update…"
 msgstr "Baixando atualização…"
@@ -359,3 +359,60 @@ msgstr "Restaurar"
 
 msgid "The current one is deleted. If it has another identity, the networks you joined with it are lost."
 msgstr "A atual é apagada. Se ela tiver outra identidade, as redes em que você entrou com ela se perdem."
+
+msgid "Chat"
+msgstr "Conversa"
+
+msgid "Public networks"
+msgstr "Redes públicas"
+
+msgid "Public networks…"
+msgstr "Redes públicas…"
+
+msgid "disabled"
+msgstr "desativada"
+
+msgid "admin"
+msgstr "admin"
+
+msgid "Message"
+msgstr "Mensagem"
+
+msgid "Send"
+msgstr "Enviar"
+
+msgid "Part of the name"
+msgstr "Parte do nome"
+
+msgid "Search"
+msgstr "Procurar"
+
+msgid "Remove as administrator"
+msgstr "Tirar de administrador"
+
+msgid "Make administrator"
+msgstr "Tornar administrador"
+
+msgid "Remove from network…"
+msgstr "Remover da rede…"
+
+msgid "Enable network"
+msgstr "Ativar rede"
+
+msgid "Disable network"
+msgstr "Desativar rede"
+
+msgid "Join “{}”?"
+msgstr "Entrar em “{}”?"
+
+msgid "Anyone can be in a public network, and they reach the programs open on this computer. Settings can close ports to them."
+msgstr "Qualquer pessoa pode estar em uma rede pública e alcança os programas abertos neste computador. Nas configurações dá para fechar portas."
+
+msgid "Remove “{}”?"
+msgstr "Remover “{}”?"
+
+msgid "Remove"
+msgstr "Remover"
+
+msgid "They leave “{}”, and can come back with the password."
+msgstr "Sai de “{}”, e pode voltar com a senha."

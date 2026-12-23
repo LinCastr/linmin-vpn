@@ -195,6 +195,22 @@ fn tree_digest(root: &Path) -> Result<String> {
 /// Builds the runtime tree at `dest` from the pinned AppImage.
 pub fn build(appimage: &Path, dest: &Path) -> Result<()> {
     check(appimage, LOCK.appimage.sha256)?;
+    unpack(appimage, dest, verify_tree)
+}
+
+/// Builds a tree of another version, which nothing vouches for yet, and returns
+/// the `tree` and `file` lines that pin it.
+pub fn pin(appimage: &Path, dest: &Path) -> Result<String> {
+    unpack(appimage, dest, |_| Ok(()))?;
+    let mut lines = format!("tree {}\n", tree_digest(dest)?);
+    for (_, path) in &LOCK.files {
+        let sha256 = sha256_file(&dest.join(path)).with_context(|| format!("{path} is gone"))?;
+        lines += &format!("file {sha256} {path}\n");
+    }
+    Ok(lines)
+}
+
+fn unpack(appimage: &Path, dest: &Path, verify: impl Fn(&Path) -> Result<()>) -> Result<()> {
     if dest.exists() {
         bail!("{} already exists", dest.display());
     }
@@ -202,7 +218,10 @@ pub fn build(appimage: &Path, dest: &Path) -> Result<()> {
     fs::create_dir_all(parent)?;
     let staging = parent.join(format!(".staging-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
-    let result = assemble(appimage, &staging).and_then(|tree| Ok(fs::rename(tree, dest)?));
+    let result = assemble(appimage, &staging).and_then(|tree| {
+        verify(&tree)?;
+        Ok(fs::rename(tree, dest)?)
+    });
     let _ = fs::remove_dir_all(&staging);
     result
 }
@@ -237,7 +256,6 @@ fn assemble(appimage: &Path, staging: &Path) -> Result<PathBuf> {
     // The tray filter of upstream's own launcher.
     let _ = fs::remove_file(tree.join("components/rvpn_filter_ui"));
     remove_static_libs(&tree.join("wine/lib"))?;
-    verify_tree(&tree)?;
     Ok(tree)
 }
 
