@@ -1,0 +1,41 @@
+# Maintainer: LinCastr <https://github.com/LinCastr>
+pkgname=linmin-vpn
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='Native window and tray icon for Radmin VPN, with Wine sandboxed out of sight'
+arch=('x86_64')
+url='https://github.com/LinCastr/linmin-vpn'
+license=('GPL-3.0-or-later')
+depends=('libgcc' 'glibc' 'fontconfig' 'libxkbcommon' 'polkit' 'dbus' 'systemd' 'iproute2' 'bubblewrap' 'hicolor-icon-theme')
+makedepends=('cargo' 'git' 'mingw-w64-gcc')
+optdepends=('iptables: open an iptables or ufw firewall for games'
+            'nftables: open an nftables firewall for games'
+            'wl-clipboard: copy addresses on Wayland'
+            'xclip: copy addresses on X11')
+install=linmin-vpn.install
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+# Cargo already links with LTO, and makepkg's flags would break that.
+options=('!lto')
+
+prepare() {
+  cd "$pkgname"
+  cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+  cd "$pkgname"
+  CARGO_TARGET_DIR=target packaging/build.sh --frozen
+}
+
+check() {
+  cd "$pkgname"
+  # The rest needs network namespaces, which a clean chroot may not allow.
+  CARGO_TARGET_DIR=target cargo test --frozen --workspace -- \
+    --skip sessions --skip measures_loss_and_black_holes
+}
+
+package() {
+  cd "$pkgname"
+  packaging/install-tree.sh "$pkgdir" target/release
+}

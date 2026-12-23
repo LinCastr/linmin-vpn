@@ -6,7 +6,11 @@ graph itself is regenerated on demand and not committed.
 | Checkpoint | Files | Nodes | Edges | UI modules that touch Wine |
 |---|---|---|---|---|
 | v0.1.5, before the split | 25 | 548 | 1069 | `main`, `pipe`, `setup`, `vpn` |
-| after the managed runtime and tray cleanup | 48 | 911 | 1953 | none |
+| after the managed runtime and tray cleanup | 48 | 910 | 1949 | none |
+| v0.2.0 | 81 | 1384 | 2919 | none |
+
+The code grew because it now does what the AppImage's shell scripts, a root helper
+and the user's own firewall commands did before.
 
 Findings on v0.1.5 that shaped the split:
 
@@ -19,10 +23,11 @@ Findings on v0.1.5 that shaped the split:
 
 After the split, counting edges between directories:
 
-- `src/` (the front end) reaches `linmin-ipc` and nothing else of ours. The graph
-  lists two edges from it to the supervisor, both name collisions: zbus' `Value`
-  with `proto::Value`, and `update.rs` calling its own `download`. Cargo settles
-  it: the UI crate does not depend on the supervisor.
+- `src/` (the front end) reaches `linmin-ipc` and nothing else of ours, and neither
+  do the supervisor and `linmin-vpnd` reach each other. The graph lists five edges
+  that say otherwise. All are name collisions, such as zbus' `Value` with
+  `proto::Value`. Cargo settles it: `cargo tree` shows that each of the three depends
+  on `linmin-ipc` at most, and `linmin-vpnd` not even on that.
 - `linmin-ipc` has no edge to either side.
 - The host shares three things with the rest of the supervisor: the message types
   in `host/proto.rs`, the prefix layout, and the interface's name and index.

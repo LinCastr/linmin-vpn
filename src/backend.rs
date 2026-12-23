@@ -15,12 +15,16 @@ static LATEST: Mutex<Option<Snapshot>> = Mutex::new(None);
 pub fn start_polling() {
     std::thread::spawn(|| {
         loop {
-            let snap = ipc::ensure_running().and_then(|()| fetch()).unwrap_or_else(|f| Snapshot {
+            let snap = crate::update::complete_install()
+                .map_err(|e| Fault::new(FaultCode::SupervisorUnavailable, format!("{e:#}")))
+                .and_then(|()| ipc::ensure_running()).and_then(|()| fetch()).unwrap_or_else(|f| Snapshot {
                 phase: Phase::Failed(f),
                 ..Default::default()
             });
+            // Without a supervisor every round may mean a download.
+            let missing = matches!(&snap.phase, Phase::Failed(f) if f.code == FaultCode::SupervisorUnavailable);
             *LATEST.lock().unwrap() = Some(snap);
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_secs(if missing { 15 } else { 1 }));
         }
     });
 }

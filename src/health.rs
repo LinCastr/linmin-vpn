@@ -61,6 +61,13 @@ fn finding(f: &Finding) -> (String, String) {
         Finding::NetworkService(Some(f)) => {
             (tr!("Network service: not available", "Serviço de rede: indisponível"), describe(f))
         }
+        Finding::Isolation { active: true } => {
+            (tr!("Wine: kept apart from your files", "Wine: separado dos seus arquivos"), ok())
+        }
+        Finding::Isolation { active: false } => (
+            tr!("Wine: can read your files", "Wine: pode ler seus arquivos"),
+            no_sandbox_advice(),
+        ),
         Finding::Interface { up: true, mtu } => {
             (tr!("Interface: up, packets up to {mtu} bytes", "Interface: ativa, pacotes de até {mtu} bytes"), ok())
         }
@@ -189,6 +196,13 @@ fn peer(p: &PeerHealth) -> Line {
         String::new()
     };
     Line { verdict: p.verdict(), title: format!("{name}: {}", facts.join(", ")), advice }
+}
+
+pub fn no_sandbox_advice() -> String {
+    tr!(
+        "Install bubblewrap. If it is installed, the system forbids user namespaces.",
+        "Instale o bubblewrap. Se já estiver instalado, o sistema proíbe user namespaces."
+    )
 }
 
 #[cfg(test)]

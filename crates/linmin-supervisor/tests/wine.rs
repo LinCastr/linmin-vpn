@@ -214,6 +214,7 @@ fn from_nothing_to_teardown_and_back() {
         Finding::Interface { up: true, mtu: 1500 },
         Finding::Address(Some("26.1.2.3".parse().unwrap())),
         Finding::RadminService { answers: true },
+            Finding::Isolation { active: true },
         Finding::Route { elsewhere: None },
         Finding::Firewall(Extra::Active("no firewall".into())),
         Finding::PortMapping(Extra::Failed(f)),

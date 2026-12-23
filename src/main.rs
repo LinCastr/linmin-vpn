@@ -22,7 +22,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use linmin_ipc::{Fault, Finding, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
+use linmin_ipc::{Fault, Notice, Finding, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -633,6 +633,10 @@ fn cli(args: &[String]) -> Option<i32> {
         "tune" => cli_check(&Request::Tune),
         "install-service" | "install-helper" => cli_service(true),
         "remove-service" | "remove-helper" => cli_service(false),
+        "--version" => {
+            println!("linmin-vpn {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         _ => return None,
     };
     Some(match result {
@@ -673,14 +677,26 @@ fn cli_service(install: bool) -> Result<(), String> {
 }
 
 /// Starts the VPN and stays until it is up, so scripts can rely on the result.
+fn no_sandbox() -> String {
+    let advice = health::no_sandbox_advice();
+    tr!("Wine is running without isolation. {advice}", "O Wine está rodando sem isolamento. {advice}")
+}
+
 fn cli_up() -> Result<(), String> {
     let text = |f: Fault| f.to_string();
+    update::complete_install().map_err(|e| format!("{e:#}"))?;
     linmin_ipc::ensure_running().map_err(text)?;
     backend::send(&Request::Start(setup::load().network)).map_err(text)?;
     let mut last = None;
     loop {
-        match backend::fetch().map_err(text)?.phase {
-            Phase::On => return Ok(()),
+        let snap = backend::fetch().map_err(text)?;
+        match snap.phase {
+            Phase::On => {
+                if snap.notices.contains(&Notice::NoSandbox) {
+                    eprintln!("{}", no_sandbox());
+                }
+                return Ok(());
+            }
             Phase::Failed(f) => return Err(f.to_string()),
             Phase::Off | Phase::Stopping => return Err("turned off while connecting".into()),
             Phase::Starting(step) if Some(step) != last => {
@@ -838,6 +854,8 @@ fn main() {
                 Tray { ui: ui.as_weak(), phase: Phase::Off, ip: String::new() },
                 true,
             )
+            // Flatpak does not let an app own the name the protocol asks for.
+            .disable_dbus_name(setup::in_flatpak())
             .spawn()
             .ok()
         })
@@ -1383,6 +1401,7 @@ fn main() {
                 last_sig = sig;
                 networks_model.set_vec(rows);
             }
+            let exposed = snap.notices.contains(&Notice::NoSandbox);
             let ip = snap.ip.map(|ip| ip.to_string()).unwrap_or_default();
             let now = (snap.phase, ip);
             if last.as_ref() == Some(&now) {
@@ -1396,6 +1415,9 @@ fn main() {
                 Phase::Stopping => (3, String::new()),
                 Phase::Failed(f) => (4, backend::describe(f)),
             };
+            if exposed && *phase == Phase::On && !matches!(&last, Some((Phase::On, _))) {
+                toast_error(&ui, no_sandbox());
+            }
             ui.set_phase(code);
             ui.set_phase_detail(detail.into());
             ui.set_ip(ip.into());

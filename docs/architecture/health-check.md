@@ -12,6 +12,7 @@ typed facts; the front end words them (`src/health.rs`).
 | Interface | state and MTU of `radminvpn0` | |
 | Address | IPv4 address on the interface | |
 | Radmin service | it sent something in the last 30 s, across reconnections | |
+| Isolation | whether bubblewrap works here | |
 | Route | the source address the kernel picks towards each peer | a routing rule of its own, before those of other VPNs |
 | Firewall | what `linmin-vpnd` opened | opens it |
 | Router | the UPnP mapping | asks for one |

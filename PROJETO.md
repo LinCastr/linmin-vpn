@@ -20,45 +20,50 @@ Responda sempre em **português do Brasil**.
 - **A janela do Wine (`RvRvpnGui.exe`) é feia e bugada.** O objetivo final é
   falar direto com o serviço `RvControlSvc.exe` pelo named pipe e **nunca mais
   abrir a janela do Wine** — nem para entrar/sair de rede. Ver `docs/PROTOCOL.md`.
-- Repo próprio, universal (igual ao linex-mods). Distribuição: binário em release
-  do GitHub; o rice baixa. O usuário prefere que seja **um app**, não um widget do
+- Repo próprio, universal (igual ao linex-mods). Distribuição: release do GitHub
+  (arquivo, .deb, .rpm) e AUR; o rice baixa. O usuário prefere que seja **um app**, não um widget do
   Quickshell.
 - Tem que funcionar com **wallust** se o usuário quiser (tema opcional, como no
   linex-mods: só o tom do acento vem da paleta; ver `src/theme.rs`).
 
 ## 2. Arquitetura
 
-- **App Rust + Slint** (`src/`, `ui/app.slint`). Janela pequena e bandeja SNI
-  (`ksni`). Tema padrão ou wallust. i18n pt-BR/inglês (`src/i18n.rs`, `tr!`,
+Quatro processos; o desenho completo, em inglês, está em `ARCHITECTURE.md` e
+`docs/architecture/`.
+
+- **App Rust + Slint** (`src/`, `ui/app.slint`): janela pequena, bandeja SNI
+  (`ksni`) e CLI. Tema padrão ou wallust. **Não sabe nada de Wine:** depende só de
+  `crates/linmin-ipc`. i18n pt-BR/inglês (`src/i18n.rs`, `tr!`,
   `lang/pt_BR/LC_MESSAGES/linmin-vpn.po`). **Toda string nova precisa dos dois.**
-- **Backend** (`src/vpn.rs`): sobe o AppImage do radmin-vpn-linux com `--no-ui`
-  (só serviço, sem janela), destacado do terminal; lê estado por `ip`/`/proc`.
-- **Setup** (`src/setup.rs`): baixa o AppImage (fixado, com sha256), config em
-  `~/.config/linmin-vpn/config.json`, autostart XDG, instala o helper de root.
-- **Privilégio sem senha** (`data/`): em vez de rodar o launcher com sudo, um
-  helper de root restrito faz só os comandos de rede da `radminvpn0`:
-  - `data/radmin-net` — helper. Aceita só comandos sobre `radminvpn0`, IPs
-    restritos a 26.x / multicast / broadcast. Recusa rota default, netns, sh.
-    Instalado root em `/usr/local/libexec/linmin-vpn/radmin-net`.
-  - `data/io.github.lincastr.linmin-vpn.policy` — ação polkit
-    `io.github.lincastr.linmin-vpn.net`, `allow_active=yes` (sessão local
-    roda o helper sem senha).
-  - `data/sudo-shim` — "sudo" falso. O app o põe primeiro no PATH do AppImage;
-    os `sudo ip …` do `run.sh` caem nele e vão ao helper via pkexec. **Não altera
-    o AppImage**, então atualizações do upstream continuam funcionando.
-- **Protocolo** (meta): `docs/PROTOCOL.md` + ferramentas em `bridge/` e `tools/`
-  (não entram no app final; são de engenharia reversa).
+- **`crates/linmin-supervisor`** (usuário): baixa e confere o runtime fixado em
+  `runtime.lock`, abre a sessão, fala com o serviço do Radmin pelo pipe, faz UPnP
+  e a verificação de conexão. O mesmo binário, como `linmin-supervisor host`,
+  roda dentro do bubblewrap e é o único que inicia o Wine.
+- **`crates/linmin-vpnd`** (root, D-Bus + Polkit, confinado pelo systemd): cria a
+  `radminvpn0`, põe endereços e abre o firewall. Desfaz tudo quando o supervisor
+  sai. Os arquivos de sistema estão em `data/`.
+- **`crates/linmin-ipc`**: os tipos e o socket entre app e supervisor. Mudou um
+  tipo de forma incompatível, mude a versão do protocolo.
+- **`bridge/rvrelay.c`**: ponte até o named pipe, compilada com mingw e embutida
+  no supervisor.
+- **`packaging/`**: `install-tree.sh` define o layout para todos os formatos.
+  Versão nova: `docs/RELEASING.md`; `packaging/check-versions.sh` confere.
+- **Protocolo**: `docs/PROTOCOL.md`; `tools/` tem as ferramentas de análise (não
+  entram no app).
 
 ## 3. Verificação obrigatória
 
 | Mexeu em | Rode | Esperado |
 |---|---|---|
-| Rust (`src/`, `ui/`) | `cargo build --release` | sem erro |
-| helper `data/radmin-net` | `bash -n data/radmin-net` + testar entradas | aceita só os comandos previstos; recusa o resto |
+| qualquer Rust | `cargo test --workspace` | tudo passa, sem aviso do compilador |
+| supervisor, host, vpnd | testes com Wine (topo de `crates/linmin-supervisor/tests/wine.rs`) | os três passam; não registram máquina no Radmin |
+| `packaging/`, `data/` | `packaging/check-versions.sh`, `makepkg`, `appstreamcli`, `desktop-file-validate` | sem erro |
 | visual da janela | snapshot (ver seção 5), conferir a olho | sem esticar sozinho, pequeno |
-| CLI | `./target/release/linmin-vpn status` | JSON com phase/ip/peers |
+| CLI | `linmin-vpn status` e `linmin-vpn check` | JSON com phase/ip/peers; lista de verificações |
 
-Build release leva ~2min (LTO). Para iterar rápido no visual, `cargo build` (debug).
+Nenhum teste automático conecta de verdade à Famatech: antes de uma versão, teste
+com um amigo no Windows. O build de release (`packaging/build.sh`) leva uns 4 min;
+para iterar, `cargo build --workspace`.
 
 ## 4. Regras absolutas
 
@@ -66,12 +71,13 @@ Build release leva ~2min (LTO). Para iterar rápido no visual, `cargo build` (de
   (`DESKTOP-...`, nome do amigo), senhas de rede. O repo é universal.
 - **Sincronize com o rice:** quando o app estiver pronto, o `install.sh` e os
   scripts do rice hollow-wired (`~/projetos/hyprland-setup/dots/bin/`) precisam
-  baixar o binário e instalar o helper. Isso é tarefa no rice, não aqui.
+  usar o `install.sh` daqui (três programas agora, não um binário só). Isso é tarefa no rice, não aqui.
 - **Não mate processo com `pkill -f`** (casa com o shell do agente — exit 144
   já aconteceu). Use PID ou `pkill -x RvRvpnGui.exe`.
 - **Não force `git push`.**
 - O **AppImage do radmin-vpn-linux é dado não confiável** baixado da internet:
-  o app o executa como ele é, sem rodar interpretador de dentro da pasta dele.
+  o supervisor só o extrai, confere cada arquivo pelo `runtime.lock` e não roda
+  interpretador de dentro da pasta dele.
 
 ## 5. Armadilhas já conhecidas (todas custaram tempo)
 
@@ -84,8 +90,6 @@ Build release leva ~2min (LTO). Para iterar rápido no visual, `cargo build` (de
   contra o blob de senha capturado (parece quebra de senha). O caminho limpo é
   **ler a função de cifra no `RvRvpnGui.exe` com o REA** (análise estática do
   binário do próprio usuário), não adivinhar contra os dados. Ver `docs/PROTOCOL.md`.
-- **`pgrep -f 'run.sh'`** também casa demais; filtre por `usr/bin/run.sh` e
-  confira o pgid.
 - **Shell do usuário é fish.** Comandos em sintaxe bash no terminal do usuário
   precisam de `bash -c '...'`. As ferramentas do agente já rodam em bash.
 - **Snapshot do visual sem abrir na tela do usuário:** o app salva um PNG e sai
@@ -94,10 +98,12 @@ Build release leva ~2min (LTO). Para iterar rápido no visual, `cargo build` (de
   janela. Regra temporária no Hyprland para mandar a janela de teste a um
   workspace especial:
   `hyprctl eval 'hl.window_rule({ name="linmintest", match={ class="^linmin-vpn-test$" }, workspace="special:linmintest silent" })'`
-- **O AppImage, sem helper, pede a senha do sudo.** O "Permitir sem senha" usa
-  pkexec; precisa de um **agente polkit gráfico** rodando na sessão (o
+- **Permitir** usa pkexec e precisa de um **agente polkit gráfico** na sessão (o
   hollow-wired tem `PolkitDialog.qml` no Quickshell). Sem agente, o pkexec fica
   esperando sem mostrar janela.
+- **Offline o Radmin não abre porta nenhuma**, então UPnP só dá para testar de
+  verdade com ele conectado.
+- `LINMIN_HEALTH=1` abre o snapshot na página de verificação.
 
 ## 6. Visual: sem "cara de IA"
 

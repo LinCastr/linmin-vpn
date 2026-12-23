@@ -1,0 +1,4 @@
+# The compiler releases are built with. rustup follows this file.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

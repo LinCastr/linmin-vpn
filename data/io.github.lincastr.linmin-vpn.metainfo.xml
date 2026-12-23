@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.lincastr.linmin-vpn</id>
+  <name>Linmin VPN</name>
+  <summary>Play LAN games with friends on Radmin VPN networks</summary>
+  <summary xml:lang="pt-BR">Jogue em LAN com amigos nas redes do Radmin VPN</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.lincastr">
+    <name>LinCastr</name>
+  </developer>
+  <description>
+    <p>Linmin VPN is a native window and tray icon for Radmin VPN on Linux. Create and join the same networks as your friends on Windows, without a terminal or a password on every start.</p>
+    <p>The official Radmin VPN service runs under Wine in a sandbox, so it stays compatible with every Windows client.</p>
+    <p>Linmin VPN is a community project. It is not affiliated with Famatech, the makers of Radmin VPN.</p>
+    <p xml:lang="pt-BR">O Linmin VPN é uma janela nativa e um ícone na bandeja para o Radmin VPN no Linux. Crie e entre nas mesmas redes dos seus amigos no Windows, sem terminal e sem senha a cada início.</p>
+    <p xml:lang="pt-BR">O serviço oficial do Radmin VPN roda no Wine dentro de uma sandbox, então continua compatível com todos os clientes do Windows.</p>
+    <p xml:lang="pt-BR">O Linmin VPN é um projeto da comunidade, sem ligação com a Famatech, que faz o Radmin VPN.</p>
+  </description>
+  <launchable type="desktop-id">linmin-vpn.desktop</launchable>
+  <url type="homepage">https://github.com/LinCastr/linmin-vpn</url>
+  <url type="bugtracker">https://github.com/LinCastr/linmin-vpn/issues</url>
+  <categories>
+    <category>Network</category>
+  </categories>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="0.2.0" date="2026-12-23"/>
+  </releases>
+</component>

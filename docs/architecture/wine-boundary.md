@@ -66,6 +66,7 @@ in a 0700 directory and the peer's uid is checked as well.
 | `snapshot` | none | phase, address, networks, runtime state, notices |
 | `start` (options), `stop` | turn the VPN on or off | at once; progress is in the snapshot |
 | `configure` (options) | firewall, port mapping and LAN broadcast, applied live | |
+| `check_health`, `tune` | measure the connection; `tune` first applies the fixes | findings and one entry per peer ([health-check.md](health-check.md)) |
 | `clear_failure` | forget the last error | |
 | `install_runtime` | fetch and verify the pinned runtime | at once; progress is in the snapshot |
 | `create_network`, `join_network` | Radmin commands 2 and 3 | after the service replies (15 s limit) |

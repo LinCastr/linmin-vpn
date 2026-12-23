@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use linmin_ipc::{Channel, Finding, Health, Node, PeerHealth, Snapshot};
+use linmin_ipc::{Channel, Finding, Health, Node, Notice, PeerHealth, Snapshot};
 
 use crate::host::prefix::Prefix;
 use crate::net::{self, Net};
@@ -21,10 +21,15 @@ pub fn check_off(snapshot: &Snapshot) -> Health {
             Finding::VpnOff,
             Finding::Runtime(snapshot.runtime.clone()),
             Finding::NetworkService(service),
+            isolation(snapshot),
             Finding::Nat(probe::nat(probe::STUN_SERVERS, None)),
         ],
         peers: Vec::new(),
     }
+}
+
+fn isolation(snapshot: &Snapshot) -> Finding {
+    Finding::Isolation { active: !snapshot.notices.contains(&Notice::NoSandbox) }
 }
 
 pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>) -> Health {
@@ -45,6 +50,7 @@ pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>) -> H
                 Finding::Interface { up: net::busy(), mtu },
                 Finding::Address(snapshot.ip),
                 Finding::RadminService { answers },
+                isolation(snapshot),
                 Finding::Route { elsewhere },
                 Finding::Firewall(snapshot.firewall.clone()),
                 Finding::PortMapping(snapshot.port_mapping.clone()),
