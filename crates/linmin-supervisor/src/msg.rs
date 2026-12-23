@@ -20,11 +20,26 @@ pub mod cmd {
     pub const JOIN_NETWORK: u32 = 3;
     pub const SWITCH_POWER: u32 = 4;
     pub const LEAVE_NETWORK: u32 = 5;
+    pub const KICK_NODE: u32 = 6;
+    pub const ENABLE_NETWORK: u32 = 8;
     pub const APPROVE_JOIN: u32 = 10;
     pub const UPDATE_NETWORK: u32 = 14;
     pub const DELETE_NETWORK: u32 = 15;
+    pub const GRANT_ADMIN: u32 = 16;
+    pub const REVOKE_ADMIN: u32 = 17;
     pub const CHANGE_ALIAS: u32 = 18;
+    pub const ENUM_PUBLIC_NETWORKS: u32 = 19;
     pub const UPDATE_VISIBLE_NODES: u32 = 20;
+    pub const CHAT: u32 = 29;
+}
+
+/// What a [`cmd::CHAT`] asks for.
+mod chat {
+    pub const START: u32 = 0;
+    pub const POST: u32 = 2;
+    pub const HISTORY: u32 = 9;
+    /// From the newest message back.
+    pub const UP: u32 = 0;
 }
 
 // Attribute tags used when building commands.
@@ -37,15 +52,22 @@ mod tag {
     pub const NET_GUID: u16 = 0x0309;
     pub const PASSWORD_BLOB: u16 = 0x030d;
     pub const POWER: u16 = 0x0311;
+    pub const ENABLED: u16 = 0x0316;
     pub const NET_PROP_B: u16 = 0x031c;
     pub const NET_PROP_C: u16 = 0x0323;
-    pub const JOIN_BOOL: u16 = 0x033f;
+    pub const PUBLIC: u16 = 0x033f;
     pub const VISIBLE_PARAM: u16 = 0x0376;
+    pub const CHAT_CODE: u16 = 0x0380;
+    pub const CHAT_ID: u16 = 0x0381;
+    pub const CHAT_LOCAL_ID: u16 = 0x0384;
+    pub const CHAT_TEXT: u16 = 0x0386;
+    pub const CHAT_DIRECTION: u16 = 0x0397;
     pub const NODE_ID: u16 = 0x01e1;
     pub const JOIN_NET_ARGS: u16 = 0x131b;
     pub const UPDATE_NET_ARGS: u16 = 0x132a;
     pub const CREATE_NET_ARGS: u16 = 0x132b;
     pub const VISIBLE_ARGS: u16 = 0x1344;
+    pub const CHAT_ARGS: u16 = 0x1352;
 }
 
 /// Starts a command: request id then command code. Args are appended by caller.
@@ -101,11 +123,11 @@ pub fn create_network(
 /// Joins an existing network (command 3). An empty password sends no blob at
 /// all, like the original GUI: on a network that allows connect requests
 /// without password this asks an administrator to approve the join.
-pub fn join_network(req_id: u32, name: &str, password: &str) -> Vec<Attr> {
+/// `public` is for the networks that [`enum_public_networks`] lists.
+pub fn join_network(req_id: u32, name: &str, password: &str, public: bool) -> Vec<Attr> {
     let mut m = head(req_id, cmd::JOIN_NETWORK);
     let mut args = vec![
-        // The GUI sets this on its "Gaming network" tab; plain networks send false.
-        Attr::bool(tag::JOIN_BOOL, false),
+        Attr::bool(tag::PUBLIC, public),
         Attr::str(tag::NET_NAME, name),
     ];
     if !password.is_empty() {
@@ -129,13 +151,71 @@ pub fn leave_network(req_id: u32, net: [u8; 16]) -> Vec<Attr> {
     m
 }
 
-/// Lets an applicant into a network this machine administers (command 10).
-/// The service reads `0309` and `01e1` at the top level, no container.
-pub fn approve_join(req_id: u32, net: [u8; 16], node: u64) -> Vec<Attr> {
-    let mut m = head(req_id, cmd::APPROVE_JOIN);
+/// What an administrator does to a member. The service reads `0309` and `01e1`
+/// at the top level, no container.
+fn about_member(req_id: u32, code: u32, net: [u8; 16], node: u64) -> Vec<Attr> {
+    let mut m = head(req_id, code);
     m.push(Attr::guid(tag::NET_GUID, net));
     m.push(Attr::new(tag::NODE_ID, Value::U64(node)));
     m
+}
+
+/// Lets an applicant into a network this machine administers (command 10).
+pub fn approve_join(req_id: u32, net: [u8; 16], node: u64) -> Vec<Attr> {
+    about_member(req_id, cmd::APPROVE_JOIN, net, node)
+}
+
+/// Removes a member or turns an applicant away (command 6).
+pub fn kick_node(req_id: u32, net: [u8; 16], node: u64) -> Vec<Attr> {
+    about_member(req_id, cmd::KICK_NODE, net, node)
+}
+
+/// Makes a member an administrator, or a plain member again (commands 16 and 17).
+pub fn set_admin(req_id: u32, net: [u8; 16], node: u64, admin: bool) -> Vec<Attr> {
+    about_member(req_id, if admin { cmd::GRANT_ADMIN } else { cmd::REVOKE_ADMIN }, net, node)
+}
+
+/// Connects this machine to a network it stays a member of, or not (command 8).
+pub fn enable_network(req_id: u32, net: [u8; 16], enabled: bool) -> Vec<Attr> {
+    let mut m = head(req_id, cmd::ENABLE_NETWORK);
+    m.push(Attr::guid(tag::NET_GUID, net));
+    m.push(Attr::bool(tag::ENABLED, enabled));
+    m
+}
+
+/// Asks for the public networks whose name has `filter` in it (command 19).
+pub fn enum_public_networks(req_id: u32, filter: &str) -> Vec<Attr> {
+    let mut m = head(req_id, cmd::ENUM_PUBLIC_NETWORKS);
+    m.push(Attr::str(tag::NET_NAME, filter));
+    m
+}
+
+fn chat(req_id: u32, code: u32, args: Vec<Attr>) -> Vec<Attr> {
+    let mut m = head(req_id, cmd::CHAT);
+    m.push(Attr::container(tag::CHAT_ARGS, [vec![Attr::u32(tag::CHAT_CODE, code)], args].concat()));
+    m
+}
+
+/// Opens a chat with one other person; the reply has its id.
+pub fn chat_start(req_id: u32, node: u64) -> Vec<Attr> {
+    chat(req_id, chat::START, vec![Attr::new(tag::NODE_ID, Value::U64(node))])
+}
+
+/// Sends a message. `local_id` is any number but 0.
+pub fn chat_post(req_id: u32, id: u64, local_id: u32, text: &str) -> Vec<Attr> {
+    chat(req_id, chat::POST, vec![
+        Attr::new(tag::CHAT_ID, Value::U64(id)),
+        Attr::u32(tag::CHAT_LOCAL_ID, local_id),
+        Attr::new(tag::CHAT_TEXT, Value::Text(text.into())),
+    ])
+}
+
+/// Asks for the last messages, as Radmin's window does when it opens a chat.
+pub fn chat_history(req_id: u32, id: u64) -> Vec<Attr> {
+    chat(req_id, chat::HISTORY, vec![
+        Attr::new(tag::CHAT_ID, Value::U64(id)),
+        Attr::u32(tag::CHAT_DIRECTION, chat::UP),
+    ])
 }
 
 /// Deletes a network the user owns (command 15).
@@ -206,7 +286,7 @@ mod tests {
 
     #[test]
     fn join_without_password_sends_no_blob() {
-        let args = |pw: &str| match first(&join_network(1, "Room", pw), tag::JOIN_NET_ARGS) {
+        let args = |pw: &str| match first(&join_network(1, "Room", pw, false), tag::JOIN_NET_ARGS) {
             Value::Container(c) => c.clone(),
             _ => panic!("join args"),
         };
@@ -220,6 +300,32 @@ mod tests {
         assert_eq!(first(&m, tag::CMD), &Value::U32(10));
         assert_eq!(first(&m, tag::NET_GUID), &Value::Guid([0x11; 16]));
         assert_eq!(first(&m, tag::NODE_ID), &Value::U64(42));
+    }
+
+    #[test]
+    fn member_and_network_commands() {
+        let code = |m: &[Attr]| first(m, tag::CMD).clone();
+        let m = kick_node(7, [0x11; 16], 42);
+        assert_eq!((code(&m), first(&m, tag::NODE_ID)), (Value::U32(6), &Value::U64(42)));
+        assert_eq!(code(&set_admin(7, [0x11; 16], 42, true)), Value::U32(16));
+        assert_eq!(code(&set_admin(7, [0x11; 16], 42, false)), Value::U32(17));
+        let m = enable_network(7, [0x11; 16], false);
+        assert_eq!((code(&m), first(&m, 0x0316)), (Value::U32(8), &Value::Bool(false)));
+        let m = enum_public_networks(7, "chess");
+        assert_eq!((code(&m), first(&m, 0x0306)), (Value::U32(19), &Value::Str("chess".into())));
+    }
+
+    #[test]
+    fn chat_commands_keep_the_order_of_radmins_window() {
+        let args = |m: Vec<Attr>| match first(&m, 0x1352) {
+            Value::Container(c) => c.iter().map(|a| (a.tag, a.value.clone())).collect::<Vec<_>>(),
+            _ => panic!("chat args"),
+        };
+        assert_eq!(args(chat_start(1, 9)), [(0x0380, Value::U32(0)), (0x01e1, Value::U64(9))]);
+        assert_eq!(args(chat_history(1, 5)), [(0x0380, Value::U32(9)), (0x0381, Value::U64(5)), (0x0397, Value::U32(0))]);
+        let post = args(chat_post(1, 5, 3, "hi"));
+        assert_eq!(post.iter().map(|a| a.0).collect::<Vec<_>>(), [0x0380, 0x0381, 0x0384, 0x0386]);
+        assert_eq!(post[3].1, Value::Text("hi".into()));
     }
 
     #[test]
@@ -286,7 +392,7 @@ mod tests {
         assert_eq!(first(&m_create, 0x034a), &Value::U32(1));
         assert_eq!(first(&m_create, 0x0300), &Value::U32(cmd::CREATE_NETWORK));
 
-        let m_join = join_network(2, "SalaJogo", "senha123");
+        let m_join = join_network(2, "SalaJogo", "senha123", false);
         assert_eq!(first(&m_join, 0x034a), &Value::U32(2));
         assert_eq!(first(&m_join, 0x0300), &Value::U32(cmd::JOIN_NETWORK));
     }

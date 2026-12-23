@@ -22,9 +22,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
+use crate::chat::{self, Chats};
 use crate::msg;
 use crate::proto::{decode_body, encode_frame, Attr, FrameReader, Value};
-use crate::state::State;
+use crate::state::{State, role};
 
 const TAG_REQ_ID: u16 = 0x034a;
 const TAG_RESULT: u16 = 0x0310;
@@ -56,8 +57,10 @@ impl std::fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
-type CommandResult = std::result::Result<(), CommandError>;
-type PendingReplies = Arc<Mutex<HashMap<u32, mpsc::Sender<u32>>>>;
+type CommandResult<T = ()> = std::result::Result<T, CommandError>;
+/// The result code of a reply and everything in it.
+type Reply = (u32, Vec<Attr>);
+type PendingReplies = Arc<Mutex<HashMap<u32, mpsc::Sender<Reply>>>>;
 
 /// A live connection to the service through the relay. Dropping it stops the
 /// relay and the reader/heartbeat threads.
@@ -65,6 +68,7 @@ pub struct Client {
     socket: UnixStream,
     writer: Mutex<UnixStream>,
     state: Arc<Mutex<State>>,
+    chats: Arc<Mutex<Chats>>,
     pending: PendingReplies,
     next_id: AtomicU32,
     alive: Arc<AtomicBool>,
@@ -74,7 +78,8 @@ pub struct Client {
 
 impl Client {
     /// Connects through the host's relay socket and starts pumping frames.
-    pub fn connect(relay: &Path) -> Result<Client> {
+    /// `before` is the last state another connection saw.
+    pub fn connect(relay: &Path, chats: Arc<Mutex<Chats>>, before: Option<&State>) -> Result<Client> {
         let socket = UnixStream::connect(relay).context("relay socket")?;
         // A stuck relay fails the command instead of freezing its caller.
         socket.set_write_timeout(Some(COMMAND_TIMEOUT))?;
@@ -84,19 +89,22 @@ impl Client {
         let pending: PendingReplies = Arc::new(Mutex::new(HashMap::new()));
         let alive = Arc::new(AtomicBool::new(true));
         let heard = Arc::new(AtomicBool::new(false));
+        chats.lock().unwrap().reconnected();
 
         // Reader: relay -> frames -> pending replies & state.
         {
-            let state = Arc::clone(&state);
+            let latencies = before.cloned();
+            let (state, chats) = (Arc::clone(&state), Arc::clone(&chats));
             let pending = Arc::clone(&pending);
             let (alive, heard) = (Arc::clone(&alive), Arc::clone(&heard));
-            thread::spawn(move || read_loop(reader, state, pending, alive, heard));
+            thread::spawn(move || read_loop(reader, state, chats, latencies, pending, alive, heard));
         }
 
         Ok(Client {
             socket,
             writer,
             state,
+            chats,
             pending,
             next_id: AtomicU32::new(1),
             alive,
@@ -142,7 +150,7 @@ impl Client {
         req_id: u32,
         attrs: &[Attr],
         timeout: Duration,
-    ) -> CommandResult {
+    ) -> CommandResult<Vec<Attr>> {
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(req_id, tx);
         if let Err(e) = self.send(attrs) {
@@ -151,8 +159,8 @@ impl Client {
         }
         match rx.recv_timeout(timeout) {
             // 0 = OK; 1029 (0x405) shares the empty/OK handler in RvRvpnGui.exe.
-            Ok(0 | 1029) => Ok(()),
-            Ok(code) => Err(CommandError::Service(code)),
+            Ok((0 | 1029, reply)) => Ok(reply),
+            Ok((code, _)) => Err(CommandError::Service(code)),
             Err(RecvTimeoutError::Timeout) => {
                 self.pending.lock().unwrap().remove(&req_id);
                 Err(CommandError::Timeout)
@@ -171,17 +179,18 @@ impl Client {
     ) -> CommandResult {
         let id = self.next_id();
         let attrs = msg::create_network(id, name, password, allow_without_password);
-        self.send_and_wait(id, &attrs, COMMAND_TIMEOUT)
+        self.send_and_wait(id, &attrs, COMMAND_TIMEOUT).map(drop)
     }
 
     pub fn join_network(
         &self,
         name: &str,
         password: &str,
+        public: bool,
     ) -> CommandResult {
         let id = self.next_id();
-        let attrs = msg::join_network(id, name, password);
-        self.send_and_wait(id, &attrs, COMMAND_TIMEOUT)
+        let attrs = msg::join_network(id, name, password, public);
+        self.send_and_wait(id, &attrs, COMMAND_TIMEOUT).map(drop)
     }
 
     pub fn switch_power(&self, on: bool) -> CommandResult {
@@ -194,7 +203,69 @@ impl Client {
 
     pub fn approve_join(&self, net: [u8; 16], node: u64) -> CommandResult {
         self.send(&msg::approve_join(self.next_id(), net, node))?;
-        self.state.lock().unwrap().mark_approved(net, node);
+        self.state.lock().unwrap().set_role(net, node, role::MEMBER);
+        Ok(())
+    }
+
+    pub fn kick_node(&self, net: [u8; 16], node: u64) -> CommandResult {
+        let id = self.next_id();
+        self.send_and_wait(id, &msg::kick_node(id, net, node), COMMAND_TIMEOUT)?;
+        self.state.lock().unwrap().remove_node(net, node);
+        Ok(())
+    }
+
+    pub fn set_admin(&self, net: [u8; 16], node: u64, admin: bool) -> CommandResult {
+        let id = self.next_id();
+        self.send_and_wait(id, &msg::set_admin(id, net, node, admin), COMMAND_TIMEOUT)?;
+        self.state.lock().unwrap().set_role(net, node, if admin { role::ADMIN } else { role::MEMBER });
+        Ok(())
+    }
+
+    pub fn enable_network(&self, net: [u8; 16], enabled: bool) -> CommandResult {
+        let id = self.next_id();
+        self.send_and_wait(id, &msg::enable_network(id, net, enabled), COMMAND_TIMEOUT)?;
+        self.state.lock().unwrap().set_disabled(net, !enabled);
+        Ok(())
+    }
+
+    pub fn public_networks(&self, filter: &str) -> CommandResult<Vec<linmin_ipc::PublicNetwork>> {
+        let id = self.next_id();
+        let reply = self.send_and_wait(id, &msg::enum_public_networks(id, filter), COMMAND_TIMEOUT)?;
+        Ok(parse_public_networks(&reply))
+    }
+
+    /// Fetches the last messages of a chat into [`Chats`].
+    pub fn chat_history(&self, chat: u64) -> CommandResult {
+        let id = self.next_id();
+        self.send_and_wait(id, &msg::chat_history(id, chat), COMMAND_TIMEOUT)?;
+        self.chats.lock().unwrap().set_complete(chat, true);
+        Ok(())
+    }
+
+    /// The chat with one person, opening it when there is none yet.
+    pub fn private_chat(&self, node: u64) -> CommandResult<u64> {
+        if let Some(chat) = self.chats.lock().unwrap().private(node) {
+            return Ok(chat);
+        }
+        let id = self.next_id();
+        let reply = self.send_and_wait(id, &msg::chat_start(id, node), COMMAND_TIMEOUT)?;
+        // Some answers may only say yes, and the chat follows as an event.
+        for _ in 0..20 {
+            let chat = chat::chat_of(&reply).or(self.chats.lock().unwrap().private(node));
+            if let Some(chat) = chat {
+                self.chats.lock().unwrap().set_private(node, chat);
+                return Ok(chat);
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        Err(CommandError::Timeout)
+    }
+
+    pub fn chat_post(&self, chat: u64, text: &str) -> CommandResult {
+        let id = self.next_id();
+        self.send_and_wait(id, &msg::chat_post(id, chat, id, text), COMMAND_TIMEOUT)?;
+        // The service may not echo it as news.
+        self.chats.lock().unwrap().set_complete(chat, false);
         Ok(())
     }
 
@@ -247,6 +318,26 @@ impl Drop for Client {
     }
 }
 
+/// `1310` { total, `1333` { name, members }… }
+fn parse_public_networks(reply: &[Attr]) -> Vec<linmin_ipc::PublicNetwork> {
+    let inside = |attrs: &[Attr], tag: u16| -> Vec<Vec<Attr>> {
+        let found = attrs.iter().filter(|a| a.tag == tag);
+        found.filter_map(|a| if let Value::Container(c) = &a.value { Some(c.clone()) } else { None }).collect()
+    };
+    let entry = |fields: &Vec<Attr>| {
+        let name = fields.iter().find_map(|a| match &a.value {
+            Value::Str(s) if a.tag == 0x0306 => Some(s.clone()),
+            _ => None,
+        })?;
+        let members = fields.iter().find_map(|a| match a.value {
+            Value::U32(n) if a.tag == 0x0341 => Some(n),
+            _ => None,
+        });
+        Some(linmin_ipc::PublicNetwork { name, members: members.unwrap_or(0) })
+    };
+    inside(reply, 0x1310).iter().flat_map(|list| inside(list, 0x1333)).filter_map(|e| entry(&e)).collect()
+}
+
 /// Extracts `(req_id, result_code)` from a command reply frame (`034a` + `0310`).
 fn parse_reply(attrs: &[Attr]) -> Option<(u32, u32)> {
     let mut req_id = None;
@@ -268,6 +359,8 @@ fn parse_reply(attrs: &[Attr]) -> Option<(u32, u32)> {
 fn read_loop(
     mut relay: impl Read,
     state: Arc<Mutex<State>>,
+    chats: Arc<Mutex<Chats>>,
+    before: Option<State>,
     pending: PendingReplies,
     alive: Arc<AtomicBool>,
     heard: Arc<AtomicBool>,
@@ -286,12 +379,23 @@ fn read_loop(
                 if std::env::var_os("LINMIN_PIPE_RAW").is_some() {
                     eprintln!("--- frame ({} bytes) ---\n{attrs:#x?}", body.len());
                 }
+                let own_id = {
+                    let mut state = state.lock().unwrap();
+                    let first = state.networks.is_empty();
+                    if state.apply(&attrs) && first {
+                        if let Some(before) = &before {
+                            state.keep_latencies(before);
+                        }
+                    }
+                    state.self_id
+                };
+                chats.lock().unwrap().apply(&attrs, own_id);
+                // Last, so that whoever waits finds the news already in place.
                 if let Some((req_id, result)) = parse_reply(&attrs) {
                     if let Some(tx) = pending.lock().unwrap().remove(&req_id) {
-                        let _ = tx.send(result);
+                        let _ = tx.send((result, attrs));
                     }
                 }
-                state.lock().unwrap().apply(&attrs);
             }
         }
     }
@@ -333,11 +437,20 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         pending.lock().unwrap().insert(42, tx);
 
-        read_loop(Cursor::new(frame), state, Arc::clone(&pending), Arc::clone(&alive), Arc::clone(&heard));
+        read_loop(Cursor::new(frame), state, Arc::default(), None, Arc::clone(&pending), Arc::clone(&alive), Arc::clone(&heard));
 
         assert!(heard.load(Ordering::Relaxed));
-        assert_eq!(rx.recv_timeout(Duration::from_millis(50)), Ok(1002));
+        assert_eq!(rx.recv_timeout(Duration::from_millis(50)).map(|r| r.0), Ok(1002));
         assert!(!alive.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn public_networks_come_out_of_their_reply() {
+        let one = |name: &str, n| Attr::container(0x1333, vec![Attr::str(0x0306, name), Attr::u32(0x0341, n)]);
+        let list = vec![Attr::str(0x0306, "filter"), Attr::u32(0x0341, 2), one("Chess", 12), one("Racing", 0)];
+        let found = parse_public_networks(&[Attr::u32(TAG_RESULT, 0), Attr::container(0x1310, list)]);
+        assert_eq!(found.iter().map(|n| (n.name.as_str(), n.members)).collect::<Vec<_>>(), [("Chess", 12), ("Racing", 0)]);
+        assert!(parse_public_networks(&[]).is_empty());
     }
 
     #[test]
@@ -349,7 +462,7 @@ mod tests {
         pending.lock().unwrap().insert(99, tx);
 
         let heard = Arc::new(AtomicBool::new(false));
-        read_loop(Cursor::new(Vec::<u8>::new()), state, Arc::clone(&pending), alive, heard);
+        read_loop(Cursor::new(Vec::<u8>::new()), state, Arc::default(), None, Arc::clone(&pending), alive, heard);
 
         assert_eq!(
             rx.recv_timeout(Duration::from_millis(50)),
