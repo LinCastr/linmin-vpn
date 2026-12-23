@@ -1,7 +1,7 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        0.3.5
+Version:        0.3.6
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later
@@ -79,6 +79,10 @@ rm -r %{buildroot}%{_datadir}/licenses
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.3.6-1
+- Peers' status changes at once; chat, member management and public networks
+- New colours, and the app restarts by itself after an update
+
 * Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.3.5-1
 - Blocked ports, live ping, diagnostic report, Radmin reset and more fixes
 
