@@ -4,6 +4,7 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Sender, channel};
@@ -36,6 +37,8 @@ struct State {
     options: Options,
     /// To the extras thread, while the VPN is up.
     extras: Option<Sender<Options>>,
+    /// While the interface exists.
+    net: Option<Arc<Net>>,
 }
 
 pub fn log_path() -> PathBuf {
@@ -61,6 +64,7 @@ impl Engine {
             window_open: false,
             options,
             extras: None,
+            net: None,
         })), Arc::default());
         let me = engine.clone();
         // The sandbox dies with the thread that started it, so that thread is
@@ -87,6 +91,19 @@ impl Engine {
     pub fn extras(&self) -> (Extra, Extra) {
         let r = self.1.lock().unwrap();
         (r.firewall.clone(), r.port_mapping.clone())
+    }
+
+    pub fn router(&self) -> Option<IpAddr> {
+        self.1.lock().unwrap().router
+    }
+
+    pub fn options(&self) -> Options {
+        self.0.lock().unwrap().options
+    }
+
+    /// The session's hold on the interface, while there is one.
+    pub fn net(&self) -> Option<Arc<Net>> {
+        self.0.lock().unwrap().net.clone()
     }
 
     pub fn configure(&self, options: Options) {
@@ -163,6 +180,7 @@ impl Engine {
                 .map_err(|e| Fault::new(FaultCode::RuntimeCorrupt, format!("{e:#}")))?;
         }
         let net = Arc::new(Net::connect()?);
+        self.0.lock().unwrap().net = Some(Arc::clone(&net));
         let mut child = host_command(&config)
             .and_then(|mut c| c.stderr(log).spawn())
             .map_err(|e| io("start the Wine host", e))?;
@@ -177,7 +195,10 @@ impl Engine {
         }
         let result = self.follow(&mut child, &config, &net, wanted);
         // Closing the channel is what ends the extras thread.
-        self.0.lock().unwrap().extras = None;
+        {
+            let mut s = self.0.lock().unwrap();
+            (s.extras, s.net) = (None, None);
+        }
         let status = child.wait();
         // Removes the interface and the firewall rules.
         net.close();

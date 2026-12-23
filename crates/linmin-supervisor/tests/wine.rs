@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{Extra, Fault, FaultCode, Notice, Options, Phase, Request, Response, Runtime, Snapshot, read_message, write_message};
+use linmin_ipc::{Extra, Fault, FaultCode, Finding, Nat, Notice, Options, Phase, Request, Response, Runtime, Snapshot, read_message, write_message};
 
 struct Session {
     dir: PathBuf,
@@ -64,6 +64,17 @@ impl Session {
         let me = Self { dir, child };
         me.wait("the supervisor", 10, || UnixStream::connect(me.socket()).is_ok());
         me
+    }
+
+    /// Runs a command in the session's network, as its root.
+    fn inside(&self, command: &str) {
+        let children = format!("/proc/{0}/task/{0}/children", self.child.id());
+        let child = std::fs::read_to_string(children).unwrap();
+        let status = Command::new("nsenter")
+            .args(["--target", child.trim(), "--user", "--net", "--preserve-credentials", "sh", "-c", command])
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
 
     fn socket(&self) -> PathBuf {
@@ -190,6 +201,33 @@ fn from_nothing_to_teardown_and_back() {
     s.wait("the port mapping", 30, || !matches!(s.snapshot().port_mapping, Extra::Off | Extra::Working));
     let Extra::Failed(f) = s.snapshot().port_mapping else { panic!("a router?") };
     assert_eq!(f.code, FaultCode::NoOpenPort, "{f}");
+
+    // The health check: all well here, except for having no internet.
+    let start = Instant::now();
+    let health = |req: &Request| match s.call(req) {
+        Response::Health(h) => h,
+        other => panic!("{other:?}"),
+    };
+    let found = health(&Request::CheckHealth);
+    eprintln!("the health check: {:.1} s", start.elapsed().as_secs_f32());
+    let expected = [
+        Finding::Interface { up: true, mtu: 1500 },
+        Finding::Address(Some("26.1.2.3".parse().unwrap())),
+        Finding::RadminService { answers: true },
+        Finding::Route { elsewhere: None },
+        Finding::Firewall(Extra::Active("no firewall".into())),
+        Finding::PortMapping(Extra::Failed(f)),
+        Finding::Nat(Nat::Unknown),
+    ];
+    assert_eq!(found.findings, expected);
+
+    // Someone else takes the route; the fix takes it back.
+    let steal = "ip link add other type dummy && ip addr add 10.9.9.9/24 dev other && ip link set other up && \
+                 ip route add 26.0.0.0/9 via 10.9.9.1 && ip route add 26.128.0.0/9 via 10.9.9.1";
+    s.inside(steal);
+    let stolen = Finding::Route { elsewhere: Some("10.9.9.9".parse().unwrap()) };
+    assert!(health(&Request::CheckHealth).findings.contains(&stolen));
+    assert!(health(&Request::Tune).findings.contains(&Finding::Route { elsewhere: None }));
     s.stop();
 
     // Again, on the existing prefix, as the same machine.

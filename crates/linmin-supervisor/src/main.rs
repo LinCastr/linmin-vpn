@@ -6,11 +6,13 @@
 
 mod engine;
 mod extras;
+mod health;
 mod host;
 mod msg;
 mod net;
 mod pipe;
 mod ports;
+mod probe;
 mod proto;
 mod runtime;
 mod sandbox;

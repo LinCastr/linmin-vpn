@@ -101,6 +101,11 @@ impl Mapping {
         &self.ports
     }
 
+    /// The router's own address on the outside, as far as it knows.
+    pub fn outside(&self) -> Option<IpAddr> {
+        self.gateway.get_external_ip().ok()
+    }
+
     pub fn describe(&self) -> String {
         let list: Vec<String> = self.ports.iter().map(|(p, n)| format!("{p:?} {n}").to_uppercase()).collect();
         list.join(", ")

@@ -281,3 +281,15 @@ msgstr "Serviço de rede"
 
 msgid "Installed by the system."
 msgstr "Instalado pelo sistema."
+
+msgid "Check connection"
+msgstr "Verificar conexão"
+
+msgid "Checking…"
+msgstr "Verificando…"
+
+msgid "Check again"
+msgstr "Verificar de novo"
+
+msgid "Fix for now"
+msgstr "Corrigir por ora"

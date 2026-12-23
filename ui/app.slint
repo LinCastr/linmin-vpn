@@ -11,6 +11,12 @@ struct PeerInfo {
     applicant: bool,
 }
 
+struct HealthLine {
+    verdict: int, // 0 good, 1 warning, 2 bad
+    title: string,
+    advice: string,
+}
+
 struct NetInfo {
     name: string,
     // Hex GUID, used to address commands back to this network.
@@ -490,6 +496,13 @@ export component AppWindow inherits Window {
 
     // Settings
     in-out property <bool> show-settings;
+    in-out property <bool> show-health;
+    in property <bool> checking;
+    in property <[HealthLine]> health-lines;
+    in property <string> health-summary;
+    in property <bool> health-tunable;
+    /// Any page over the main one.
+    property <bool> show-page: root.show-settings || root.show-health;
     in property <int> theme-mode;
     in property <bool> wallust-available;
     in property <int> language;
@@ -532,6 +545,8 @@ export component AppWindow inherits Window {
     callback set-open-firewall(bool);
     callback set-port-mapping(bool);
     callback set-lan-broadcast(bool);
+    callback check-health;
+    callback tune;
     callback open-log;
     callback quit-app;
     callback check-for-updates;
@@ -632,7 +647,7 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             alignment: space-between;
             height: 22px;
-            if !root.show-settings: HorizontalLayout {
+            if !root.show-page: HorizontalLayout {
                 spacing: 14px;
                 Rectangle {
                     HorizontalLayout {
@@ -685,7 +700,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if !root.show-settings: Rectangle {
+            if !root.show-page: Rectangle {
                 height: 20px;
                 border-radius: 10px;
                 background: root.update-available ? (upd-ta.has-hover ? #22c55e28 : #22c55e14) : (upd-ta.has-hover ? Theme.raised : transparent);
@@ -722,14 +737,14 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.show-settings: Text {
-                text: @tr("Settings");
+            if root.show-page: Text {
+                text: root.show-health ? @tr("Check connection") : @tr("Settings");
                 font-size: 13px;
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
             }
-            if root.show-settings: Rectangle {
+            if root.show-page: Rectangle {
                 HorizontalLayout {
                     padding-left: 6px;
                     padding-right: 6px;
@@ -742,13 +757,13 @@ export component AppWindow inherits Window {
                 }
                 TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { root.show-settings = false; }
+                    clicked => { root.show-settings = false; root.show-health = false; }
                 }
             }
         }
 
         // Main Page --------------------------------------------------------
-        if !root.show-settings: VerticalLayout {
+        if !root.show-page: VerticalLayout {
             spacing: 12px;
             vertical-stretch: 1;
 
@@ -1089,6 +1104,61 @@ export component AppWindow inherits Window {
             }
         }
 
+        // Health Page ------------------------------------------------------
+        if root.show-health: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 10px;
+            Text {
+                text: root.checking ? @tr("Checking…") : root.health-summary;
+                color: Theme.dim;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-right: 12px;
+                    spacing: 10px;
+                    alignment: start;
+                    opacity: root.checking ? 0.5 : 1;
+                    for line in root.health-lines: HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            padding-top: 5px;
+                            alignment: start;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: line.verdict == 0 ? Theme.ok : line.verdict == 1 ? Theme.warn : Theme.error;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text { text: line.title; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+                            if line.advice != "": Text { text: line.advice; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: @tr("Check again");
+                    enabled: !root.checking;
+                    clicked => { root.check-health(); }
+                }
+                if root.health-tunable: Button {
+                    text: @tr("Fix for now");
+                    primary: true;
+                    enabled: !root.checking;
+                    clicked => { root.tune(); }
+                }
+            }
+        }
+
         // Settings Page ----------------------------------------------------
         if root.show-settings: ScrollView {
             vertical-stretch: 1;
@@ -1257,6 +1327,14 @@ export component AppWindow inherits Window {
                     root.close-menus();
                     root.rename-alias-text = root.self-alias;
                     root.show-rename-dialog = true;
+                }
+            }
+            MenuItem {
+                text: @tr("Check connection");
+                clicked => {
+                    root.close-menus();
+                    root.show-health = true;
+                    root.check-health();
                 }
             }
             MenuItem {

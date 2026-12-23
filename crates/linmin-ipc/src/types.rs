@@ -4,6 +4,8 @@ use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Health;
+
 /// Everything the front end may ask of the supervisor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
@@ -12,6 +14,11 @@ pub enum Request {
     Hello,
     /// Current state. Cheap; the front end polls it.
     Snapshot,
+    /// Looks for what may keep games from working. Takes up to a minute.
+    CheckHealth,
+    /// Does what can be done for this session about what a check found, and
+    /// checks again.
+    Tune,
     /// Turns the VPN on. Returns at once; progress shows in the snapshot.
     Start(Options),
     /// Applies other options, now if the VPN is on.
@@ -87,6 +94,7 @@ pub struct Display {
 pub enum Response {
     Hello { version: String },
     Snapshot(Box<Snapshot>),
+    Health(Health),
     /// The request was accepted and has nothing to return.
     Done,
     Error(Fault),

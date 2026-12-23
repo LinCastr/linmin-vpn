@@ -228,12 +228,21 @@ fn inside() {
     tune("lan_broadcast", true.into()).unwrap();
     assert!(sh("ip route").contains("224.0.0.0/4 dev radminvpn0"));
     tune("lan_broadcast", false.into()).unwrap();
+    // Another VPN with a more specific route, and one with a rule of its own.
+    sh("ip route add 26.0.0.0/9 dev wan0 && ip route add default dev wan0 table 52 && ip rule add priority 5270 lookup 52");
+    assert!(sh("ip route get 26.9.9.9").contains("dev wan0"));
+    for _ in 0..2 {
+        tune("route_priority", true.into()).unwrap();
+        assert!(sh("ip route get 26.9.9.9").contains("dev radminvpn0"));
+        assert_eq!(sh("ip rule").matches("lookup 2600").count(), 1);
+    }
     assert!(!sh("ip route").contains("224.0.0.0/4"));
 
     // The app says goodbye.
     call(&app, "SetFirewall", &(true,)).unwrap();
     call(&app, "CloseSession", &()).unwrap();
     assert!(!has_link());
+    assert!(!sh("ip rule").contains("2600"));
     assert_eq!(rules(), untouched);
 
     // The app crashes.

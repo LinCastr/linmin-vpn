@@ -80,6 +80,8 @@ Linmin VPN can also be controlled headlessly or through scripts:
 linmin-vpn up             # Connect / turn on the VPN
 linmin-vpn down           # Disconnect / turn off the VPN
 linmin-vpn status         # Output JSON status with IP, phase, and peers
+linmin-vpn check          # Find out what keeps games from connecting
+linmin-vpn tune           # Fix what can be fixed, until the VPN turns off
 linmin-vpn --tray         # Start directly minimized in the tray
 ```
 
