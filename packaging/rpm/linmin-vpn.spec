@@ -25,6 +25,9 @@ Recommends:     wl-clipboard
 
 # Cargo strips the release build.
 %global debug_package %{nil}
+# The programs are built as in every other release file. Fedora's flags for Rust
+# would keep all symbols, and take three times as long.
+%undefine _auto_set_build_flags
 
 %description
 Create and join Radmin VPN networks to play LAN games with friends on Windows.
