@@ -33,7 +33,7 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 - **bubblewrap** (`bwrap`), recommended: isolates Wine from your files.
 - **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses. Wine is bundled.
 - **Polkit Agent:** A graphical Polkit agent (standard on KDE, GNOME, XFCE, or daemons like `polkit-kde-authentication-agent-1` on window managers like Hyprland/Sway).
-- **Tray:** stock GNOME has none (install the AppIndicator extension); without it, closing the window quits and turns the VPN off.
+- **Tray:** any StatusNotifierItem host (KDE, Waybar, Quickshell, most others). None is required: on a desktop without one, such as stock GNOME, closing the window leaves the VPN on, a notification says so, and opening the app again brings it back.
 - **Firewall:** if friends cannot reach a game you host, allow the VPN interface, e.g. `sudo ufw allow in on radminvpn0` or `sudo firewall-cmd --zone=trusted --change-interface=radminvpn0`. This trusts everyone in your networks.
 
 ---

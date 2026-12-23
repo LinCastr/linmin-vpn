@@ -133,77 +133,6 @@ pub fn helper_state() -> HelperState {
     }
 }
 
-fn is_polkit_agent_running() -> bool {
-    // The hollow-wired rice reports its Quickshell agent (or polkit-kde) here.
-    if let Ok(output) = Command::new("rice-polkit-daemon").arg("status").output() {
-        if let Ok(s) = String::from_utf8(output.stdout) {
-            if s.contains(r#""quickshell_polkit_enabled": true"#)
-                || s.contains(r#""polkit_kde_agent_running": true"#)
-            {
-                return true;
-            }
-        }
-    }
-
-    let Ok(dir) = fs::read_dir("/proc") else { return false };
-    let me = std::process::id() as i32;
-    for entry in dir.flatten() {
-        let Ok(pid) = entry.file_name().to_str().unwrap_or("").parse::<i32>() else { continue };
-        if pid == me {
-            continue;
-        }
-        let cmd = fs::read(format!("/proc/{pid}/cmdline"))
-            .map(|b| String::from_utf8_lossy(&b).replace('\0', " "))
-            .unwrap_or_default();
-        if cmd.is_empty() {
-            continue;
-        }
-        let is_agent = (cmd.contains("polkit") && cmd.contains("agent"))
-            || cmd.contains("polkit-kde")
-            || cmd.contains("polkit-gnome")
-            || cmd.contains("hyprpolkitagent")
-            || cmd.contains("lxpolkit");
-        if is_agent && !cmd.contains("polkitd") {
-            return true;
-        }
-    }
-    false
-}
-
-fn ensure_polkit_agent() {
-    if is_polkit_agent_running() {
-        return;
-    }
-
-    // The rice's own agent first, if this is the rice.
-    let _ = Command::new("rice-polkit-daemon").arg("ensure").status();
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    if is_polkit_agent_running() {
-        return;
-    }
-
-    // Otherwise the first common graphical agent installed.
-    let candidates = [
-        "/usr/lib/polkit-kde-authentication-agent-1",
-        "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
-        "/usr/libexec/polkit-gnome-authentication-agent-1",
-        "/usr/lib/hyprpolkitagent",
-        "/usr/lib/polkit-mate-authentication-agent-1",
-        "/usr/bin/lxpolkit",
-    ];
-    for agent in candidates {
-        if Path::new(agent).exists() {
-            let _ = Command::new(agent)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            break;
-        }
-    }
-}
-
 /// Installs (or removes) the helper and its polkit action with one
 /// administrator prompt.
 pub fn set_helper(install: bool) -> Result<()> {
@@ -256,25 +185,22 @@ pub fn set_helper(install: bool) -> Result<()> {
         }
         cmd.output().context("pkexec")
     };
-    // Use the session's agent when there is one (KDE, GNOME, Quickshell...).
-    // Only when pkexec finds none, start one and try again: starting a second
-    // agent next to a running one breaks the prompt.
-    let mut out = run();
-    if let Ok(o) = &out
-        && !o.status.success()
-        && String::from_utf8_lossy(&o.stderr).contains("authentication agent")
-    {
-        ensure_polkit_agent();
-        out = run();
-    }
+    let out = run();
     let _ = fs::remove_dir_all(&dir);
     let out = out?;
     // pkexec: 126 means the user dismissed the dialog.
     if out.status.code() == Some(126) {
         bail!(CANCELLED);
     }
+    let error = String::from_utf8_lossy(&out.stderr);
+    if error.contains("authentication agent") {
+        bail!(crate::tr!(
+            "this session has no polkit agent to ask for the password; run `sudo linmin-vpn install-helper` once",
+            "esta sessão não tem um agente do polkit para pedir a senha; rode `sudo linmin-vpn install-helper` uma vez"
+        ));
+    }
     if !out.status.success() {
-        bail!("pkexec exited with {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
+        bail!("pkexec exited with {}: {}", out.status, error.trim());
     }
     Ok(())
 }
