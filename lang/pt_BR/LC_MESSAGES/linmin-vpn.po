@@ -243,8 +243,8 @@ msgstr "Atualizando…"
 msgid "A new version ({}) is available! Your current version is {}."
 msgstr "Uma nova versão ({}) está disponível! Sua versão atual é {}."
 
-msgid "Do you want to download and install the update now?"
-msgstr "Deseja baixar e instalar a atualização agora?"
+msgid "The app restarts by itself, and the VPN stays as it is."
+msgstr "O aplicativo reinicia sozinho, e a VPN fica como está."
 
 msgid "Downloading update…"
 msgstr "Baixando atualização…"
