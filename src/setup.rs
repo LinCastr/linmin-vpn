@@ -1,16 +1,11 @@
-//! One-time setup: the polkit helper (no more password prompts), the
-//! radmin-vpn-linux AppImage, the app config and the login autostart entry.
+//! App settings, the polkit helper and the login autostart entry.
 
 use std::fs;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-
-use crate::vpn::data_dir;
 
 pub const HELPER_PATH: &str = "/usr/local/libexec/linmin-vpn/radmin-net";
 const POLICY_PATH: &str = "/usr/share/polkit-1/actions/io.github.lincastr.linmin-vpn.policy";
@@ -27,14 +22,6 @@ fn policy_path() -> &'static str {
 }
 const HELPER: &str = include_str!("../data/radmin-net");
 const POLICY: &str = include_str!("../data/io.github.lincastr.linmin-vpn.policy");
-const SHIM: &str = include_str!("../data/sudo-shim");
-/// The Wine pipe relay, cross-compiled by `build.rs`.
-const RELAY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rvrelay.exe"));
-
-/// Pinned radmin-vpn-linux release. Bump both together.
-pub const APPIMAGE_URL: &str = "https://github.com/baptisterajaut/radmin-vpn-linux/releases/download/v1.1.0/RadminVPN-Linux-x86_64.AppImage";
-const APPIMAGE_SHA256: &str = "965ea3976bf2d59987f864efd72811b5df333391c7a45521217b8f57ef285744";
-const APPIMAGE_NAME: &str = "RadminVPN-Linux-x86_64.AppImage";
 
 // Config ---------------------------------------------------------------------
 
@@ -49,8 +36,6 @@ pub struct Config {
     pub autostart: bool,
     /// Turn the VPN on when the app starts from the session.
     pub connect_on_login: bool,
-    /// An AppImage the user picked instead of the downloaded one.
-    pub appimage: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -60,7 +45,6 @@ impl Default for Config {
             language: "auto".into(),
             autostart: false,
             connect_on_login: false,
-            appimage: None,
         }
     }
 }
@@ -147,24 +131,6 @@ pub fn helper_state() -> HelperState {
         (Ok(_), _) | (_, Ok(_)) => HelperState::Outdated,
         _ => HelperState::Missing,
     }
-}
-
-pub fn shim_path() -> PathBuf {
-    data_dir().join("shim/sudo")
-}
-
-pub fn ensure_shim() -> Result<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let p = shim_path();
-    let up_to_date = fs::read_to_string(&p).map(|s| s == SHIM).unwrap_or(false);
-    if !up_to_date {
-        if let Some(dir) = p.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&p, SHIM)?;
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(p)
 }
 
 fn is_polkit_agent_running() -> bool {
@@ -255,7 +221,6 @@ pub fn set_helper(install: bool) -> Result<()> {
             fs::set_permissions(HELPER_PATH, fs::Permissions::from_mode(0o755))?;
             fs::write(policy_path(), POLICY)?;
             fs::set_permissions(policy_path(), fs::Permissions::from_mode(0o644))?;
-            let _ = ensure_shim();
         } else {
             let _ = fs::remove_file(HELPER_PATH);
             let _ = fs::remove_file(policy_path());
@@ -266,7 +231,7 @@ pub fn set_helper(install: bool) -> Result<()> {
         return Ok(());
     }
 
-    let dir = data_dir().join("install");
+    let dir = linmin_ipc::ensure_runtime_dir()?.join("install");
     let (h, p) = (dir.join("radmin-net"), dir.join("linmin-vpn.policy"));
     if install {
         fs::create_dir_all(&dir)?;
@@ -303,9 +268,6 @@ pub fn set_helper(install: bool) -> Result<()> {
         out = run();
     }
     let _ = fs::remove_dir_all(&dir);
-    if install {
-        let _ = ensure_shim();
-    }
     let out = out?;
     // pkexec: 126 means the user dismissed the dialog.
     if out.status.code() == Some(126) {
@@ -315,119 +277,6 @@ pub fn set_helper(install: bool) -> Result<()> {
         bail!("pkexec exited with {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
-}
-
-// Pipe relay -----------------------------------------------------------------
-
-/// Where the installed relay lives.
-pub fn relay_path() -> PathBuf {
-    data_dir().join("rvrelay.exe")
-}
-
-/// Installs the embedded relay to `relay_path()` if missing or different,
-/// and returns its path.
-pub fn ensure_relay() -> Result<PathBuf> {
-    let path = relay_path();
-    let up_to_date = fs::read(&path).is_ok_and(|b| b == RELAY);
-    if !up_to_date {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&path, RELAY).with_context(|| format!("write {}", path.display()))?;
-    }
-    Ok(path)
-}
-
-// AppImage -------------------------------------------------------------------
-
-fn downloaded_appimage() -> PathBuf {
-    data_dir().join(APPIMAGE_NAME)
-}
-
-/// The AppImage to run: the one the user picked, or ours once downloaded.
-pub fn appimage(c: &Config) -> Option<PathBuf> {
-    c.appimage
-        .clone()
-        .filter(|p| p.is_file())
-        .or_else(|| Some(downloaded_appimage()).filter(|p| p.is_file()))
-}
-
-/// HTTP client for large downloads: no overall deadline, but a stalled
-/// connection fails instead of hanging forever.
-pub fn http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(15))
-        .timeout_read(std::time::Duration::from_secs(30))
-        .build()
-}
-
-pub fn sha256_file(p: &Path) -> Result<String> {
-    let mut f = fs::File::open(p)?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(format!("{:x}", h.finalize()))
-}
-
-fn make_executable(p: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(p, fs::Permissions::from_mode(0o755))?;
-    Ok(())
-}
-
-/// A copy of the pinned AppImage the user already downloaded, so the 180 MB
-/// download can be skipped.
-pub fn local_copy() -> Option<PathBuf> {
-    let home = crate::home();
-    [home.join("Downloads"), home.join("Applications"), home.join("Transferências")]
-        .into_iter()
-        .map(|d| d.join(APPIMAGE_NAME))
-        .find(|p| p.is_file() && sha256_file(p).is_ok_and(|h| h == APPIMAGE_SHA256))
-}
-
-/// Copies a local AppImage or downloads the pinned one, checking its hash.
-/// `progress` gets (bytes done, total bytes).
-pub fn fetch_appimage(progress: impl Fn(u64, u64)) -> Result<PathBuf> {
-    let dest = downloaded_appimage();
-    fs::create_dir_all(dest.parent().unwrap())?;
-    let part = dest.with_extension("AppImage.part");
-    if let Some(src) = local_copy() {
-        fs::copy(&src, &part)?;
-    } else {
-        let resp = http_agent().get(APPIMAGE_URL).call()?;
-        let total = resp.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(0);
-        let mut reader = resp.into_reader();
-        let mut out = fs::File::create(&part)?;
-        let mut buf = vec![0u8; 1 << 16];
-        let mut done = 0u64;
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n])?;
-            done += n as u64;
-            progress(done, total);
-        }
-        out.flush()?;
-        if total > 0 && done != total {
-            let _ = fs::remove_file(&part);
-            bail!("download interrupted ({done} of {total} bytes)");
-        }
-    }
-    if sha256_file(&part)? != APPIMAGE_SHA256 {
-        let _ = fs::remove_file(&part);
-        bail!("checksum mismatch");
-    }
-    make_executable(&part)?;
-    fs::rename(&part, &dest)?;
-    Ok(dest)
 }
 
 // Autostart ------------------------------------------------------------------

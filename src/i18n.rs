@@ -29,11 +29,6 @@ pub fn apply(choice: &str) {
     let _ = slint::select_bundled_translation(if pt { "pt_BR" } else { "en" });
 }
 
-/// For the command line, where there is no window to load translations into.
-pub fn apply_lang(choice: &str) {
-    PT.store(choice == "pt" || (choice != "en" && system_is_pt()), Ordering::Relaxed);
-}
-
 /// `tr!("Installed: {name}", "Instalado: {name}")`: picks the text for the current
 /// language and formats it like `format!`.
 #[macro_export]

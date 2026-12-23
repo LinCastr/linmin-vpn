@@ -1,0 +1,171 @@
+//! The front end's view of the supervisor: a snapshot refreshed in the
+//! background, and requests with errors worded for the user.
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use linmin_ipc::{self as ipc, Display, Fault, FaultCode, Phase, Request, Response, Snapshot};
+
+use crate::tr;
+
+static LATEST: Mutex<Option<Snapshot>> = Mutex::new(None);
+
+/// Keeps [`latest`] fresh for the life of the process, starting the supervisor
+/// whenever it is not there.
+pub fn start_polling() {
+    std::thread::spawn(|| {
+        loop {
+            let snap = ipc::ensure_running().and_then(|()| fetch()).unwrap_or_else(|f| Snapshot {
+                phase: Phase::Failed(f),
+                ..Default::default()
+            });
+            *LATEST.lock().unwrap() = Some(snap);
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
+
+/// The last snapshot, or `None` before the first one arrived.
+pub fn latest() -> Option<Snapshot> {
+    LATEST.lock().unwrap().clone()
+}
+
+/// Asks for a snapshot now, without starting a supervisor.
+pub fn fetch() -> Result<Snapshot, Fault> {
+    match ipc::call_timeout(&Request::Snapshot, Duration::from_secs(3))? {
+        Response::Snapshot(s) => Ok(*s),
+        other => Err(Fault::new(FaultCode::Internal, format!("unexpected answer: {other:?}"))),
+    }
+}
+
+pub fn send(req: &Request) -> Result<(), Fault> {
+    ipc::call(req).map(|_| ())
+}
+
+/// The X display this session offers, for Radmin's own window.
+pub fn display() -> Display {
+    let xauthority = std::env::var_os("XAUTHORITY")
+        .map(Into::into)
+        .unwrap_or_else(|| crate::home().join(".Xauthority"));
+    Display {
+        name: std::env::var("DISPLAY").unwrap_or_default(),
+        xauthority: std::fs::read(xauthority).unwrap_or_default(),
+    }
+}
+
+/// The user-facing text for a failure, in the interface language.
+pub fn describe(f: &Fault) -> String {
+    let m = &f.message;
+    match f.code {
+        FaultCode::Service(code) => service_error(code),
+        FaultCode::Timeout => {
+            tr!("Timed out waiting for the service", "Tempo esgotado aguardando o serviço")
+        }
+        FaultCode::NotConnected => tr!("Not connected", "Sem conexão"),
+        FaultCode::ProtocolMismatch => tr!(
+            "The background service is from another version: turn the VPN off and restart the app",
+            "O serviço em segundo plano é de outra versão: desligue a VPN e reinicie o aplicativo"
+        ),
+        FaultCode::SupervisorUnavailable => tr!(
+            "The background service did not start: {m}",
+            "O serviço em segundo plano não iniciou: {m}"
+        ),
+        FaultCode::RuntimeMissing => tr!(
+            "The Radmin runtime is not installed yet",
+            "O ambiente do Radmin ainda não foi instalado"
+        ),
+        FaultCode::RuntimeCorrupt => tr!(
+            "The Radmin runtime is damaged; download it again: {m}",
+            "O ambiente do Radmin está corrompido; baixe de novo: {m}"
+        ),
+        FaultCode::InstallFailed => tr!("Installation failed: {m}", "A instalação falhou: {m}"),
+        FaultCode::PrefixFailed => {
+            tr!("Wine could not prepare its prefix: {m}", "O Wine não preparou o prefixo: {m}")
+        }
+        FaultCode::NetworkHelperUnavailable => tr!(
+            "The network helper is not available: {m}",
+            "O serviço de rede não está disponível: {m}"
+        ),
+        FaultCode::NotAuthorized => tr!("Not authorized", "Não autorizado"),
+        FaultCode::NetworkFailed => tr!(
+            "Could not configure the VPN interface: {m}",
+            "Não foi possível configurar a interface da VPN: {m}"
+        ),
+        FaultCode::InterfaceBusy => tr!(
+            "Another Radmin VPN session is using the interface; close it first",
+            "Outra sessão do Radmin VPN está usando a interface; feche-a primeiro"
+        ),
+        FaultCode::ServiceExited => {
+            tr!("The Radmin service stopped: {m}", "O serviço do Radmin parou: {m}")
+        }
+        FaultCode::HandshakeRejected => tr!(
+            "The Radmin servers did not accept the connection: {m}",
+            "Os servidores do Radmin não aceitaram a conexão: {m}"
+        ),
+        FaultCode::ServiceNotReady => tr!(
+            "The Radmin service did not become ready: {m}",
+            "O serviço do Radmin não ficou pronto: {m}"
+        ),
+        FaultCode::UnsupportedVersion => tr!(
+            "This Radmin version is not supported: {m}",
+            "Esta versão do Radmin não é compatível: {m}"
+        ),
+        FaultCode::BadRequest | FaultCode::Internal => m.clone(),
+    }
+}
+
+/// Wording for the Radmin service's own error codes (`0310`).
+fn service_error(code: u32) -> String {
+    match code {
+        1001 => tr!("ID banned", "ID banido"),
+        1002 => tr!(
+            "Invalid network name or password",
+            "Nome de rede ou senha inválidos"
+        ),
+        1004 => tr!(
+            "Cannot connect to Radmin server",
+            "Não foi possível conectar ao servidor do Radmin"
+        ),
+        1007 => tr!("Canceled", "Cancelado"),
+        1008 => tr!("Timed out", "Tempo esgotado"),
+        1009 => tr!(
+            "This network name has already been taken",
+            "Este nome de rede já está em uso"
+        ),
+        1012 => tr!(
+            "You cannot join this network without a password",
+            "Não é possível entrar nesta rede sem senha"
+        ),
+        1013 => tr!("Connection prohibited", "Conexão proibida"),
+        1014 => tr!(
+            "Service connection lost",
+            "Conexão com o serviço perdida"
+        ),
+        1015 => tr!(
+            "Password is too short",
+            "A senha é muito curta"
+        ),
+        1016 => tr!("Access denied", "Acesso negado"),
+        1017 => tr!(
+            "Invalid network name",
+            "Nome de rede inválido"
+        ),
+        1019 => tr!(
+            "Last administrator cannot leave the network",
+            "O último administrador não pode sair da rede"
+        ),
+        1020 => tr!(
+            "Network is closed to new members",
+            "A rede está fechada para novos membros"
+        ),
+        1021 => tr!(
+            "Network name collision",
+            "Conflito no nome da rede"
+        ),
+        1024 => tr!(
+            "Virtual network limit has been reached",
+            "Limite de redes virtuais atingido"
+        ),
+        _ => tr!("Service returned error {code}", "O serviço retornou o erro {code}"),
+    }
+}

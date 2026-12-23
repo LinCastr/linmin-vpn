@@ -2327,12 +2327,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 
 [[package]]
+name = "linmin-ipc"
+version = "0.1.5"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "linmin-supervisor"
+version = "0.1.5"
+dependencies = [
+ "anyhow",
+ "libc",
+ "linmin-ipc",
+ "serde_json",
+ "sha2",
+ "ureq",
+]
+
+[[package]]
 name = "linmin-vpn"
 version = "0.1.5"
 dependencies = [
  "anyhow",
  "ksni",
  "libc",
+ "linmin-ipc",
  "png 0.17.16",
  "serde",
  "serde_json",

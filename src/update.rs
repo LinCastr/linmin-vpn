@@ -113,7 +113,11 @@ pub fn apply_update(progress: impl Fn(f32)) -> Result<String> {
         _ => format!("https://github.com/{GITHUB_REPO}/releases/latest/download/{ASSET_NAME}"),
     };
 
-    let agent = crate::setup::http_agent();
+    // No overall deadline, but a stalled connection fails instead of hanging.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(30))
+        .build();
     let ua = format!("linmin-vpn/{}", env!("CARGO_PKG_VERSION"));
 
     // The checksum is required: never install a binary we could not verify.

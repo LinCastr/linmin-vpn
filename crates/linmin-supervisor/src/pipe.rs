@@ -6,17 +6,12 @@
 //! frames commands out, reassembles event frames in, and folds them into a
 //! shared [`State`].
 //!
-//! NOTE: the transport and state parsing have unit tests, but the end-to-end
-//! path (relay + live service) has not yet been exercised against a running
-//! Radmin service — see `docs/PROTOCOL.md` "Next steps". The real GUI window
-//! must not run at the same time: the service allows one GUI client on the pipe.
-
-#![allow(dead_code)]
+//! The real GUI window must not run at the same time: the service allows one GUI
+//! client on the pipe.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -26,11 +21,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
+use crate::launcher;
 use crate::msg;
 use crate::proto::{decode_body, encode_frame, Attr, FrameReader, Value};
-use crate::setup;
+use crate::runtime;
 use crate::state::State;
-use crate::vpn;
 
 const TAG_REQ_ID: u16 = 0x034a;
 const TAG_RESULT: u16 = 0x0310;
@@ -46,7 +41,7 @@ pub enum CommandError {
     /// The relay pipe closed before a reply arrived.
     Disconnected,
     /// Failed to write the command to the relay.
-    Io(anyhow::Error),
+    Io(std::io::Error),
 }
 
 impl std::fmt::Display for CommandError {
@@ -55,13 +50,14 @@ impl std::fmt::Display for CommandError {
             CommandError::Service(code) => write!(f, "service error {code}"),
             CommandError::Timeout => write!(f, "timed out waiting for service reply"),
             CommandError::Disconnected => write!(f, "service connection closed"),
-            CommandError::Io(e) => write!(f, "{e}"),
+            CommandError::Io(e) => write!(f, "write to the relay: {e}"),
         }
     }
 }
 
 impl std::error::Error for CommandError {}
 
+type CommandResult = std::result::Result<(), CommandError>;
 type PendingReplies = Arc<Mutex<HashMap<u32, mpsc::Sender<u32>>>>;
 
 /// A live connection to the service through the relay. Dropping it stops the
@@ -78,11 +74,10 @@ pub struct Client {
 
 impl Client {
     /// Spawns the relay in the service's Wine prefix and starts pumping frames.
-    /// `relay_exe` is the Linux path to `rvrelay.exe`.
-    pub fn connect(relay_exe: &Path) -> Result<Client> {
-        let env = vpn::wine_env()?;
+    pub fn connect() -> Result<Client> {
+        let env = launcher::wine_env()?;
         let mut child = Command::new(&env.wine)
-            .arg(relay_exe)
+            .arg(runtime::ensure_relay()?)
             .current_dir(&env.radmin_dir)
             .env_clear()
             .envs(env.vars.iter().map(|(k, v)| (k, v)))
@@ -120,13 +115,6 @@ impl Client {
         Ok(client)
     }
 
-    /// Installs the relay if needed, then connects. The convenience entry point
-    /// for the app.
-    pub fn connect_installed() -> Result<Client> {
-        let relay = setup::ensure_relay()?;
-        Client::connect(&relay)
-    }
-
     /// Snapshot of the current state for the UI to render.
     pub fn snapshot(&self) -> State {
         self.state.lock().unwrap().clone()
@@ -148,12 +136,10 @@ impl Client {
         if id >= msg::NO_REPLY { 1 } else { id }
     }
 
-    fn send(&self, attrs: &[Attr]) -> Result<()> {
+    fn send(&self, attrs: &[Attr]) -> CommandResult {
         let frame = encode_frame(attrs);
         let mut w = self.stdin.lock().unwrap();
-        w.write_all(&frame).context("write to relay")?;
-        w.flush().context("flush relay")?;
-        Ok(())
+        w.write_all(&frame).and_then(|()| w.flush()).map_err(CommandError::Io)
     }
 
     fn send_and_wait(
@@ -161,12 +147,12 @@ impl Client {
         req_id: u32,
         attrs: &[Attr],
         timeout: Duration,
-    ) -> std::result::Result<(), CommandError> {
+    ) -> CommandResult {
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(req_id, tx);
         if let Err(e) = self.send(attrs) {
             self.pending.lock().unwrap().remove(&req_id);
-            return Err(CommandError::Io(e));
+            return Err(e);
         }
         match rx.recv_timeout(timeout) {
             // 0 = OK; 1029 (0x405) shares the empty/OK handler in RvRvpnGui.exe.
@@ -187,7 +173,7 @@ impl Client {
         name: &str,
         password: &str,
         allow_without_password: bool,
-    ) -> std::result::Result<(), CommandError> {
+    ) -> CommandResult {
         let id = self.next_id();
         let attrs = msg::create_network(id, name, password, allow_without_password);
         self.send_and_wait(id, &attrs, COMMAND_TIMEOUT)
@@ -197,31 +183,31 @@ impl Client {
         &self,
         name: &str,
         password: &str,
-    ) -> std::result::Result<(), CommandError> {
+    ) -> CommandResult {
         let id = self.next_id();
         let attrs = msg::join_network(id, name, password);
         self.send_and_wait(id, &attrs, COMMAND_TIMEOUT)
     }
 
-    pub fn switch_power(&self, on: bool) -> Result<()> {
+    pub fn switch_power(&self, on: bool) -> CommandResult {
         self.send(&msg::switch_power(self.next_id(), on))
     }
 
-    pub fn leave_network(&self, net: [u8; 16]) -> Result<()> {
+    pub fn leave_network(&self, net: [u8; 16]) -> CommandResult {
         self.send(&msg::leave_network(self.next_id(), net))
     }
 
-    pub fn approve_join(&self, net: [u8; 16], node: u64) -> Result<()> {
+    pub fn approve_join(&self, net: [u8; 16], node: u64) -> CommandResult {
         self.send(&msg::approve_join(self.next_id(), net, node))?;
         self.state.lock().unwrap().mark_approved(net, node);
         Ok(())
     }
 
-    pub fn delete_network(&self, net: [u8; 16]) -> Result<()> {
+    pub fn delete_network(&self, net: [u8; 16]) -> CommandResult {
         self.send(&msg::delete_network(self.next_id(), net))
     }
 
-    pub fn change_alias(&self, alias: &str) -> Result<()> {
+    pub fn change_alias(&self, alias: &str) -> CommandResult {
         self.state.lock().unwrap().self_alias = alias.to_string();
         self.send(&msg::change_alias(self.next_id(), alias))
     }
@@ -233,7 +219,7 @@ impl Client {
         allow_without_password: bool,
         block_new_members: bool,
         new_password: Option<&str>,
-    ) -> Result<()> {
+    ) -> CommandResult {
         self.state
             .lock()
             .unwrap()
@@ -249,7 +235,7 @@ impl Client {
     }
 
     /// Sends the visible-nodes heartbeat once, for every node currently known.
-    pub fn ping_visible_nodes(&self) -> Result<()> {
+    pub fn ping_visible_nodes(&self) -> CommandResult {
         let ids: Vec<u64> = {
             let st = self.state.lock().unwrap();
             st.networks.iter().flat_map(|n| n.nodes.iter().map(|x| x.id)).collect()
@@ -324,11 +310,10 @@ fn read_loop(
 
 /// Spawns a background heartbeat that pings visible nodes every ~3 s, matching
 /// the original GUI, until the client dies. Call once after `connect`.
-pub fn spawn_heartbeat(client: Arc<Client>) {
-    // Hold only a weak handle so dropping the client (resync, VPN off) still
-    // runs its Drop and kills the relay.
-    let weak = Arc::downgrade(&client);
-    drop(client);
+pub fn spawn_heartbeat(client: &Arc<Client>) {
+    // Only a weak handle, so dropping the client (resync, VPN off) still runs
+    // its Drop and kills the relay.
+    let weak = Arc::downgrade(client);
     thread::spawn(move || {
         while let Some(client) = weak.upgrade().filter(|c| c.is_alive()) {
             let _ = client.ping_visible_nodes();
