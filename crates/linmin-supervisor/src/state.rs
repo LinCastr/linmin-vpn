@@ -478,7 +478,7 @@ mod tests {
                 Attr::guid(tag::NET_GUID, [0x33; 16]),
                 Attr::u32(0x030a, 2),
                 Attr::u32(tag::MEMBER_COUNT, 1),
-                Attr::str(tag::NET_NAME, "Volakia"),
+                Attr::str(tag::NET_NAME, "Friends"),
                 Attr::bool(tag::NET_PROP_A, true),
                 Attr::bool(tag::NET_PROP_C, false),
                 member_ref(1),
@@ -490,7 +490,7 @@ mod tests {
             0x1320,
             vec![
                 Attr::new(tag::NODE_ID, Value::U64(1)),
-                Attr::str(tag::ALIAS, "Val47 - CachyOS"),
+                Attr::str(tag::ALIAS, "ME - Linux"),
                 Attr::bool(tag::POWER, true),
                 Attr::u32(tag::CONNECT_STATE, 3),
                 networks_root,
@@ -510,19 +510,19 @@ mod tests {
     fn parses_full_state() {
         let mut st = State::default();
         assert!(st.apply(&full_state_event()));
-        assert_eq!(st.self_alias, "Val47 - CachyOS");
+        assert_eq!(st.self_alias, "ME - Linux");
         assert_eq!(st.power, Some(true));
         assert_eq!(st.connect_state, Some(3));
         assert_eq!(st.networks.len(), 1);
         let net = &st.networks[0];
-        assert_eq!(net.name, "Volakia");
+        assert_eq!(net.name, "Friends");
         assert_eq!(net.members, 1);
         assert_eq!(net.allow_without_password, true);
         assert_eq!(net.block_new_members, false);
         assert_eq!(net.nodes.len(), 2);
         // Self member: id only, no detail record under 0x1322.
         assert_eq!(net.nodes[0].id, 1);
-        assert_eq!(net.nodes[0].alias, "Val47 - CachyOS");
+        assert_eq!(net.nodes[0].alias, "ME - Linux");
         // Peer member: detail merged in from 0x1322.
         let peer = &net.nodes[1];
         assert_eq!(peer.id, 10);
@@ -595,7 +595,7 @@ mod tests {
             0x1329,
             vec![
                 Attr::guid(tag::NET_GUID, [0x33; 16]),
-                Attr::str(tag::NET_NAME, "Volakia Renomeada"),
+                Attr::str(tag::NET_NAME, "Renamed network"),
             ],
         );
         let delta_event = vec![
@@ -605,7 +605,7 @@ mod tests {
 
         assert!(st.apply(&delta_event));
         // O nome atualizou
-        assert_eq!(st.networks[0].name, "Volakia Renomeada");
+        assert_eq!(st.networks[0].name, "Renamed network");
         // Os nós existentes e as propriedades foram preservados
         assert_eq!(st.networks[0].nodes.len(), 2);
         assert_eq!(st.networks[0].allow_without_password, true);
