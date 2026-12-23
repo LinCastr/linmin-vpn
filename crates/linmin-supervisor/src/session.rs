@@ -1,10 +1,11 @@
 //! The VPN session: what the front end sees, and what it may do.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot};
+use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot, Step};
 
 use crate::chat::Chats;
 use crate::pipe::{Client, CommandError};
@@ -12,6 +13,7 @@ use crate::engine::{self, Engine};
 use crate::sandbox::{Isolation, isolation};
 use crate::host::prefix::Prefix;
 use crate::probe::Pinger;
+use crate::revive::{Keeper, Watch};
 use crate::{health, net, pipe, ports, reset, runtime, state};
 
 /// How long a pipe client may report no networks before it is reconnected.
@@ -24,6 +26,10 @@ const RESYNC_PERIOD: Duration = Duration::from_secs(20);
 const COMMAND_GRACE: Duration = Duration::from_secs(20);
 /// A service that says nothing for this long, across reconnections, is stuck.
 const SILENCE: Duration = Duration::from_secs(30);
+/// How long the service stays switched off when it has to connect again.
+const SWITCH: Duration = Duration::from_secs(1);
+/// How long it gets to reach the servers after that, before it is restarted.
+const RELINK: Duration = Duration::from_secs(30);
 /// Exit after this long with the VPN off and nobody asking.
 const IDLE_EXIT: Duration = Duration::from_secs(60);
 
@@ -39,22 +45,59 @@ struct Inner {
     /// Last state that had networks, shown while a new client syncs.
     last_live: Option<state::State>,
     chats: Arc<Mutex<Chats>>,
+    /// How each peer is connected, and how long the service's log was then.
+    channels: (u64, HashMap<u64, ipc::Channel>),
     /// The current client replaced one that was only [`RESYNC_STALE`] old, or
     /// little more.
     hurried: bool,
     /// When the Radmin service last sent anything.
     last_heard: Option<Instant>,
+    watch: Watch,
+    /// Since the VPN came up.
+    keeper: Option<Keeper>,
+    relink: Option<Relink>,
     last_request: Instant,
     shutdown: bool,
 }
 
+/// The service was switched off and on, to connect again from the network this
+/// machine is on now.
+struct Relink {
+    since: Instant,
+    /// How often it had reached the servers before.
+    before: usize,
+    switched_on: bool,
+}
+
 impl Inner {
     fn phase(&self) -> Phase {
+        if self.between_sessions() {
+            return Phase::Starting(Step::Connecting);
+        }
         self.engine.as_ref().map(Engine::phase).unwrap_or_default()
     }
 
     fn idle(&self) -> bool {
-        self.engine.as_ref().is_none_or(Engine::over)
+        self.engine.as_ref().is_none_or(Engine::over) && !self.between_sessions()
+    }
+
+    /// The last session is over and the next one is to come. One that just failed
+    /// counts until [`revive`] has looked at it.
+    fn between_sessions(&self) -> bool {
+        let failed = || matches!(self.engine.as_ref().map(Engine::phase), Some(Phase::Failed(_)));
+        self.keeper.as_ref().is_some_and(|keeper| keeper.waiting() || failed())
+    }
+
+    fn reconnecting(&self) -> bool {
+        self.relink.is_some() || (self.keeper.as_ref().is_some_and(Keeper::reviving) && !self.idle())
+    }
+
+    /// Stops looking after the VPN, whatever it was doing about it.
+    fn let_go(&mut self) {
+        if self.between_sessions() && self.engine.as_ref().is_some_and(Engine::over) {
+            self.engine = None;
+        }
+        (self.keeper, self.relink) = (None, None);
     }
 }
 
@@ -69,8 +112,12 @@ impl Session {
                 client: None,
                 last_live: None,
                 chats: Arc::default(),
+                channels: Default::default(),
                 hurried: false,
                 last_heard: None,
+                watch: Watch::default(),
+                keeper: None,
+                relink: None,
                 last_request: Instant::now(),
                 shutdown: false,
             }),
@@ -90,6 +137,7 @@ impl Session {
         let engine = {
             let mut s = self.inner.lock().unwrap();
             s.client = None;
+            s.let_go();
             s.engine.clone()
         };
         let Some(engine) = engine else { return };
@@ -140,6 +188,7 @@ impl Session {
             Request::Stop => {
                 let mut s = self.inner.lock().unwrap();
                 s.client = None;
+                s.let_go();
                 if let Some(engine) = &s.engine {
                     engine.stop();
                 }
@@ -364,13 +413,25 @@ impl Session {
     /// Follows the session and keeps the pipe client in step with it.
     pub fn tick(&self) {
         let mut s = self.inner.lock().unwrap();
+        let moved = s.watch.look();
         let Some(engine) = s.engine.clone() else { return };
         engine.enforce_stop();
-        if engine.phase() != Phase::On {
+        let phase = engine.phase();
+        if phase != Phase::On {
             s.client = None;
             s.last_live = None;
             s.last_heard = None;
+            s.relink = None;
+            if engine.over() {
+                revive(&mut s, &engine, &phase, moved);
+            }
             return;
+        }
+        s.keeper.get_or_insert_default().is_up(Instant::now());
+        let service = Prefix(runtime::prefix());
+        let length = std::fs::metadata(service.service_log()).map_or(0, |m| m.len());
+        if s.channels.0 != length {
+            s.channels = (length, health::channels(&service.log_text()));
         }
         if engine.window_open() {
             s.client = None;
@@ -423,12 +484,22 @@ impl Session {
                 Err(e) => eprintln!("linmin-supervisor: relay: {e:#}"),
             }
         }
+        if moved {
+            eprintln!("linmin-supervisor: asleep or on another network: connecting again");
+            engine.map_again();
+            if let Some(c) = &s.client {
+                let _ = c.switch_power(false);
+            }
+            s.relink = Some(Relink { since: Instant::now(), before: times_connected(), switched_on: false });
+        }
+        relink(&mut s, &engine);
     }
 
     fn snapshot(&self) -> Snapshot {
         let s = self.inner.lock().unwrap();
         let phase = s.phase();
         let on = phase == Phase::On;
+        let reconnecting = s.reconnecting();
         // A fresh client has not received its state yet: keep showing the last
         // one instead of flashing the ARP fallback.
         let live = s.client.as_ref().map(|c| (c.snapshot(), c.age())).and_then(|(live, age)| {
@@ -444,14 +515,16 @@ impl Session {
             firewall: extras.firewall,
             port_mapping: extras.port_mapping,
             blocked: extras.blocked,
+            blocked_peers: extras.blocked_peers,
             can_undo_reset: reset::can_undo(&runtime::prefix()),
             runtime: s.runtime.clone(),
             runtime_outdated: !matches!(s.runtime, Runtime::Ready { .. }) && runtime::outdated(),
+            reconnecting,
             ip: on.then(net::address).flatten(),
             alias: live.as_ref().map(|l| l.self_alias.clone()).unwrap_or_default(),
             networks: live.map(|l| {
                 let chats = s.chats.lock().unwrap();
-                l.networks.iter().map(|n| with_unread(n, &chats)).collect()
+                l.networks.iter().map(|n| to_ipc(n, &chats, &s.channels.1)).collect()
             }),
             seen: if on { net::peers() } else { vec![] },
             notices: if isolation() == Isolation::None { vec![ipc::Notice::NoSandbox] } else { vec![] },
@@ -460,16 +533,67 @@ impl Session {
     }
 }
 
+/// Starts the VPN again after it ended by itself, when that may help.
+fn revive(s: &mut Inner, engine: &Engine, phase: &Phase, moved: bool) {
+    let now = Instant::now();
+    let online = s.watch.online();
+    let Some(keeper) = &mut s.keeper else { return };
+    if !keeper.waiting() {
+        let goes_on = match phase {
+            Phase::Failed(fault) => keeper.failed(now, fault),
+            _ => false,
+        };
+        if !goes_on {
+            s.keeper = None;
+        }
+        return;
+    }
+    if moved {
+        keeper.again_now(now);
+    }
+    // Without a network there is nobody to connect to: wait for one.
+    if online && keeper.due(now) {
+        eprintln!("linmin-supervisor: starting the VPN again");
+        s.engine = Some(Engine::start(engine.options()));
+    }
+}
+
+/// Follows the service while it connects again, and restarts everything if it
+/// does not get there.
+fn relink(s: &mut Inner, engine: &Engine) {
+    let online = s.watch.online();
+    let Some(relink) = &mut s.relink else { return };
+    if !relink.switched_on && relink.since.elapsed() >= SWITCH {
+        relink.switched_on = s.client.as_ref().is_some_and(|c| c.switch_power(true).is_ok());
+    }
+    if times_connected() > relink.before {
+        s.relink = None;
+    } else if !online {
+        relink.since = Instant::now();
+    } else if relink.since.elapsed() >= RELINK {
+        eprintln!("linmin-supervisor: the service did not reach the servers: restarting it");
+        (s.relink, s.client) = (None, None);
+        engine.stop();
+        s.keeper.get_or_insert_default().again_now(Instant::now());
+    }
+}
+
+/// How often the service reached the Radmin servers in this session.
+fn times_connected() -> usize {
+    Prefix(runtime::prefix()).log_text().matches("Connected to server").count()
+}
+
 fn network_chat(live: &state::State, id: ipc::NetworkId) -> Result<u64, Fault> {
     let network = live.networks.iter().find(|n| n.guid == id.0);
     network.and_then(|n| n.chat).ok_or_else(|| Fault::new(FaultCode::NotConnected, "this network has no chat now"))
 }
 
-fn with_unread(network: &state::Network, chats: &Chats) -> ipc::Network {
+fn to_ipc(network: &state::Network, chats: &Chats, channels: &HashMap<u64, ipc::Channel>) -> ipc::Network {
     let mut shown = network.to_ipc();
     shown.unread = network.chat.map_or(0, |chat| chats.unread(chat));
     for node in &mut shown.nodes {
         node.unread = chats.private(node.id).map_or(0, |chat| chats.unread(chat));
+        node.channel = channels.get(&node.id).copied().filter(|_| node.online);
     }
     shown
 }

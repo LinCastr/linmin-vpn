@@ -6,8 +6,10 @@
 
 mod backend;
 mod chat;
+mod cli;
 mod health;
 mod i18n;
+mod news;
 mod notify;
 mod ping;
 mod report;
@@ -18,6 +20,7 @@ mod update;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io::{Read, Write};
+use std::net::Ipv4Addr;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -26,7 +29,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use linmin_ipc::{Extra, Fault, FaultCode, Health, Notice, NetworkId, Phase, Request, Runtime, Snapshot, Verdict};
+use linmin_ipc::{Channel, Extra, Fault, FaultCode, Health, Notice, NetworkId, Phase, Request, Runtime, Snapshot, Step, Verdict};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -254,7 +257,7 @@ fn leave_without_tray() {
     let _ = slint::quit_event_loop();
 }
 
-fn peer_info(node: &linmin_ipc::Node) -> PeerInfo {
+fn peer_info(node: &linmin_ipc::Node, blocked: &[Ipv4Addr]) -> PeerInfo {
     let ip = node.ip.map(|a| a.to_string()).unwrap_or_default();
     let alias = if node.alias.is_empty() {
         ip.clone()
@@ -271,22 +274,61 @@ fn peer_info(node: &linmin_ipc::Node) -> PeerInfo {
         ip: ip.into(),
         online: node.online,
         latency: latency.into(),
+        relayed: node.channel == Some(Channel::Relay),
         id: node.id.to_string().into(),
         applicant: node.applicant,
         admin: node.admin,
+        blocked: node.ip.is_some_and(|ip| blocked.contains(&ip)),
         unread: node.unread as i32,
     }
 }
 
+/// The blocked people, as in the settings: the list is drawn every second.
+static BLOCKED: Mutex<Vec<Ipv4Addr>> = Mutex::new(Vec::new());
+
+/// Who these addresses are, as far as the networks tell.
+fn names_of(people: &[Ipv4Addr], snap: &Snapshot) -> String {
+    let nodes = || snap.networks.iter().flatten().flat_map(|n| &n.nodes);
+    let name = |ip: &Ipv4Addr| {
+        let node = nodes().find(|n| n.ip == Some(*ip) && !n.alias.is_empty());
+        node.map_or_else(|| ip.to_string(), |n| n.alias.clone())
+    };
+    people.iter().map(name).collect::<Vec<_>>().join(", ")
+}
+
+/// Saves who is blocked, and applies it when the VPN is on.
+fn set_blocked(change: impl FnOnce(&mut Vec<Ipv4Addr>)) -> Result<(), String> {
+    let mut c = setup::load();
+    change(&mut c.network.blocked_peers);
+    if c.network.blocked_peers.len() > 64 {
+        return Err(tr!("Up to 64 people can be blocked", "Dá para bloquear até 64 pessoas"));
+    }
+    setup::save(&c).map_err(|e| e.to_string())?;
+    *BLOCKED.lock().unwrap() = c.network.blocked_peers.clone();
+    if linmin_ipc::is_running() {
+        backend::send(&Request::Configure(c.network)).map_err(|f| backend::describe(&f))?;
+    }
+    Ok(())
+}
+
+fn block(ip: Ipv4Addr, on: bool) -> Result<(), String> {
+    set_blocked(|people| {
+        people.retain(|p| *p != ip);
+        if on {
+            people.push(ip);
+        }
+    })
+}
+
 /// Builds the network rows for the UI, or a single fallback "network" from the
 /// addresses the kernel has seen while the service has not sent its list.
-fn network_rows(snap: &Snapshot) -> Vec<NetInfo> {
+fn network_rows(snap: &Snapshot, blocked: &[Ipv4Addr]) -> Vec<NetInfo> {
     if let Some(networks) = snap.networks.as_ref().filter(|n| !n.is_empty()) {
         let cache = setup::load_networks_cache();
         return networks
             .iter()
             .map(|net| {
-                let peers: Vec<PeerInfo> = net.nodes.iter().map(peer_info).collect();
+                let peers: Vec<PeerInfo> = net.nodes.iter().map(|n| peer_info(n, blocked)).collect();
                 let id = net.id.to_string();
                 let saved = cache.get(&id).filter(|_| !net.props_known);
                 NetInfo {
@@ -322,9 +364,11 @@ fn network_rows(snap: &Snapshot) -> Vec<NetInfo> {
             ip: ip.to_string().into(),
             online: true,
             latency: SharedString::new(),
+            relayed: false,
             id: SharedString::new(),
             applicant: false,
             admin: false,
+            blocked: blocked.contains(ip),
             unread: 0,
         })
         .collect();
@@ -530,9 +574,11 @@ fn refresh_setup(ui: &AppWindow) {
     ui.set_open_firewall(cfg.network.firewall);
     ui.set_port_mapping(cfg.network.port_mapping);
     ui.set_lan_broadcast(cfg.network.lan_broadcast);
+    *BLOCKED.lock().unwrap() = cfg.network.blocked_peers;
     ui.set_blocked_ports(port_list(&cfg.network.blocked_ports).into());
     ui.set_autostart(cfg.autostart);
     ui.set_connect_on_login(cfg.connect_on_login);
+    ui.set_notify_online(cfg.notify_online);
     ui.set_language(match cfg.language.as_str() {
         "en" => 1,
         "pt" => 2,
@@ -795,14 +841,15 @@ fn run_check(ui: &AppWindow, fix: bool) {
             ui.set_checking(false);
             match result {
                 Ok(found) => {
-                    let lines: Vec<HealthLine> = health::lines(&found)
-                        .into_iter()
-                        .map(|l| HealthLine {
-                            verdict: l.verdict as i32,
-                            title: l.title.into(),
-                            advice: l.advice.into(),
-                        })
-                        .collect();
+                    let line = |l: health::Line, offers_searches| HealthLine {
+                        verdict: l.verdict as i32,
+                        title: l.title.into(),
+                        advice: l.advice.into(),
+                        offers_searches,
+                    };
+                    let mut lines: Vec<_> = health::lines(&found).into_iter().map(|l| line(l, false)).collect();
+                    let sent = setup::load().network.lan_broadcast;
+                    lines.extend(health::searches(&found, sent).map(|l| line(l, true)));
                     ui.set_health_lines(ModelRc::new(VecModel::from(lines)));
                     ui.set_health_summary(health::summary(&found).into());
                     ui.set_health_fixable(backend::fixable(&found));
@@ -814,15 +861,24 @@ fn run_check(ui: &AppWindow, fix: bool) {
     });
 }
 
-/// `linmin-vpn up|down|status|check|tune|report|reset-radmin|undo-reset|install-service|remove-service`
-/// for scripts.
-fn cli(args: &[String]) -> Option<i32> {
+/// The commands of [`cli::USAGE`].
+fn run_command(args: &[String]) -> Option<i32> {
     let command = args.first()?;
     i18n::apply_text(&setup::load().language);
     let result = match command.as_str() {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(),
+        "networks" => cli::networks(),
+        "create" => cli::create(&args[1..]),
+        "join" => cli::join(&args[1..]),
+        "leave" => cli::leave(&args[1..]),
+        "block" => cli::block_person(&args[1..], true),
+        "unblock" => cli::block_person(&args[1..], false),
+        "--help" | "-h" | "help" => {
+            println!("{}", cli::USAGE);
+            Ok(())
+        }
         "check" => cli_check(false),
         "tune" => cli_check(true),
         "report" => backend::ready().map_err(|f| f.to_string()).map(|()| print!("{}", report::text(None))),
@@ -838,7 +894,8 @@ fn cli(args: &[String]) -> Option<i32> {
             println!("linmin-vpn {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => return None,
+        flag if flag.starts_with('-') => return None,
+        other => Err(tr!("unknown command: {other}; see linmin-vpn --help", "comando desconhecido: {other}; veja linmin-vpn --help")),
     };
     Some(match result {
         Ok(()) => 0,
@@ -950,7 +1007,7 @@ fn cli_status() -> Result<(), String> {
     println!(
         "{}",
         serde_json::json!({
-            "phase": phase, "detail": detail, "ip": snap.ip,
+            "phase": phase, "detail": detail, "reconnecting": snap.reconnecting, "ip": snap.ip,
             "firewall": snap.firewall, "port_mapping": snap.port_mapping, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
         })
     );
@@ -997,7 +1054,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let tray_only = args.iter().any(|a| a == "--tray");
     let updated = args.iter().any(|a| a == UPDATED);
-    if let Some(code) = cli(&args) {
+    if let Some(code) = run_command(&args) {
         std::process::exit(code);
     }
     let snapshot = std::env::var("LINMIN_SNAPSHOT").is_ok();
@@ -1273,6 +1330,23 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
+        ui.on_block_peer(move |ip, on| {
+            let Ok(ip) = ip.parse() else { return };
+            if let Err(e) = block(ip, on) {
+                toast_error(&weak.unwrap(), e);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_unblock_everyone(move || {
+            if let Err(e) = set_blocked(Vec::clear) {
+                toast_error(&weak.unwrap(), e);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
         ui.on_set_network_enabled(move |id, enabled| {
             let Ok(id) = id.parse() else { return };
             request(&weak.unwrap(), Request::SetNetworkEnabled { id, enabled });
@@ -1510,6 +1584,15 @@ fn main() {
     ui.on_set_lan_broadcast(set_network(|o, on| o.lan_broadcast = on));
     {
         let weak = ui.as_weak();
+        ui.on_set_notify_online(move |on| {
+            let mut c = setup::load();
+            c.notify_online = on;
+            let _ = setup::save(&c);
+            refresh_setup(&weak.unwrap());
+        });
+    }
+    {
+        let weak = ui.as_weak();
         ui.on_set_connect_on_login(move |on| {
             let mut c = setup::load();
             c.connect_on_login = on;
@@ -1631,12 +1714,15 @@ fn main() {
     let timer = slint::Timer::default();
     {
         let weak = ui.as_weak();
-        let mut last: Option<(Phase, String)> = None;
+        let mut last: Option<(Phase, String, bool)> = None;
         let mut last_runtime: Option<Runtime> = None;
         let mut last_palette = palette_mtime();
         let mut last_alias = String::new();
         let mut last_rows: Vec<NetInfo> = Vec::new();
         let mut last_unread = 0;
+        let mut last_refusal: Option<Fault> = None;
+        let mut unblocked_for = 0;
+        let mut news = news::News::default();
         let mut tick = 0u32;
         timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -1670,6 +1756,13 @@ fn main() {
                 toast_error(&ui, tr!("Blocked ports: {blocked}", "Portas bloqueadas: {blocked}"));
             }
             ui.set_blocked_status(blocked.into());
+            if let Extra::Failed(f) = &snap.blocked_peers
+                && last_refusal.as_ref() != Some(f)
+            {
+                let why = &f.message;
+                toast_error(&ui, tr!("The block does not work: {why}", "O bloqueio não funciona: {why}"));
+            }
+            last_refusal = if let Extra::Failed(f) = &snap.blocked_peers { Some(f.clone()) } else { None };
             ui.set_can_undo_reset(snap.can_undo_reset);
             if !snap.alias.is_empty() && snap.alias != last_alias {
                 last_alias = snap.alias.clone();
@@ -1677,7 +1770,15 @@ fn main() {
             }
             // Refreshed every tick so latency and membership changes show even
             // when the phase is steady.
-            let mut rows = network_rows(&snap);
+            let people = BLOCKED.lock().unwrap().clone();
+            // Silence is not success: a supervisor from before an update knows no such option.
+            let silent = snap.phase == Phase::On && !people.is_empty() && snap.blocked_peers == Extra::Off;
+            unblocked_for = if silent { unblocked_for + 1 } else { 0 };
+            if unblocked_for == 10 {
+                toast_error(&ui, tr!("Turn the VPN off and on to block people", "Desligue e ligue a VPN para bloquear pessoas"));
+            }
+            let mut rows = network_rows(&snap, &people);
+            ui.set_blocked_people(names_of(&people, &snap).into());
             for row in &mut rows {
                 row.collapsed = collapsed.borrow().contains(&row.id);
             }
@@ -1688,32 +1789,43 @@ fn main() {
                 std::thread::spawn(|| notify::send(&tr!("New message in the chat", "Nova mensagem na conversa")));
             }
             last_unread = unread;
+            // Followed with the window open too, so that nothing old comes up later.
+            for item in news.look(&snap, &people, std::time::Instant::now()) {
+                if !visible && (ui.get_notify_online() || !matches!(item, news::Item::Online(_))) {
+                    std::thread::spawn(move || notify::send(&item.text()));
+                }
+            }
             if !same_rows(&rows, &last_rows) {
                 last_rows = rows.clone();
                 networks_model.set_vec(rows);
             }
             let exposed = snap.notices.contains(&Notice::NoSandbox);
             let ip = snap.ip.map(|ip| ip.to_string()).unwrap_or_default();
-            let now = (snap.phase, ip);
+            // The app says it in one way, whichever half of the VPN is being redone.
+            let phase = if snap.reconnecting { Phase::Starting(Step::Connecting) } else { snap.phase };
+            let now = (phase, ip, snap.reconnecting);
             if last.as_ref() == Some(&now) {
                 return;
             }
-            let (phase, ip) = &now;
+            let (phase, ip, reconnecting) = &now;
             let (code, detail) = match phase {
                 Phase::Off => (0, String::new()),
+                Phase::Starting(_) if *reconnecting => {
+                    (1, tr!("The connection dropped. Reconnecting…", "A conexão caiu. Reconectando…"))
+                }
                 Phase::Starting(step) => (1, backend::describe_step(*step)),
                 Phase::On => (2, String::new()),
                 Phase::Stopping => (3, String::new()),
                 Phase::Failed(f) => (4, backend::describe(f)),
             };
-            if exposed && *phase == Phase::On && !matches!(&last, Some((Phase::On, _))) {
+            if exposed && *phase == Phase::On && !matches!(&last, Some((Phase::On, ..))) {
                 toast_error(&ui, no_sandbox());
             }
             ui.set_phase(code);
             ui.set_phase_detail(detail.into());
             ui.set_ip(ip.into());
             if let Some(tray) = &tray {
-                let (phase, ip) = now.clone();
+                let (phase, ip, _) = now.clone();
                 tray.update(move |t| {
                     t.phase = phase;
                     t.ip = ip;

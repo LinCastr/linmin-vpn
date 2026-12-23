@@ -30,8 +30,8 @@ def network(number, name, nodes, **more):
 
 FRIDAY = [
     person(2, "Ana", 14, admin=True),
-    person(3, "BRUNO-PC", 23, unread=2),
-    person(4, "Carla", 38),
+    person(3, "BRUNO-PC", 23, unread=2, channel="direct"),
+    person(4, "Carla", 38, channel="relay"),
     person(5, "davi", online=False),
 ]
 RACING = [person(3, "BRUNO-PC", 23), person(6, "Elisa", 51), person(7, "FABIO-NOTE", online=False)]

@@ -17,6 +17,7 @@ mod ports;
 mod probe;
 mod proto;
 mod reset;
+mod revive;
 mod runtime;
 mod sandbox;
 mod server;

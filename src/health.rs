@@ -31,6 +31,19 @@ pub fn summary(health: &Health) -> String {
     }
 }
 
+/// What only matters to games that look for each other on the LAN, and only while
+/// that is off and somebody is there to be found.
+pub fn searches(health: &Health, sent: bool) -> Option<Line> {
+    (!sent && !health.peers.is_empty()).then(|| Line {
+        verdict: Verdict::Note,
+        title: tr!("Games that search the LAN: not sent to the VPN", "Jogos que buscam na LAN: não vão para a VPN"),
+        advice: tr!(
+            "If a game does not list your friends' rooms, send its searches to them too.",
+            "Se um jogo não mostra as salas dos amigos, envie as buscas dele para eles também."
+        ),
+    })
+}
+
 fn finding(f: &Finding) -> (String, String) {
     let ok = String::new;
     match f {
@@ -298,6 +311,16 @@ mod tests {
         assert_eq!(found.verdict(), Verdict::Bad);
         assert_eq!(found.better_mtu(), Some(1380));
         assert!(found.tunable());
+    }
+
+    #[test]
+    fn searches_are_offered_only_when_they_could_help() {
+        let ping = Some(Ping { average_ms: 9.0, loss_percent: 0, jitter_ms: 0.0 });
+        let ana = PeerHealth { alias: "ANA".into(), ip: [26, 0, 0, 2].into(), channel: None, ping, rtt_ms: None, path_mtu: None };
+        let found = health(vec![], vec![ana]);
+        assert!(searches(&found, false).is_some());
+        assert!(searches(&found, true).is_none());
+        assert!(searches(&health(vec![], vec![]), false).is_none());
     }
 
     #[test]

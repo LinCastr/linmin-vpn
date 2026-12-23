@@ -69,6 +69,12 @@ impl Net {
         self.call("BlockPorts", &(ports,)).map(|_| ()).map_err(firewall_fault)
     }
 
+    /// Drops everything from these peers, in place of earlier ones.
+    pub fn block_peers(&self, peers: &[Ipv4Addr]) -> Result {
+        let peers: Vec<String> = peers.iter().map(Ipv4Addr::to_string).collect();
+        self.call("BlockPeers", &(peers,)).map(|_| ()).map_err(firewall_fault)
+    }
+
     /// Sets one option of the interface.
     pub fn tune(&self, option: &str, value: Value<'_>) -> Result {
         self.call("SetTuning", &(HashMap::from([(option, value)]),)).map(|_| ())
