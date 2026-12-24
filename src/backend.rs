@@ -116,7 +116,8 @@ impl Remedies {
             service: any(|f| matches!(f, Finding::NetworkService(Some(f)) if f.code == FaultCode::NetworkHelperUnavailable))
                 && !setup::in_flatpak()
                 && setup::service_state() != setup::ServiceState::Packaged,
-            runtime: any(|f| matches!(f, Finding::Runtime(Runtime::Missing | Runtime::Broken(_)))),
+            // A first install (Missing) starts only in the window, where Famatech's license is accepted.
+            runtime: any(|f| matches!(f, Finding::Runtime(Runtime::Broken(_)))),
             restart: any(|f| {
                 matches!(
                     f,

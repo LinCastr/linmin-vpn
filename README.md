@@ -67,6 +67,9 @@ The first time you turn the VPN on, it asks for your password once to install th
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
 
+The first download happens in the window, where you accept Famatech's
+[license agreement](https://www.radmin-vpn.com/eula/).
+
 ### Command-Line Interface
 
 Linmin VPN can also be controlled headlessly or through scripts:

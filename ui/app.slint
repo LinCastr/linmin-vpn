@@ -755,6 +755,7 @@ export component AppWindow inherits Window {
     // (network id, node id)
     callback approve-join(string, string);
     callback download;
+    callback open-eula;
     callback install-service;
     callback remove-service;
     callback set-theme(int);
@@ -1007,6 +1008,7 @@ export component AppWindow inherits Window {
 
             if !root.runtime-ready: VerticalLayout {
                 spacing: 8px;
+                alignment: start;
                 vertical-stretch: 0;
                 Text {
                     text: root.runtime-outdated ? @tr("This version needs newer Radmin files.")
@@ -1022,6 +1024,19 @@ export component AppWindow inherits Window {
                     font-size: 12px;
                     wrap: word-wrap;
                 }
+                if !root.downloading && !root.runtime-outdated: Text {
+                    text: @tr("Downloading installs Radmin VPN and means you accept Famatech's license agreement.");
+                    color: Theme.dim;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                if !root.downloading && !root.runtime-outdated: HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Read the license");
+                        clicked => { root.open-eula(); }
+                    }
+                }
                 if root.downloading: Rectangle {
                     height: 4px;
                     border-radius: 2px;
@@ -1036,7 +1051,7 @@ export component AppWindow inherits Window {
                 if !root.downloading: HorizontalLayout {
                     alignment: start;
                     Button {
-                        text: @tr("Download");
+                        text: root.runtime-outdated ? @tr("Download") : @tr("Accept and download");
                         primary: true;
                         clicked => { root.download(); }
                     }
