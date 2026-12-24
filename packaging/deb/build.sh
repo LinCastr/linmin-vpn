@@ -28,13 +28,15 @@ License: GPL-3+
 EOF
 
 mkdir "$root/DEBIAN"
+# The X11 libraries are loaded at run time, so no tool finds them. Without
+# libxkbcommon-x11 the window does not open on X11.
 cat > "$root/DEBIAN/control" <<EOF
 Package: linmin-vpn
 Version: $version
 Architecture: amd64
 Maintainer: LinCastr <lincastr@users.noreply.github.com>
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
-Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxkbcommon0, dbus, polkitd | policykit-1, iproute2, bubblewrap
+Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, dbus, polkitd | policykit-1, pkexec | policykit-1, iproute2, bubblewrap
 Recommends: iptables | nftables, wl-clipboard | xclip
 Section: net
 Priority: optional
