@@ -446,3 +446,12 @@ msgstr "Avisar quando um amigo ficar online"
 
 msgid "While this window is closed."
 msgstr "Enquanto esta janela estiver fechada."
+
+msgid "Downloading installs Radmin VPN and means you accept Famatech's license agreement."
+msgstr "Baixar instala o Radmin VPN e significa que você aceita o contrato de licença da Famatech."
+
+msgid "Read the license"
+msgstr "Ler a licença"
+
+msgid "Accept and download"
+msgstr "Aceitar e baixar"

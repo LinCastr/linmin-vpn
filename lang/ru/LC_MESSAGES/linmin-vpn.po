@@ -446,3 +446,12 @@ msgstr "Сообщать, когда друг появляется в сети"
 
 msgid "While this window is closed."
 msgstr "Пока это окно закрыто."
+
+msgid "Downloading installs Radmin VPN and means you accept Famatech's license agreement."
+msgstr "Загрузка устанавливает Radmin VPN и означает, что вы принимаете лицензионное соглашение Famatech."
+
+msgid "Read the license"
+msgstr "Прочитать лицензию"
+
+msgid "Accept and download"
+msgstr "Принять и скачать"

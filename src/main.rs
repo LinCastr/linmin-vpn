@@ -1502,6 +1502,9 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
+        ui.on_open_eula(|| {
+            let _ = Command::new("xdg-open").arg("https://www.radmin-vpn.com/eula/").stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        });
         ui.on_download(move || {
             if let Err(f) = backend::send(&Request::InstallRuntime) {
                 toast_error(&weak.unwrap(), backend::describe(&f));
