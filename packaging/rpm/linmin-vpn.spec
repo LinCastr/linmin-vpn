@@ -1,7 +1,7 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        0.4.0
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later
@@ -84,6 +84,11 @@ rm -r %{buildroot}%{_datadir}/licenses
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.4.1-1
+- Show the measured delay in the list
+- Work with the legacy iptables and strict reverse path checks
+- Build the network bridge from source, for distributions with glibc 2.35
+
 * Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.4.0-1
 - Connect again after sleep, another network or a crash of Radmin's service
 - Block a person; notifications; networks from the terminal
