@@ -25,6 +25,12 @@ Files: *
 Copyright: The Linmin VPN contributors
 License: GPL-3+
  On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
+
+Files: bridge/tap_bridge.c
+Copyright: The radmin-vpn-linux contributors
+Comment: from https://github.com/baptisterajaut/radmin-vpn-linux, code unchanged
+License: GPL-3
+ On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
 EOF
 
 mkdir "$root/DEBIAN"
