@@ -68,7 +68,6 @@ built it. With the [GitHub CLI](https://cli.github.com/):
 gh attestation verify linmin-vpn-x86_64.tar.gz --repo LinCastr/linmin-vpn
 ```
 
-You can also build it yourself and compare: see [docs/RELEASING.md](docs/RELEASING.md).
 The updater inside the app checks the SHA-256 published next to the file. That catches
 a damaged download, not a compromised GitHub account; the attestation is the stronger
 check.

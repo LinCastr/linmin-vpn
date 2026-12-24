@@ -10,8 +10,6 @@
 //! | 1     | type         | see `ty`        |
 //! | 1     | flags        | string selector |
 //! | 2     | tag          | big-endian u16  |
-//!
-//! See `docs/PROTOCOL.md` for the full reverse-engineering notes.
 
 // Attribute type bytes.
 pub mod ty {

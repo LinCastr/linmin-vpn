@@ -2,7 +2,7 @@
 //!
 //! It does natively what the upstream `AppRun` and `run.sh` do with bash,
 //! python3 and sudo. The order of the steps matters; the reasons are next to
-//! each one and in `docs/architecture/wine-boundary.md`.
+//! each one.
 
 mod netsh;
 pub mod prefix;

@@ -159,10 +159,10 @@ pub fn service_state() -> ServiceState {
 pub fn set_service(install: bool) -> Result<()> {
     if in_flatpak() {
         bail!(crate::tr!(
-            "Flatpak apps cannot install it; see the Flatpak section of docs/INSTALL.md",
-            "aplicativos Flatpak não podem instalá-lo; veja a seção Flatpak de docs/INSTALL.md",
-            "las aplicaciones Flatpak no pueden instalarlo; mira la sección Flatpak de docs/INSTALL.md",
-            "приложения Flatpak не могут её установить; см. раздел Flatpak в docs/INSTALL.md"
+            "Flatpak apps cannot install it",
+            "aplicativos Flatpak não podem instalá-lo",
+            "las aplicaciones Flatpak no pueden instalarlo",
+            "приложения Flatpak не могут её установить"
         ));
     }
     let program = linmin_ipc::find_component("linmin-vpnd")

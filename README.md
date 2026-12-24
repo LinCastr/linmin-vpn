@@ -39,7 +39,7 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 - **Block a person:** nothing they send reaches your machine, in any network.
 - **English, Brazilian Portuguese, Spanish and Russian**, and it works with the keyboard alone and with screen readers.
 
-[ARCHITECTURE.md](ARCHITECTURE.md) explains how the parts fit; [SECURITY.md](SECURITY.md) says what each may do and what leaves your machine.
+[SECURITY.md](SECURITY.md) says what each may do and what leaves your machine.
 
 ---
 
@@ -62,9 +62,6 @@ curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh
 Installs to `~/.local` without root, after checking the SHA-256 of the download. It
 reports missing dependencies and never installs packages for you. Read it first if
 you like: [`install.sh`](install.sh).
-
-**[docs/INSTALL.md](docs/INSTALL.md)** has copy-paste steps for Steam Deck, Ubuntu
-and Debian, Fedora, and Arch, and how to verify, update and remove it.
 
 The first time you turn the VPN on, it asks for your password once to install the
 network service. `linmin-vpn install-service` does the same from a terminal; the
@@ -108,8 +105,7 @@ packaging/build.sh       # target/release/linmin-vpn, linmin-supervisor, linmin-
 packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz
 ```
 
-`cargo test --workspace` runs the tests. How releases are built, and how to
-reproduce one, is in [docs/RELEASING.md](docs/RELEASING.md).
+`cargo test --workspace` runs the tests.
 
 ---
 

@@ -69,7 +69,7 @@ rm -r %{buildroot}%{_datadir}/licenses
 
 %files
 %license LICENSE
-%doc README.md SECURITY.md ARCHITECTURE.md
+%doc README.md SECURITY.md
 %{_bindir}/linmin-vpn
 %{_prefix}/lib/linmin-vpn/
 %{_unitdir}/linmin-vpnd.service
