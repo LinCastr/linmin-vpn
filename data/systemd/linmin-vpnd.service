@@ -11,10 +11,10 @@ ExecStopPost=/usr/lib/linmin-vpn/linmin-vpnd cleanup
 
 # Interfaces, routes and firewall rules. NET_RAW is for copying LAN searches to
 # the VPN, if the user turns that on, and for the legacy iptables, which opens a
-# raw socket to talk to the kernel.
+# raw socket to talk to the kernel, an IPv6 one for ip6tables.
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=yes
-RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_PACKET
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6 AF_PACKET
 # It opens no connection and takes none.
 IPAddressDeny=any
 

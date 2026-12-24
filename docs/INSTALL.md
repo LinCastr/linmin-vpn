@@ -53,9 +53,10 @@ Download the `.deb` from the [releases](https://github.com/LinCastr/linmin-vpn/r
 sudo apt install ./linmin-vpn_*_amd64.deb
 ```
 
-Ubuntu 23.10 and later restrict user namespaces, which bubblewrap needs. Ubuntu's own
-AppArmor profile usually lets it through. If the app says Wine is running without
-isolation, that is the reason; the VPN works anyway.
+Ubuntu 23.10 and later restrict user namespaces, which bubblewrap needs. Ubuntu 25.04
+and later let it through; 24.04 (and Mint 22, which is built on it) does not by default.
+If the app says Wine is running without isolation, that is the reason; the VPN works
+anyway.
 
 On GNOME there is no tray: open the app again to bring the window back, or install the
 AppIndicator extension.
