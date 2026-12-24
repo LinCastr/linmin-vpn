@@ -3,8 +3,7 @@
 //! A command carries the request id `034a` first, then the command code `0300`,
 //! then its arguments (loose attributes or an argument container, per command).
 //! A request id of `NO_REPLY` (`0xffffffff`) tells the service not to answer;
-//! the GUI uses it only for the periodic visible-nodes ping. See
-//! `docs/PROTOCOL.md` for the command table.
+//! the GUI uses it only for the periodic visible-nodes ping.
 //!
 //! Commands that need the `030d` password blob (CreateNetwork, JoinNetwork)
 //! are implemented using the UTF-16LE one-time pad cipher.

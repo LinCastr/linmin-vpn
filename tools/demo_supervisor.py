@@ -2,8 +2,7 @@
 """A stand-in for linmin-supervisor with made-up people, for screenshots.
 
 It never starts Wine and never touches the network. Run it with its own runtime
-directory, so that the real supervisor is left alone, and take pictures as
-docs/RELEASING.md says:
+directory, so that the real supervisor is left alone:
 
     XDG_RUNTIME_DIR=/tmp/demo tools/demo_supervisor.py
 """

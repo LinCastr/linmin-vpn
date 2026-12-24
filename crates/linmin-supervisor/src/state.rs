@@ -39,7 +39,7 @@ mod change {
 }
 
 // Attribute tags read from events. Tag meanings and nesting were confirmed
-// against a live event-34 capture; see `docs/PROTOCOL.md`.
+// against a live event-34.
 mod tag {
     pub const EVENT: u16 = 0x0301;
     pub const NODE_ID: u16 = 0x01e1;

@@ -5,7 +5,7 @@
 // `wine rvrelay.exe` and both pipes wired to the child, so no TCP port is
 // opened and nothing but this process touches the Wine pipe.
 //
-// Unlike pipespy, there is no second pipe and no logging: it must never write
+// There is no second pipe and no logging: it must never write
 // the user's traffic anywhere. The app is the only client; the real GUI must
 // not be running at the same time (two clients on one pipe would race).
 //

@@ -1,6 +1,6 @@
 [Unit]
 Description=Linmin VPN session (Radmin VPN under Wine)
-Documentation=https://github.com/LinCastr/linmin-vpn/blob/main/ARCHITECTURE.md
+Documentation=https://github.com/LinCastr/linmin-vpn/blob/main/README.md
 
 [Service]
 # Started by the app when needed; exits when the VPN is off and nobody asks.
