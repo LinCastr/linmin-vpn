@@ -67,8 +67,10 @@ fn configure(uid: u32, mac: &str) -> Result<()> {
     run("ip", &["tuntap", "add", "dev", DEV, "mode", "tap", "user", &uid.to_string()])?;
     run("ip", &["link", "set", DEV, "address", mac])?;
     run("ip", &["link", "set", DEV, "multicast", "on", "allmulticast", "on", "up"])?;
-    // Peers answer from addresses the strict reverse path check would drop.
-    sysctl("rp_filter", "0")?;
+    // Peers answer from addresses the strict reverse path check would drop. Loose,
+    // not off: the kernel takes the higher of this and `all`, and some systems
+    // set that one to strict, which is 1.
+    sysctl("rp_filter", "2")?;
     sysctl("accept_local", "1")?;
     discovery()
 }

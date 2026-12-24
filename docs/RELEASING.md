@@ -59,6 +59,8 @@ packaging/check-upstream.sh find       # pinned and newest
 packaging/check-upstream.sh try DIR    # pins the newest here, and tests it
 ```
 
+`try` also brings `bridge/tap_bridge.c` from the same version. Keep the two together.
+
 The tests are offline. Before a release with new pins, connect to a Windows peer too.
 
 `linmin-supervisor runtime build APPIMAGE DIR` unpacks and trims the pinned AppImage and

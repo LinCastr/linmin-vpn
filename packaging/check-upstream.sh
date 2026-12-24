@@ -61,7 +61,12 @@ try_newest() {
         echo "$pins"
     } >"$dir/runtime.lock"
     cp "$dir/runtime.lock" "$lock"
-    git --no-pager diff --stat -- "$lock"
+    # Ours is built from the source of the pinned version, and goes with its driver.
+    # The example in its comment has what may be someone's address.
+    get "https://raw.githubusercontent.com/$repo/v$version/src/tap_bridge.c" |
+        sed -E 's#(sudo \./tap_bridge) 26\.[0-9.]+#\1 26.0.0.1#' >"$dir/tap_bridge.c"
+    cp "$dir/tap_bridge.c" bridge/tap_bridge.c
+    git --no-pager diff --stat -- "$lock" bridge/tap_bridge.c
     cargo build --locked --workspace --bins --examples
     LINMIN_E2E_RUNTIME=$dir/runtime LINMIN_E2E_INSTALLER=$dir/${installer##*/} \
         cargo test --locked -p linmin-supervisor --test wine -- --ignored --nocapture

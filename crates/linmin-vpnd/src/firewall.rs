@@ -353,7 +353,10 @@ mod iptables {
 
     /// In the `mangle` table, which comes before every rule in `INPUT`.
     pub fn block(ports: &[u16], peers: &[Ipv4Addr]) -> Result<()> {
-        for tool in ["iptables", "ip6tables"].into_iter().filter(|t| exists(t)) {
+        // Without IPv6 in the kernel, `ip6tables` only fails.
+        let v6_too = std::path::Path::new("/proc/sys/net/ipv6").exists();
+        let tools = ["iptables", "ip6tables"].into_iter().take(if v6_too { 2 } else { 1 });
+        for tool in tools.filter(|t| exists(t)) {
             let known = output(tool, &["-w", "5", "-t", "mangle", "-S", "INPUT"]).unwrap_or_default();
             let old = ours(&known, COMMENT);
             let drop = |what: &[&str]| {

@@ -178,6 +178,10 @@ the download if there is no room for both.
 | `/tmp/rvpn_d2b_high`, `/tmp/rvpn_d2b_low` | driver | `tap_bridge` | frames from Radmin, by priority |
 | `/tmp/radmin_netsh_cmd` | `netsh.exe` stand-in | host | address changes, as shell text |
 
+`tap_bridge` here is `linmin-supervisor tap-bridge`: upstream's source, in
+`bridge/tap_bridge.c`, linked into the supervisor. The one in the runtime is not run,
+because it needs glibc 2.38.
+
 The names are compiled into the components. `radmin_netsh_cmd` holds exactly four
 shapes: add an IPv4 address and bring the link up, bring it up, add an IPv6 /128,
 and flush all addresses. The host parses those and refuses the rest.

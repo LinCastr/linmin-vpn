@@ -49,6 +49,10 @@ pub fn run() -> Result<()> {
             }
         });
     }
+    {
+        let session = Arc::clone(&session);
+        std::thread::spawn(move || session.follow_latencies());
+    }
     while !session.finished() && !TERMINATED.load(Ordering::Relaxed) {
         session.tick();
         std::thread::sleep(Duration::from_millis(500));

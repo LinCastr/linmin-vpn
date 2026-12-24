@@ -291,7 +291,7 @@ impl Host {
         for f in FIFOS {
             let _ = fs::remove_file(f);
         }
-        let bridge = self.command(&self.components().join("tap_bridge")).spawn().context("tap_bridge")?;
+        let bridge = self.command(&std::env::current_exe()?).arg(crate::tap::ARG).spawn().context("tap_bridge")?;
         *self.bridge.lock().unwrap() = Some(bridge);
         let deadline = Instant::now() + Duration::from_secs(5);
         while !FIFOS.iter().all(|f| Path::new(f).exists()) {

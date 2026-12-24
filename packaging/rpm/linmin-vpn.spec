@@ -21,6 +21,11 @@ Requires:       dbus-common
 Requires:       iproute
 Requires:       polkit
 Requires:       hicolor-icon-theme
+# Loaded at run time, so rpm does not find them. On X11 the window needs them.
+Requires:       libX11-xcb
+Requires:       libXcursor
+Requires:       libXi
+Requires:       libxkbcommon-x11
 Recommends:     wl-clipboard
 
 # Cargo strips the release build.

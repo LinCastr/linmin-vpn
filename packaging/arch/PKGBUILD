@@ -6,7 +6,7 @@ pkgdesc='Native window and tray icon for Radmin VPN, with Wine sandboxed out of 
 arch=('x86_64')
 url='https://github.com/LinCastr/linmin-vpn'
 license=('GPL-3.0-or-later')
-depends=('libgcc' 'glibc' 'fontconfig' 'libxkbcommon' 'polkit' 'dbus' 'systemd' 'iproute2' 'bubblewrap' 'hicolor-icon-theme')
+depends=('libgcc' 'glibc' 'fontconfig' 'libxkbcommon' 'libxkbcommon-x11' 'libxcursor' 'libxi' 'polkit' 'dbus' 'systemd' 'iproute2' 'bubblewrap' 'hicolor-icon-theme')
 makedepends=('cargo' 'git' 'mingw-w64-gcc')
 optdepends=('iptables: open an iptables or ufw firewall for games'
             'nftables: open an nftables firewall for games'

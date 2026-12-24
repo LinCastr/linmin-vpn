@@ -26,7 +26,8 @@ root, confined by systemd        └─ Wine, Radmin's service, bridge
 | Part | Source | License | How it gets here |
 |---|---|---|---|
 | Linmin VPN, including `rvrelay.exe` | this repository | GPL-3.0-or-later | built from source |
-| Bridge components (`tap_bridge`, `rvpnnetmp.sys`, `adapter_hook.dll`, …) | [radmin-vpn-linux](https://github.com/baptisterajaut/radmin-vpn-linux) | GPL-3.0 | prebuilt by its author, pinned by SHA-256 |
+| Bridge components (`rvpnnetmp.sys`, `adapter_hook.dll`, …) | [radmin-vpn-linux](https://github.com/baptisterajaut/radmin-vpn-linux) | GPL-3.0 | prebuilt by its author, pinned by SHA-256 |
+| `bridge/tap_bridge.c` | the same project, code unchanged | GPL-3.0 | built into the supervisor: the prebuilt one needs glibc 2.38 |
 | Wine | [WineHQ](https://www.winehq.org/), as packed by radmin-vpn-linux | LGPL-2.1-or-later | prebuilt, pinned by SHA-256 |
 | Radmin VPN (`RvControlSvc.exe`, `RvRvpnGui.exe`, …) | Famatech, closed | proprietary | official installer from Famatech, pinned by SHA-256 |
 
