@@ -1,6 +1,7 @@
 //! The VPN session: what the front end sees, and what it may do.
 
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use crate::pipe::{Client, CommandError};
 use crate::engine::{self, Engine};
 use crate::sandbox::{Isolation, isolation};
 use crate::host::prefix::Prefix;
-use crate::probe::Pinger;
+use crate::probe::{Latencies, Pinger};
 use crate::revive::{Keeper, Watch};
 use crate::{health, net, pipe, ports, reset, runtime, state};
 
@@ -30,6 +31,10 @@ const SILENCE: Duration = Duration::from_secs(30);
 const SWITCH: Duration = Duration::from_secs(1);
 /// How long it gets to reach the servers after that, before it is restarted.
 const RELINK: Duration = Duration::from_secs(30);
+/// How often the connected peers are pinged, while somebody asks for snapshots.
+const LATENCY_PERIOD: Duration = Duration::from_secs(5);
+/// Longer than any delay a game is playable with.
+const LATENCY_PATIENCE: Duration = Duration::from_secs(1);
 /// Exit after this long with the VPN off and nobody asking.
 const IDLE_EXIT: Duration = Duration::from_secs(60);
 
@@ -47,6 +52,9 @@ struct Inner {
     chats: Arc<Mutex<Chats>>,
     /// How each peer is connected, and how long the service's log was then.
     channels: (u64, HashMap<u64, ipc::Channel>),
+    /// The delay to the peers that answer pings, in milliseconds.
+    latencies: HashMap<Ipv4Addr, u32>,
+    last_snapshot: Option<Instant>,
     /// The current client replaced one that was only [`RESYNC_STALE`] old, or
     /// little more.
     hurried: bool,
@@ -113,6 +121,8 @@ impl Session {
                 last_live: None,
                 chats: Arc::default(),
                 channels: Default::default(),
+                latencies: HashMap::new(),
+                last_snapshot: None,
                 hurried: false,
                 last_heard: None,
                 watch: Watch::default(),
@@ -154,7 +164,10 @@ impl Session {
             Request::Hello => {
                 return Ok(Response::Hello { version: env!("CARGO_PKG_VERSION").into() });
             }
-            Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
+            Request::Snapshot => {
+                self.inner.lock().unwrap().last_snapshot = Some(Instant::now());
+                return Ok(Response::Snapshot(Box::new(self.snapshot())));
+            }
             Request::CheckHealth => return Ok(Response::Health(self.check())),
             Request::Tune => return self.tune().map(Response::Health),
             Request::Ping { ip } => {
@@ -410,6 +423,24 @@ impl Session {
         });
     }
 
+    /// Measures the delay to the connected peers, one round after another, until
+    /// the process ends. Radmin does too, but rarely says so.
+    pub fn follow_latencies(&self) {
+        let mut latencies = Latencies::default();
+        loop {
+            std::thread::sleep(LATENCY_PERIOD);
+            let peers = {
+                let s = self.inner.lock().unwrap();
+                let watched = s.last_snapshot.is_some_and(|t| t.elapsed() < LATENCY_PERIOD);
+                let live = s.last_live.as_ref().filter(|_| watched && s.phase() == Phase::On);
+                live.map(connected_peers).unwrap_or_default()
+            };
+            // Some systems let nobody ping. What Radmin says has to do there.
+            let _ = latencies.measure(&peers, LATENCY_PATIENCE);
+            self.inner.lock().unwrap().latencies = latencies.current();
+        }
+    }
+
     /// Follows the session and keeps the pipe client in step with it.
     pub fn tick(&self) {
         let mut s = self.inner.lock().unwrap();
@@ -524,7 +555,7 @@ impl Session {
             alias: live.as_ref().map(|l| l.self_alias.clone()).unwrap_or_default(),
             networks: live.map(|l| {
                 let chats = s.chats.lock().unwrap();
-                l.networks.iter().map(|n| to_ipc(n, &chats, &s.channels.1)).collect()
+                l.networks.iter().map(|n| to_ipc(n, &chats, &s.channels.1, &s.latencies)).collect()
             }),
             seen: if on { net::peers() } else { vec![] },
             notices: if isolation() == Isolation::None { vec![ipc::Notice::NoSandbox] } else { vec![] },
@@ -588,11 +619,27 @@ fn network_chat(live: &state::State, id: ipc::NetworkId) -> Result<u64, Fault> {
     network.and_then(|n| n.chat).ok_or_else(|| Fault::new(FaultCode::NotConnected, "this network has no chat now"))
 }
 
-fn to_ipc(network: &state::Network, chats: &Chats, channels: &HashMap<u64, ipc::Channel>) -> ipc::Network {
+/// Whoever this machine has a tunnel to: a ping should not make Radmin open one.
+fn connected_peers(live: &state::State) -> Vec<Ipv4Addr> {
+    let nodes = live.networks.iter().flat_map(|n| &n.nodes);
+    let mut peers: Vec<_> = nodes.filter(|n| n.connected && n.id != live.self_id).filter_map(|n| n.ipv4).collect();
+    peers.sort();
+    peers.dedup();
+    peers
+}
+
+fn to_ipc(
+    network: &state::Network,
+    chats: &Chats,
+    channels: &HashMap<u64, ipc::Channel>,
+    latencies: &HashMap<Ipv4Addr, u32>,
+) -> ipc::Network {
     let mut shown = network.to_ipc();
     shown.unread = network.chat.map_or(0, |chat| chats.unread(chat));
     for node in &mut shown.nodes {
         node.unread = chats.private(node.id).map_or(0, |chat| chats.unread(chat));
+        let measured = node.ip.and_then(|ip| latencies.get(&ip)).copied();
+        node.rtt_ms = measured.or(node.rtt_ms).filter(|_| node.online);
         node.channel = channels.get(&node.id).copied().filter(|_| node.online);
     }
     shown

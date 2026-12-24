@@ -105,7 +105,7 @@ service pushes before calling the base-command constructor in the class ctor
 | 20 | NodeConnecting | `01e1` node id, `0322` u64 |
 | 23 | NodeChannelChanged | `01e1` node id, `1266` channel { endpoints, rtt } |
 | 27 | NodeConnectionReplaced | `01e1` node id, `1266` channel, `0321` direction |
-| 28 | latency tick (~10 s) | `01e1` node id, `034d` u32 (ms?) |
+| 28 | latency tick | `01e1` node id, `034d` u32 ms, measured; comes rarely (for one of three peers in 36 s) |
 | 30 | chat news | `134c`, see "Chat" |
 | 21,24,26,33,35,36,… | not used here | version `01ed`, etc. |
 
@@ -146,12 +146,12 @@ Scalars: `0300` cmd code · `0301` event type · `0303` node caps (u64) ·
 `0306` network name · `0308`/`031c`/`0323` network bool props · `0309` network
 GUID (16) · `030a` node/network kind (1,2) · `030d` **password blob** (see below) ·
 `0310` result (0 = ok) · `0311` power bool · `0312` connect state · `033f` bool ·
-`034a` request id · `034d` u32 (rtt?) · `0376` visible-nodes param · `037e` online
+`034a` request id · `034d` rtt ms (u32, measured) · `0376` visible-nodes param · `037e` online
 bool · `0381` chat id (u64) · `0383` message id (u64) · `03a0` node flags (bit 0:
 online) · `03a3` network flags · `03d6` sequence counter · `03e0` u32 (=3, direct conn?) ·
 `01c1` channel id (u64) · `01c2` remote ip (str) · `01c3` remote port (u32) ·
 `01c9` public ip (str) · `01e1` node id (u64) · `01e9` "local → remote" endpoints
-(str) · `01ed` version (str, "2.1.1") · `01f1` rtt ms (u32, 75).
+(str) · `01ed` version (str, "2.1.1") · `01f1` rtt ms (u32), but always 75: peers at 23, 24 and 27 ms all had it. Not a measurement; the app ignores it.
 
 Containers: `1266` channel · `127d` endpoint · `1315` created-network ·
 `131b` join-args · `131e` node · `131f` networks-changed · `1321` networks-root ·
