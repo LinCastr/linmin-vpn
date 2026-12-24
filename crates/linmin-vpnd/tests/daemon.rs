@@ -418,7 +418,7 @@ fn inside() {
     assert!(!has_link());
     call(&app, "OpenSession", &(MAC,)).unwrap();
     assert!(sh("ip link show radminvpn0").contains(MAC));
-    assert_eq!(sh("cat /proc/sys/net/ipv4/conf/radminvpn0/rp_filter").trim(), "0");
+    assert_eq!(sh("cat /proc/sys/net/ipv4/conf/radminvpn0/rp_filter").trim(), "2");
     assert!(sh("ip route").contains("224.0.2.60 dev radminvpn0"));
 
     call(&app, "AddAddress", &("26.1.2.3",)).unwrap();

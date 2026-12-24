@@ -1,5 +1,6 @@
 //! Measurements that need no privilege: pings, path MTU, NAT type.
 
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::os::fd::FromRawFd;
@@ -16,6 +17,101 @@ const MIN_MTU: u32 = 576;
 /// address and nothing else.
 pub const STUN_SERVERS: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];
 
+fn icmp_socket() -> io::Result<UdpSocket> {
+    let kind = libc::SOCK_DGRAM | libc::SOCK_CLOEXEC;
+    let probe = libc::IP_PMTUDISC_PROBE;
+    // SAFETY: plain calls; the descriptor is owned right away. UdpSocket only
+    // stands for "a datagram socket": connect, send and recv are the same.
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, kind, libc::IPPROTO_ICMP);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let socket = UdpSocket::from_raw_fd(fd);
+        let size = size_of_val(&probe) as libc::socklen_t;
+        if libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, (&raw const probe).cast(), size) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(socket)
+    }
+}
+
+/// A packet of `size` bytes in total.
+fn echo_request(size: u32, sequence: u16) -> Vec<u8> {
+    let mut packet = vec![0u8; (size - OVERHEAD + 8) as usize];
+    // Type 8, echo request. The kernel fills in checksum and id.
+    packet[0] = 8;
+    packet[6..8].copy_from_slice(&sequence.to_be_bytes());
+    packet
+}
+
+fn is_answer(packet: &[u8], sequence: u16) -> bool {
+    packet.len() >= 8 && packet[0] == 0 && packet[6..8] == sequence.to_be_bytes()
+}
+
+/// The delay to many peers at once, for the list. Measured the same way as the
+/// ping page does it, so that the two agree.
+#[derive(Default)]
+pub struct Latencies {
+    /// Of each peer, the last rounds; `None` for one it did not answer.
+    rounds: HashMap<Ipv4Addr, VecDeque<Option<f32>>>,
+    sequence: u16,
+}
+
+impl Latencies {
+    /// How many rounds count. One odd answer, like the first one, which waits for
+    /// ARP, does not show.
+    const ROUNDS: usize = 3;
+
+    /// One ping to each of `peers`. Takes as long as `patience`, unless all answer.
+    pub fn measure(&mut self, peers: &[Ipv4Addr], patience: Duration) -> io::Result<()> {
+        self.rounds.retain(|ip, _| peers.contains(ip));
+        let socket = icmp_socket()?;
+        self.sequence = self.sequence.wrapping_add(1);
+        let packet = echo_request(OVERHEAD + 56, self.sequence);
+        let mut waiting = HashMap::new();
+        for &ip in peers {
+            waiting.insert(ip, Instant::now());
+            // Not delivered is not answered.
+            let _ = socket.send_to(&packet, (ip, 0));
+        }
+        let mut answered = HashMap::new();
+        let deadline = Instant::now() + patience;
+        while !waiting.is_empty()
+            && let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())
+        {
+            socket.set_read_timeout(Some(left))?;
+            let mut answer = [0u8; 2048];
+            // An error is about one peer, or the end of the wait.
+            let Ok((n, from)) = socket.recv_from(&mut answer) else { continue };
+            if let IpAddr::V4(ip) = from.ip()
+                && is_answer(&answer[..n], self.sequence)
+                && let Some(sent) = waiting.remove(&ip)
+            {
+                answered.insert(ip, sent.elapsed().as_secs_f32() * 1000.0);
+            }
+        }
+        for &ip in peers {
+            let rounds = self.rounds.entry(ip).or_default();
+            if rounds.len() == Self::ROUNDS {
+                rounds.pop_front();
+            }
+            rounds.push_back(answered.get(&ip).copied());
+        }
+        Ok(())
+    }
+
+    /// In whole milliseconds, for those who answer.
+    pub fn current(&self) -> HashMap<Ipv4Addr, u32> {
+        let middle = |rounds: &VecDeque<Option<f32>>| {
+            let mut times: Vec<f32> = rounds.iter().flatten().copied().collect();
+            times.sort_by(f32::total_cmp);
+            times.get(times.len().checked_sub(1)? / 2).map(|ms| (ms.round() as u32).max(1))
+        };
+        self.rounds.iter().filter_map(|(ip, rounds)| Some((*ip, middle(rounds)?))).collect()
+    }
+}
+
 /// Unprivileged ICMP echo. Packets never get fragmented on the way.
 pub struct Pinger {
     socket: UdpSocket,
@@ -24,22 +120,7 @@ pub struct Pinger {
 
 impl Pinger {
     pub fn new(to: Ipv4Addr) -> io::Result<Self> {
-        let kind = libc::SOCK_DGRAM | libc::SOCK_CLOEXEC;
-        let probe = libc::IP_PMTUDISC_PROBE;
-        // SAFETY: plain calls; the descriptor is owned right away. UdpSocket only
-        // stands for "a datagram socket": connect, send and recv are the same.
-        let socket = unsafe {
-            let fd = libc::socket(libc::AF_INET, kind, libc::IPPROTO_ICMP);
-            if fd < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let socket = UdpSocket::from_raw_fd(fd);
-            let size = size_of_val(&probe) as libc::socklen_t;
-            if libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, (&raw const probe).cast(), size) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            socket
-        };
+        let socket = icmp_socket()?;
         socket.connect((to, 0))?;
         Ok(Self { socket, sequence: 0 })
     }
@@ -48,10 +129,7 @@ impl Pinger {
     /// was too big to leave.
     pub fn echo(&mut self, size: u32, timeout: Duration) -> Option<Duration> {
         self.sequence += 1;
-        let mut packet = vec![0u8; (size - OVERHEAD + 8) as usize];
-        // Type 8, echo request. The kernel fills in checksum and id.
-        packet[0] = 8;
-        packet[6..8].copy_from_slice(&self.sequence.to_be_bytes());
+        let packet = echo_request(size, self.sequence);
         let sent = Instant::now();
         self.socket.send(&packet).ok()?;
         let mut answer = [0u8; 2048];
@@ -60,7 +138,7 @@ impl Pinger {
             self.socket.set_read_timeout(Some(left)).ok()?;
             let n = self.socket.recv(&mut answer).ok()?;
             // A late answer to an earlier packet does not count.
-            if n >= 8 && answer[0] == 0 && answer[6..8] == self.sequence.to_be_bytes() {
+            if is_answer(&answer[..n], self.sequence) {
                 return Some(sent.elapsed());
             }
         }
@@ -240,6 +318,20 @@ mod tests {
     }
 
     #[test]
+    fn one_odd_answer_does_not_show() {
+        let ip = Ipv4Addr::new(26, 0, 0, 2);
+        let shown = |rounds: &[Option<f32>]| {
+            let rounds = [(ip, rounds.iter().copied().collect())].into();
+            Latencies { rounds, sequence: 0 }.current().get(&ip).copied()
+        };
+        assert_eq!(shown(&[Some(51.0), Some(24.4)]), Some(24));
+        assert_eq!(shown(&[Some(24.0), Some(300.0), Some(26.0)]), Some(26));
+        assert_eq!(shown(&[None, None, Some(30.0)]), Some(30));
+        assert_eq!(shown(&[Some(0.2)]), Some(1));
+        assert_eq!(shown(&[None, None, None]), None);
+    }
+
+    #[test]
     fn measures_loss_and_black_holes() {
         // In a network of its own, where it may set the MTU and drop packets.
         let out = Command::new("unshare")
@@ -270,6 +362,13 @@ mod tests {
         assert!((1372..=1380).contains(&found), "{found}");
         let mut silent = Pinger::new([127, 0, 0, 3].into()).unwrap();
         assert_eq!(silent.measure(), None);
+        // All of them at once: who is silent takes nothing from the others.
+        let [good, hole, silent] = [1, 2, 3].map(|last| Ipv4Addr::new(127, 0, 0, last));
+        let mut all = Latencies::default();
+        all.measure(&[silent, good, hole], Duration::from_millis(200)).unwrap();
+        assert_eq!(all.current(), [(good, 1), (hole, 1)].into());
+        all.measure(&[good], Duration::from_millis(200)).unwrap();
+        assert_eq!(all.current(), [(good, 1)].into(), "who left is forgotten");
         assert_eq!(source_towards([26, 1, 1, 1].into()), None);
     }
 }

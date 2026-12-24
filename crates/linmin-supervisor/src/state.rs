@@ -55,7 +55,6 @@ mod tag {
     pub const VERSION: u16 = 0x01ed; // "2.1.1"
     pub const NODE_FLAGS: u16 = 0x03a0; // bit 0: online, as Radmin's servers see it
     pub const LATENCY: u16 = 0x034d;
-    pub const CHANNEL_RTT: u16 = 0x01f1;
     pub const NET_FLAGS: u16 = 0x03a3; // see `net_flag`
     pub const CHAT: u16 = 0x0381;
     pub const CHANGES: u16 = 0x131f;
@@ -82,6 +81,8 @@ pub struct Node {
     pub reachable: bool,
     /// This machine has a tunnel to it.
     pub connected: bool,
+    /// What the service measured (event 28). The channel record has a number too
+    /// (`01f1`), but that is 75 for everyone, near or far.
     pub rtt_ms: Option<u32>,
     pub version: Option<String>,
     /// Role in the network this node is listed under (see [`role`]).
@@ -210,11 +211,7 @@ impl State {
                 // The first of them may bring the network's news along.
                 let changed = self.apply_changes(attrs);
                 let Some(id) = find_u64(attrs, tag::NODE_ID) else { return changed };
-                let rtt = channel_rtt(attrs);
-                self.on_node(id, |n| {
-                    n.connected = true;
-                    n.rtt_ms = rtt.or(n.rtt_ms);
-                }) | changed
+                self.on_node(id, |n| n.connected = true) | changed
             }
             event::NODE_DISCONNECTED => {
                 let Some(id) = find_u64(attrs, tag::NODE_ID) else { return false };
@@ -261,7 +258,7 @@ impl State {
         self.networks.iter().flat_map(|n| &n.nodes).map(|n| (n.id, n.clone())).collect()
     }
 
-    /// The full state comes without most latencies; they follow seconds later.
+    /// The full state comes without latencies; they follow seconds later.
     pub fn keep_latencies(&mut self, old: &State) {
         let known = old.known_nodes();
         for node in self.networks.iter_mut().flat_map(|n| &mut n.nodes) {
@@ -276,7 +273,9 @@ impl State {
         let mut details = HashMap::new();
         collect_node_details(attrs, &mut details);
         for (id, node) in self.known_nodes() {
-            details.entry(id).or_insert(node);
+            let rtt = node.rtt_ms;
+            let detail = details.entry(id).or_insert(node);
+            detail.rtt_ms = rtt.filter(|_| detail.connected);
         }
         let mut incoming = Vec::new();
         collect_networks(attrs, &details, self.self_id, &mut incoming);
@@ -442,12 +441,6 @@ fn parse_full_state(attrs: &[Attr]) -> State {
     state
 }
 
-/// The latency inside the channel record, when it has one.
-fn channel_rtt(attrs: &[Attr]) -> Option<u32> {
-    let Some(Value::Container(channel)) = value_of(attrs, tag::CHANNEL) else { return None };
-    find_u32(channel, tag::CHANNEL_RTT).or(find_u32(channel, tag::LATENCY)).filter(|ms| *ms > 0)
-}
-
 fn is_online(attrs: &[Attr]) -> bool {
     find_u32(attrs, tag::NODE_FLAGS).is_some_and(|flags| flags & 1 != 0)
 }
@@ -481,7 +474,6 @@ fn parse_node_detail(children: &[Attr]) -> Node {
         node.id = *id;
     }
     node.alias = find_str(children, tag::ALIAS).unwrap_or_default();
-    node.rtt_ms = channel_rtt(children);
     node.version = find_str(children, tag::VERSION);
     node.ipv4 = ipv4(children);
     node.reachable = is_online(children);
@@ -622,7 +614,7 @@ mod tests {
                 Attr::str(tag::VERSION, "2.1.1"),
                 Attr::new(tag::ADDR, Value::U32(u32::from(Ipv4Addr::new(26, 1, 2, 3)))),
                 Attr::u32(tag::NODE_FLAGS, 1),
-                Attr::container(tag::CHANNEL, vec![Attr::u32(tag::CHANNEL_RTT, 75)]),
+                Attr::container(tag::CHANNEL, vec![Attr::u32(0x01f1, 75)]),
             ],
         );
         let network = Attr::container(
@@ -682,7 +674,8 @@ mod tests {
         assert_eq!(peer.alias, "DESKTOP-EXAMPLE");
         assert_eq!(peer.ipv4, Some(Ipv4Addr::new(26, 1, 2, 3)));
         assert_eq!(peer.version.as_deref(), Some("2.1.1"));
-        assert_eq!(peer.rtt_ms, Some(75));
+        // The channel's 75 is the same for everyone, whatever the distance.
+        assert_eq!(peer.rtt_ms, None);
         assert!(peer.online());
         assert_eq!(peer.role, Some(1));
         assert!(!peer.is_applicant());
@@ -767,10 +760,10 @@ mod tests {
         assert!(st.apply(&flags(0x0e)));
         assert_eq!(online(&st), [false, false]);
         let mut back = about(event::NODE_CHANNEL_CHANGED, 10);
-        back.push(Attr::container(tag::CHANNEL, vec![Attr::u32(tag::CHANNEL_RTT, 40)]));
+        back.push(Attr::container(tag::CHANNEL, vec![Attr::u32(0x01f1, 40)]));
         assert!(st.apply(&back));
         assert_eq!(online(&st), [true, true]);
-        assert_eq!(st.networks[1].nodes[1].rtt_ms, Some(40));
+        assert!(st.networks[1].nodes[1].connected);
         assert!(!st.stale);
         // Somebody unknown: only a full state can tell who.
         st.apply(&about(event::NODE_CONNECTED, 77));
@@ -798,21 +791,23 @@ mod tests {
     }
 
     #[test]
-    fn a_new_full_state_keeps_the_last_latency() {
+    fn only_a_measured_latency_counts_and_it_stays() {
         let mut st = State::default();
         st.apply(&full_state_event());
-        let mut again = full_state_event();
-        fn forget(attrs: &mut [Attr]) {
-            for a in attrs {
-                if let Value::Container(ch) = &mut a.value {
-                    ch.retain(|c| c.tag != tag::CHANNEL_RTT);
-                    forget(ch);
-                }
-            }
+        let mut tick = about(event::LATENCY_TICK, 10);
+        tick.push(Attr::u32(tag::LATENCY, 23));
+        assert!(st.apply(&tick));
+        // None of these measured anything, and all of them claim 75.
+        assert!(!st.apply(&full_state_event()));
+        let channel = Attr::container(tag::CHANNEL, vec![Attr::u32(0x01f1, 75)]);
+        for ev in [event::NODE_CHANNEL_CHANGED, event::NODE_CONNECTION_REPLACED] {
+            assert!(!st.apply(&[about(ev, 10), vec![channel.clone()]].concat()));
         }
-        forget(&mut again);
-        assert!(!st.apply(&again));
-        assert_eq!(st.networks[0].nodes[1].rtt_ms, Some(75));
+        // The same records, this time as news about the network.
+        let mut news = full_state_event();
+        news[0] = Attr::u32(tag::EVENT, event::NETWORKS_CHANGED);
+        st.apply(&news);
+        assert_eq!(st.networks[0].nodes[1].rtt_ms, Some(23));
     }
 
     #[test]

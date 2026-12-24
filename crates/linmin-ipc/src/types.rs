@@ -356,6 +356,7 @@ pub struct Node {
     pub alias: String,
     pub ip: Option<Ipv4Addr>,
     pub online: bool,
+    /// The delay, measured by pinging it, or by Radmin if it does not answer pings.
     pub rtt_ms: Option<u32>,
     /// How this machine reaches it, when it is connected and Radmin said.
     #[serde(default)]

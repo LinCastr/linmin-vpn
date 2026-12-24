@@ -69,6 +69,10 @@ command -v pkexec >/dev/null || missing+=("polkit")
 command -v ip >/dev/null     || missing+=("iproute2")
 command -v bwrap >/dev/null  || missing+=("bubblewrap (isolates Wine from your files)")
 command -v wl-copy >/dev/null || command -v xclip >/dev/null || missing+=("wl-clipboard or xclip")
+if [ "${XDG_SESSION_TYPE:-}" = x11 ] && command -v ldconfig >/dev/null &&
+  ! ldconfig -p | grep -F libxkbcommon-x11.so.0 >/dev/null; then
+  missing+=("libxkbcommon-x11 (the window needs it on X11)")
+fi
 if [ "${#missing[@]}" -gt 0 ]; then
   warn "missing runtime dependencies: ${missing[*]}"
 fi
