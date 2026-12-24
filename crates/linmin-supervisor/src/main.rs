@@ -23,6 +23,7 @@ mod sandbox;
 mod server;
 mod session;
 mod state;
+mod tap;
 mod upnp;
 
 use std::path::{Path, PathBuf};
@@ -49,6 +50,8 @@ fn run(args: &[&str]) -> Result<()> {
         [] => server::run(),
         // Internal: started by the engine, inside the sandbox.
         ["host"] => host::main(),
+        // Internal: started by the host.
+        [tap::ARG] => tap::main(),
         ["runtime", "verify"] => {
             println!("{}", runtime::locate()?.display());
             Ok(())

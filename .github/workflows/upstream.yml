@@ -51,7 +51,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: runtime.lock
-          path: ${{ runner.temp }}/upstream/runtime.lock
+          path: |
+            ${{ runner.temp }}/upstream/runtime.lock
+            ${{ runner.temp }}/upstream/tap_bridge.c
 
   report:
     needs: [find, try]
@@ -89,7 +91,7 @@ jobs:
           name="${INSTALLER##*/}, runtime $VERSION"
           case $TRIED in
             success) report "Upstream update works: $name" \
-              "The Wine tests pass with it. The run has the runtime.lock that pins it; try it with a Windows peer before a release." ;;
+              "The Wine tests pass with it. The run has the runtime.lock that pins it and the tap_bridge.c that goes in bridge/; try it with a Windows peer before a release." ;;
             failure | cancelled) report "Upstream update FAILS: $name" \
               "The attempt failed, in the Wine tests or before them: read the run first. Radmin updates itself, so users may meet this version soon." ;;
           esac
