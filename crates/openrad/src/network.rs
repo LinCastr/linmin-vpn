@@ -61,11 +61,13 @@ pub enum MemberAction {
     Kick,
     GrantAdmin,
     RevokeAdmin,
+    Approve,
 }
 impl MemberAction {
     pub fn code(self) -> u32 {
         match self {
             Self::Kick => 4,
+            Self::Approve => 5,
             Self::GrantAdmin => 8,
             Self::RevokeAdmin => 9,
         }
@@ -74,6 +76,7 @@ impl MemberAction {
         match self {
             Self::Kick => "Remove member",
             Self::GrantAdmin => "Grant admin",
+            Self::Approve => "Approve member",
             Self::RevokeAdmin => "Revoke admin",
         }
     }
@@ -98,6 +101,13 @@ pub enum NetworkRequest {
         network: String,
         member: u64,
         action: MemberAction,
+    },
+    Update {
+        network: String,
+        name: String,
+        allow_without_password: bool,
+        block_new_members: bool,
+        password: Option<NetworkPassword>,
     },
 }
 impl NetworkRequest {
@@ -219,6 +229,7 @@ enum Purpose {
     Leave(String),
     Delete(String),
     Member(String, u64, MemberAction),
+    Update(String, bool, bool),
 }
 struct JoinAuth {
     sh: ShClient,
@@ -294,6 +305,27 @@ impl NetworkOperation {
                 let bytes = management(7, id, sequence, guid(&network)?)?;
                 (Purpose::Delete(network), bytes)
             }
+            NetworkRequest::Update { network, name, allow_without_password, block_new_members, password } => {
+                let verifier = match &password {
+                    Some(password) => {
+                        let salt: [u8; 32] = crypto::random_array();
+                        Some(Zeroizing::new(network_verifier(&name, password, &salt)?))
+                    }
+                    None => None,
+                };
+                let mut fields = [
+                    guid(&network)?,
+                    u32v(0x0b000308, allow_without_password.into()),
+                    u32v(0x0b000323, block_new_members.into()),
+                    u32v(0x0b00031c, verifier.is_some().into()),
+                ]
+                .concat();
+                if let Some(verifier) = &verifier {
+                    fields.extend(tlv(0x0a000307, verifier));
+                }
+                let bytes = management(6, id, sequence, tlv(0x1329, &fields))?;
+                (Purpose::Update(network, allow_without_password, block_new_members), bytes)
+            }
             NetworkRequest::Member {
                 network,
                 member,
@@ -328,6 +360,7 @@ impl NetworkOperation {
             Purpose::Leave(_) => 3,
             Purpose::Delete(_) => 7,
             Purpose::Member(_, _, a) => a.code(),
+            Purpose::Update(..) => 6,
         }
     }
     pub(crate) fn is_join(&self) -> bool {
@@ -476,20 +509,35 @@ impl NetworkOperation {
                     membership.snapshot(&snapshot)?;
                     return Ok(Progress::done(format!("Created {name}"), false));
                 }
+                Purpose::Update(network, allow, block) => {
+                    if let Some(known) = membership.networks.get_mut(network) {
+                        (known.allow_without_password, known.block_new_members) = (*allow, *block);
+                    }
+                    return Ok(Progress::done("Network properties changed".into(), false));
+                }
                 Purpose::Leave(network)
                 | Purpose::Delete(network)
                 | Purpose::Member(network, _, _) => {
-                    ensure!(
-                        hex::encode(field(&f, 0x0d000309)?) == *network,
-                        "network response ID mismatch"
-                    );
-                    if let Purpose::Member(_, member, action) = self.purpose {
+                    // The answer to an approval leaves the network out.
+                    if let Some(id) = optional(&f, 0x0d000309)? {
+                        ensure!(hex::encode(id) == *network, "network response ID mismatch");
+                    } else {
                         ensure!(
-                            int64(field(&f, 0x020001e1)?)? == member,
-                            "network response member mismatch"
+                            matches!(self.purpose, Purpose::Member(_, _, MemberAction::Approve)),
+                            "network response without its ID"
                         );
+                    }
+                    if let Purpose::Member(_, member, action) = self.purpose {
+                        // An approval's answer may leave the member out too.
+                        match optional(&f, 0x020001e1)?.map(int64).transpose()? {
+                            Some(id) => ensure!(id == member, "network response member mismatch"),
+                            None => ensure!(action == MemberAction::Approve, "network response without its member"),
+                        }
                         match action {
                             MemberAction::Kick => membership.remove_member(network, member),
+                            MemberAction::Approve => {
+                                membership.roles.entry(network.clone()).or_default().insert(member, 1);
+                            }
                             MemberAction::GrantAdmin | MemberAction::RevokeAdmin => {
                                 membership.roles.entry(network.clone()).or_default().insert(
                                     member,

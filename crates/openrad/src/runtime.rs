@@ -43,6 +43,7 @@ pub enum Command {
     RetryInterface,
     /// Adopt a TAP descriptor that a frontend authorized (Linux terminal sudo).
     AttachInterface(InterfaceDescriptor),
+    Chat(Vec<u8>),
     Ping {
         peer: u64,
     },
@@ -597,6 +598,11 @@ fn control_loop(
                     && (!join || joins.ready(Instant::now()))
                     && pending.len() < MAX_CONCURRENT_JOINS
             }) {
+                if matches!(deferred, Some(Command::Chat(_))) {
+                    if let Some(Command::Chat(record)) = deferred.take() {
+                        session.send(&record).context("sending a chat record")?;
+                    }
+                }
                 if let Some(command) = deferred.take() {
                     let (client_id, command) = match command {
                         Command::Tagged { id, command } => (Some(id), *command),
@@ -701,6 +707,7 @@ fn control_loop(
             last_receive = Instant::now();
             last_operation = Some(operation);
             match operation {
+                47 | 48 => crate::chat::receive(&data),
                 38 => {
                     membership
                         .snapshot(&data)
@@ -3149,6 +3156,7 @@ mod membership_tests {
             Network {
                 name: "network".into(),
                 network_id: "n".into(),
+                ..Default::default()
             },
         );
         members.peers.insert(

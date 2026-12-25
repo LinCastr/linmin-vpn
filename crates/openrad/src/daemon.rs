@@ -563,6 +563,17 @@ pub enum Request {
         member: u64,
         action: MemberActionWire,
     },
+    Update {
+        network: String,
+        name: String,
+        allow_without_password: bool,
+        block_new_members: bool,
+        password: Option<NetworkPassword>,
+    },
+    /// Sends a chat record built by `chat::request`.
+    Chat {
+        record: Vec<u8>,
+    },
     RetryPeers,
     RetryInterface,
     /// Linux: the TAP descriptor travels as SCM_RIGHTS data with this request.
@@ -606,6 +617,7 @@ pub enum MemberActionWire {
     Kick,
     GrantAdmin,
     RevokeAdmin,
+    Approve,
 }
 impl From<MemberActionWire> for MemberAction {
     fn from(value: MemberActionWire) -> Self {
@@ -613,6 +625,7 @@ impl From<MemberActionWire> for MemberAction {
             MemberActionWire::Kick => Self::Kick,
             MemberActionWire::GrantAdmin => Self::GrantAdmin,
             MemberActionWire::RevokeAdmin => Self::RevokeAdmin,
+            MemberActionWire::Approve => Self::Approve,
         }
     }
 }
@@ -647,9 +660,14 @@ impl Request {
                         MemberAction::Kick => MemberActionWire::Kick,
                         MemberAction::GrantAdmin => MemberActionWire::GrantAdmin,
                         MemberAction::RevokeAdmin => MemberActionWire::RevokeAdmin,
+                        MemberAction::Approve => MemberActionWire::Approve,
                     },
                 },
+                NetworkRequest::Update { network, name, allow_without_password, block_new_members, password } => {
+                    Self::Update { network, name, allow_without_password, block_new_members, password }
+                }
             },
+            Command::Chat(record) => Self::Chat { record },
             Command::Tagged { .. } => bail!("unsupported control command"),
         })
     }
@@ -1624,6 +1642,16 @@ impl Shared {
             Request::AttachInterface => {
                 Reply::error("interface attachment requires a descriptor from a local terminal")
             }
+            Request::Update { network, name, allow_without_password, block_new_members, password } => {
+                self.command(Command::Network(NetworkRequest::Update {
+                    network,
+                    name,
+                    allow_without_password,
+                    block_new_members,
+                    password,
+                }))
+            }
+            Request::Chat { record } => self.queue(Command::Chat(record)),
             Request::Ping { peer } => self.command(Command::Ping { peer }),
             Request::BroadcastPeer { target } => {
                 return self.handle_result(Request::BroadcastPeers {
@@ -3014,10 +3042,12 @@ mod tests {
                     crate::protocol::Network {
                         name: "Same".into(),
                         network_id: "a".into(),
+                        ..Default::default()
                     },
                     crate::protocol::Network {
                         name: "Same".into(),
                         network_id: "b".into(),
+                        ..Default::default()
                     },
                 ],
                 ..Default::default()
@@ -3036,6 +3066,7 @@ mod tests {
                 networks: vec![crate::protocol::Network {
                     name: "Friends".into(),
                     network_id: "a".into(),
+                    ..Default::default()
                 }],
                 roles: BTreeMap::from([("a".into(), BTreeMap::from([(123, 2)]))]),
                 ..Default::default()
@@ -3135,6 +3166,7 @@ mod tests {
             networks: vec![crate::protocol::Network {
                 name: "Synthetic LAN".into(),
                 network_id: "synthetic-id".into(),
+                ..Default::default()
             }],
             roles: BTreeMap::from([("synthetic-id".into(), BTreeMap::from([(123, 2)]))]),
             peers: BTreeMap::from([(

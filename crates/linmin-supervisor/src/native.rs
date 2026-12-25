@@ -6,12 +6,13 @@ use std::fs::{File, OpenOptions};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use linmin_ipc::{self as ipc, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot, Step};
+use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot, Step};
 use openrad::daemon::{self, DataDir, MemberActionWire, Request as Rad};
 use openrad::runtime::{PeerState, Snapshot as RadSnapshot};
 
@@ -23,6 +24,47 @@ const IDLE_EXIT: Duration = Duration::from_secs(60);
 /// How long a start may take to connect and take over the interface.
 const START_PATIENCE: Duration = Duration::from_secs(60);
 const LATENCY_PERIOD: Duration = Duration::from_secs(5);
+
+/// What was said since this service started.
+#[derive(Default)]
+struct Chats {
+    messages: HashMap<u64, Vec<ipc::Message>>,
+    unread: HashMap<u64, u32>,
+    /// The private chat with each person.
+    private: HashMap<u64, u64>,
+    /// Who each request to open a private chat was for.
+    opening: HashMap<u64, u64>,
+    sent: u32,
+}
+
+impl Chats {
+    fn receive(&mut self, event: openrad::chat::Event, own: u64, alias: &str, live: Option<&RadSnapshot>) {
+        // The server sends back what this machine says, too.
+        let mine = event.author == own;
+        let network = live.is_some_and(|l| l.networks.iter().any(|n| n.chat == Some(event.chat)));
+        if !network && !mine {
+            self.private.insert(event.author, event.chat);
+        }
+        let messages = self.messages.entry(event.chat).or_default();
+        if messages.iter().any(|m| m.id == event.id) {
+            return;
+        }
+        let author = if mine {
+            alias.into()
+        } else {
+            live.and_then(|l| l.peers.get(&event.author)).map_or_else(String::new, |p| p.peer.name.clone())
+        };
+        messages.push(ipc::Message { id: event.id, author, mine, time: 0, text: event.text });
+        messages.sort_by_key(|m| m.id);
+        if !mine {
+            *self.unread.entry(event.chat).or_default() += 1;
+        }
+    }
+
+    fn unread(&self, chat: Option<u64>) -> u32 {
+        chat.and_then(|c| self.unread.get(&c)).copied().unwrap_or(0)
+    }
+}
 
 pub struct Native {
     inner: Mutex<Inner>,
@@ -40,6 +82,7 @@ struct Inner {
     alias: String,
     live: Option<RadSnapshot>,
     latencies: HashMap<Ipv4Addr, u32>,
+    chats: Chats,
     options: ipc::Options,
     firewall: ipc::Extra,
     blocked: ipc::Extra,
@@ -123,6 +166,7 @@ impl Native {
                 alias: String::new(),
                 live: None,
                 latencies: HashMap::new(),
+                chats: Chats::default(),
                 options: ipc::Options::default(),
                 firewall: ipc::Extra::Off,
                 blocked: ipc::Extra::Off,
@@ -191,13 +235,8 @@ impl Native {
         Ok(())
     }
 
-    fn bring_up(&self, generation: u64) -> Result<()> {
-        let dir = data_dir()?;
-        register(&dir)?;
-        let identity = dir.load_identity()?;
-        let vip = identity.vip;
+    fn make_interface(&self, generation: u64, vip: Ipv4Addr) -> Result<File> {
         let [a, b, c, d] = vip.octets();
-
         self.step(generation, Step::CreatingInterface)?;
         let daemon = Arc::new(net::Net::connect()?);
         daemon.apply(&NetOp::Open { mac: format!("02:1a:{a:02x}:{b:02x}:{c:02x}:{d:02x}") })?;
@@ -208,18 +247,28 @@ impl Native {
                 bail!("stopped");
             }
             s.daemon = Some(Arc::clone(&daemon));
-            s.rid = identity.rid;
-            s.address = Some(vip);
-            s.alias = identity.node_name.clone();
         }
         daemon.apply(&NetOp::AddV4(vip))?;
         let v6 = Ipv6Addr::new(0xfdfd, 0, 0, 0, 0, 0, u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
         daemon.apply(&NetOp::AddV6(v6))?;
-        let tap = open_tap()?;
+        open_tap()
+    }
+
+    fn bring_up(&self, generation: u64) -> Result<()> {
+        let dir = data_dir()?;
+        register(&dir)?;
+        let identity = dir.load_identity()?;
+        let vip = identity.vip;
+
+        {
+            let mut s = self.inner.lock().unwrap();
+            (s.rid, s.address, s.alias) = (identity.rid, Some(vip), identity.node_name.clone());
+        }
+        let tap = if no_tap() { None } else { Some(self.make_interface(generation, vip)?) };
 
         self.step(generation, Step::StartingService)?;
         let service = std::thread::spawn(move || {
-            if let Err(e) = data_dir().and_then(|dir| daemon::run_with(dir, false, true)) {
+            if let Err(e) = data_dir().and_then(|dir| daemon::run_with(dir, no_tap(), !no_tap())) {
                 eprintln!("linmin-supervisor: openrad: {e:#}");
             }
         });
@@ -241,9 +290,11 @@ impl Native {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        let reply = daemon::attach_interface(&dir, tap)?;
-        if !reply.ok {
-            bail!("the service refused the interface: {}", reply.message);
+        if let Some(tap) = tap {
+            let reply = daemon::attach_interface(&dir, tap)?;
+            if !reply.ok {
+                bail!("the service refused the interface: {}", reply.message);
+            }
         }
         self.apply_options();
         Ok(())
@@ -272,6 +323,29 @@ impl Native {
         (s.firewall, s.blocked, s.blocked_peers) = (firewall, blocked, blocked_peers);
     }
 
+    fn send_chat(&self, with: ChatWith, text: String) -> Result<(), Fault> {
+        let mut chat = chat_of(&self.inner.lock().unwrap(), with);
+        if let (None, ChatWith::Node(node)) = (chat, with) {
+            let request = sequence();
+            self.inner.lock().unwrap().chats.opening.insert(request, node);
+            command(Rad::Chat { record: openrad::chat::start(request, node) })?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while chat.is_none() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+                self.tick();
+                chat = chat_of(&self.inner.lock().unwrap(), with);
+            }
+        }
+        let chat = chat.ok_or_else(|| Fault::new(FaultCode::Timeout, "the chat did not open"))?;
+        let local = {
+            let mut s = self.inner.lock().unwrap();
+            s.chats.sent += 1;
+            s.chats.sent
+        };
+        command(Rad::Chat { record: openrad::chat::post(sequence(), chat, local, &text) })?;
+        Ok(())
+    }
+
     /// Follows the service.
     pub fn tick(&self) {
         let generation = {
@@ -291,7 +365,16 @@ impl Native {
         if let Some(name) = data["node_name"].as_str() {
             s.alias = name.into();
         }
-        let ready = live.as_ref().is_some_and(|l| l.interface_ready);
+        let (own, alias) = (s.rid, s.alias.clone());
+        for (request, chat) in openrad::chat::take_opened() {
+            if let Some(person) = s.chats.opening.remove(&request) {
+                s.chats.private.insert(person, chat);
+            }
+        }
+        for event in openrad::chat::take() {
+            s.chats.receive(event, own, &alias, live.as_ref());
+        }
+        let ready = no_tap() || live.as_ref().is_some_and(|l| l.interface_ready);
         // The service reports an interface error until it takes over ours, so
         // only one that outlasts the start is a failure.
         let error = live.as_ref().and_then(|l| l.interface_error.clone());
@@ -341,7 +424,7 @@ impl Native {
             reconnecting: false,
             ip: s.address.filter(|_| on),
             alias: s.alias.clone(),
-            networks: s.live.as_ref().filter(|_| on).map(|l| networks(l, s.rid, &s.latencies)),
+            networks: s.live.as_ref().filter(|_| on).map(|l| networks(l, s.rid, &s.latencies, &s.chats)),
             seen: vec![],
             notices: vec![],
             log: data_path().join("service.log").to_string_lossy().into_owned(),
@@ -380,7 +463,23 @@ impl Native {
                     .map_err(|e| Fault::new(FaultCode::Internal, format!("this system does not allow pings: {e}")))?;
                 return Ok(Response::Ping(pinger.ping()));
             }
-            Request::Chat { .. } => return Ok(Response::Chat(vec![])),
+            Request::Chat { with } => {
+                let mut s = self.inner.lock().unwrap();
+                let Some(chat) = chat_of(&s, with) else { return Ok(Response::Chat(vec![])) };
+                s.chats.unread.remove(&chat);
+                return Ok(Response::Chat(s.chats.messages.get(&chat).cloned().unwrap_or_default()));
+            }
+            Request::SendChat { with, text } => self.send_chat(with, text)?,
+            Request::ApproveJoin { id, node } => member(id, node, MemberActionWire::Approve)?,
+            Request::UpdateNetwork { id, name, allow_without_password, block_new_members, new_password } => {
+                command(Rad::Update {
+                    network: id.to_string(),
+                    name,
+                    allow_without_password,
+                    block_new_members,
+                    password: new_password.map(secret).transpose()?,
+                })?;
+            }
             Request::PublicNetworks { filter } => {
                 let data = command(Rad::Search { query: filter, cursor: 0 })?;
                 let found = data["networks"].as_array().into_iter().flatten();
@@ -422,6 +521,28 @@ impl Native {
     }
 }
 
+fn chat_of(s: &Inner, with: ChatWith) -> Option<u64> {
+    match with {
+        ChatWith::Node(node) => s.chats.private.get(&node).copied(),
+        ChatWith::Network(id) => {
+            let id = id.to_string();
+            s.live.as_ref()?.networks.iter().find(|n| n.network_id == id)?.chat
+        }
+    }
+}
+
+/// A request number no earlier one of this process had.
+fn sequence() -> u64 {
+    // The server keeps only the low 32 bits.
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// For tests next to another client, which holds the only interface.
+fn no_tap() -> bool {
+    std::env::var_os("LINMIN_NATIVE_NO_TAP").is_some()
+}
+
 fn secret(password: String) -> Result<openrad::network::NetworkPassword, Fault> {
     openrad::network::NetworkPassword::new(password).map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))
 }
@@ -431,7 +552,7 @@ fn member(id: ipc::NetworkId, member: u64, action: MemberActionWire) -> Result<(
 }
 
 /// openrad's roles: 0 waits for approval, 1 member, 2 administrator.
-fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>) -> Vec<ipc::Network> {
+fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>, chats: &Chats) -> Vec<ipc::Network> {
     live.networks
         .iter()
         .filter_map(|n| {
@@ -457,22 +578,22 @@ fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>) ->
                         }),
                         applicant: role(p.peer.rid) == Some(0),
                         admin: admins.contains(&p.peer.rid),
-                        unread: 0,
+                        unread: chats.unread(chats.private.get(&p.peer.rid).copied()),
                     }
                 })
                 .collect();
             Some(ipc::Network {
                 id: n.network_id.parse().ok()?,
                 name: n.name.clone(),
-                allow_without_password: false,
-                block_new_members: false,
-                props_known: false,
+                allow_without_password: n.allow_without_password,
+                block_new_members: n.block_new_members,
+                props_known: true,
                 can_delete: admin,
                 last_admin: admin && admins.len() == 1,
                 admin,
                 disabled: false,
-                chat: false,
-                unread: 0,
+                chat: n.chat.is_some(),
+                unread: chats.unread(n.chat),
                 nodes,
             })
         })

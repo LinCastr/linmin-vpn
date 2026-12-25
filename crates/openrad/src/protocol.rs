@@ -655,10 +655,16 @@ pub fn listing(data: &[u8], id: u64) -> Result<(Vec<PublicNetwork>, u64)> {
     }
     Ok((out, int64(field(&f, 0x0200030f)?)?))
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Network {
     pub name: String,
     pub network_id: String,
+    #[serde(default)]
+    pub chat: Option<u64>,
+    #[serde(default)]
+    pub allow_without_password: bool,
+    #[serde(default)]
+    pub block_new_members: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Peer {
@@ -746,13 +752,22 @@ impl Membership {
                 .or_default()
                 .insert(self.own_rid, role);
         }
-        self.networks.insert(
-            id.clone(),
-            Network {
-                name,
-                network_id: id,
-            },
-        );
+        // A later entry may leave these out: keep what was known.
+        let old = self.networks.get(&id);
+        let flag = |tag, known: bool| -> Result<bool> {
+            Ok(optional(&f, tag)?.map(int32).transpose()?.map_or(known, |v| v != 0))
+        };
+        // The list sent on connect has them as bits of one field instead.
+        let bits = optional(&f, 0x010003a3)?.map(int32).transpose()?;
+        let bit = |mask: u32, known: bool| bits.map_or(known, |b| b & mask != 0);
+        let network = Network {
+            chat: optional(&f, 0x02000381)?.map(int64).transpose()?.or(old.and_then(|n| n.chat)),
+            allow_without_password: flag(0x0b000308, bit(1, old.is_some_and(|n| n.allow_without_password)))?,
+            block_new_members: flag(0x0b000323, bit(2, old.is_some_and(|n| n.block_new_members)))?,
+            name,
+            network_id: id.clone(),
+        };
+        self.networks.insert(id, network);
         Ok(())
     }
     /// Apply one member entry (tag 0x1317 body). Memberships already known for
@@ -789,6 +804,8 @@ impl Membership {
         Ok(())
     }
     pub fn snapshot(&mut self, data: &[u8]) -> Result<()> {
+        #[cfg(unix)]
+        crate::capture::record("snapshot", data);
         let r = records(data)?;
         let Some(root) = optional(&r, 0x1316)? else {
             return Ok(());
