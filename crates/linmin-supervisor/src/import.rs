@@ -6,6 +6,15 @@ use std::net::Ipv4Addr;
 
 const KEY: &str = r"[Software\\Wow6432Node\\Famatech\\RadminVPN\\1.0";
 
+/// The registry of the Wine prefix that earlier versions ran Radmin in.
+pub fn hive_path() -> std::path::PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| crate::home().join(".local/share"))
+        .join("radmin-vpn-linux/wineprefix/system.reg")
+}
+
 /// openrad's identity record, or `None` if this installation never registered.
 /// The record holds the password this machine proves itself with: never log it.
 pub fn identity(hive: &str) -> Option<String> {

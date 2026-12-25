@@ -16,7 +16,7 @@ use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Respon
 use openrad::daemon::{self, DataDir, MemberActionWire, Request as Rad};
 use openrad::runtime::{PeerState, Snapshot as RadSnapshot};
 
-use crate::host::proto::NetOp;
+use crate::net::NetOp;
 use crate::{health, net};
 use crate::probe::{Latencies, Pinger};
 
@@ -114,7 +114,7 @@ fn register(dir: &DataDir) -> Result<()> {
     let server = dir.use_server()?;
     let reports = openrad::output::ReportDirectory::new(&dir.identity_root().join("profile"))?;
     // Keep the address and networks this machine had under Wine.
-    let hive = std::fs::read_to_string(crate::runtime::prefix().join("system.reg")).unwrap_or_default();
+    let hive = std::fs::read_to_string(crate::import::hive_path()).unwrap_or_default();
     if !data_path().join(NEW_IDENTITY).exists()
         && let Some(record) = crate::import::identity(&hive)
     {
@@ -381,7 +381,7 @@ impl Native {
             let blocked = self.inner.lock().unwrap().options.blocked_ports.clone();
             health::check_on(&snapshot, true, None, &blocked)
         } else {
-            health::check_off(&snapshot)
+            health::check_off()
         };
         // Both are about Wine.
         health.findings.retain(|f| !matches!(f, ipc::Finding::Runtime(_) | ipc::Finding::Isolation { .. }));

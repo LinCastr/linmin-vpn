@@ -4,31 +4,15 @@
 //! pipe bridge, and offers the front end the typed interface in `linmin-ipc`.
 //! It runs as the desktop user, and exits by itself when idle.
 
-mod chat;
-mod engine;
-mod extras;
 mod health;
-mod host;
-mod legacy;
-mod msg;
 mod import;
 mod native;
 mod net;
-mod pipe;
 mod ports;
 mod probe;
-mod proto;
-mod reset;
-mod revive;
-mod runtime;
-mod sandbox;
 mod server;
-mod session;
-mod state;
-mod tap;
-mod upnp;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
@@ -50,20 +34,6 @@ fn main() {
 fn run(args: &[&str]) -> Result<()> {
     match args {
         [] => server::run(),
-        // Internal: started by the engine, inside the sandbox.
-        ["host"] => host::main(),
-        // Internal: started by the host.
-        [tap::ARG] => tap::main(),
-        ["runtime", "verify"] => {
-            println!("{}", runtime::locate()?.display());
-            Ok(())
-        }
-        ["runtime", "verify", dir] => runtime::verify_tree(Path::new(dir)),
-        ["runtime", "pin", appimage, dir] => {
-            print!("{}", runtime::pin(Path::new(appimage), Path::new(dir))?);
-            Ok(())
-        }
-        ["runtime", "build", appimage, dir] => runtime::build(Path::new(appimage), Path::new(dir)),
         _ => bail!("{USAGE}"),
     }
 }

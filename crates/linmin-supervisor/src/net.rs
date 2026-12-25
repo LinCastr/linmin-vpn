@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::ffi::CStr;
-use std::fs;
 use std::net::Ipv4Addr;
 use std::os::fd::AsRawFd;
 
@@ -11,8 +10,14 @@ use linmin_ipc::{Fault, FaultCode};
 use zbus::blocking::Connection;
 use zbus::zvariant::Value;
 
-use crate::host::proto::NetOp;
-use crate::ports::Protocol;
+
+/// The only things that can happen to the interface.
+pub enum NetOp {
+    /// Create the interface with this MAC and bring it up.
+    Open { mac: String },
+    AddV4(std::net::Ipv4Addr),
+    AddV6(std::net::Ipv6Addr),
+}
 
 /// Fixed by the runtime's components.
 pub const DEV: &str = "radminvpn0";
@@ -47,7 +52,6 @@ impl Net {
             NetOp::Open { mac } => self.call("OpenSession", &(mac,)),
             NetOp::AddV4(ip) => self.call("AddAddress", &(ip.to_string(),)),
             NetOp::AddV6(ip) => self.call("AddAddress", &(ip.to_string(),)),
-            NetOp::Flush => self.call("FlushAddresses", &()),
         }
         .map(|_| ())
     }
@@ -56,12 +60,6 @@ impl Net {
     pub fn set_firewall(&self, open: bool) -> Result<String> {
         let reply = self.call("SetFirewall", &(open,)).map_err(firewall_fault)?;
         reply.body().deserialize().map_err(|e| Fault::new(FaultCode::Internal, e.to_string()))
-    }
-
-    /// Opens Radmin's own ports, in place of earlier ones.
-    pub fn open_ports(&self, ports: &[(Protocol, u16)]) -> Result {
-        let ports: Vec<(&str, u16)> = ports.iter().map(|&(p, n)| (p.name(), n)).collect();
-        self.call("OpenPorts", &(ports,)).map(|_| ()).map_err(firewall_fault)
     }
 
     /// Keeps peers away from these ports, in place of earlier ones.
@@ -116,26 +114,6 @@ pub fn busy() -> bool {
     interface(|i| (i.ifa_flags & running != 0).then_some(())).is_some()
 }
 
-/// IPv4 address of the VPN interface.
-pub fn address() -> Option<Ipv4Addr> {
-    interface(|i| {
-        // SAFETY: the kernel's sockaddr matches its own family field.
-        unsafe {
-            let addr = i.ifa_addr.as_ref().filter(|a| a.sa_family as i32 == libc::AF_INET)?;
-            let addr = &*std::ptr::from_ref(addr).cast::<libc::sockaddr_in>();
-            Some(Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr)))
-        }
-    })
-}
-
-pub fn index() -> Option<u32> {
-    let name = std::ffi::CString::new(DEV).expect("no NUL");
-    match unsafe { libc::if_nametoindex(name.as_ptr()) } {
-        0 => None,
-        index => Some(index),
-    }
-}
-
 /// The first answer `find` gives for one of the interface's entries.
 fn interface<T>(find: impl Fn(&libc::ifaddrs) -> Option<T>) -> Option<T> {
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
@@ -168,23 +146,5 @@ pub fn mtu() -> u32 {
             _ => 0,
         }
     }
-}
-
-/// Radmin addresses the kernel has resolved on the VPN interface: the peers
-/// this machine has talked to. Radmin keeps names to itself, so only IPs.
-pub fn peers() -> Vec<Ipv4Addr> {
-    let arp = fs::read_to_string("/proc/net/arp").unwrap_or_default();
-    let mut out: Vec<Ipv4Addr> = arp
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split_whitespace().collect();
-            let ip: Ipv4Addr = f.first()?.parse().ok()?;
-            (f.len() >= 6 && f[5] == DEV && f[2] == "0x2" && ip.octets()[0] == 26).then_some(ip)
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
