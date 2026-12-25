@@ -11,10 +11,10 @@
   </developer>
   <description>
     <p>Linmin VPN is a native window and tray icon for Radmin VPN on Linux. Create and join the same networks as your friends on Windows, without a terminal or a password on every start.</p>
-    <p>The official Radmin VPN service runs under Wine in a sandbox, so it stays compatible with every Windows client.</p>
+    <p>It speaks the Radmin VPN protocol natively, so it works with Windows clients without Wine.</p>
     <p>Linmin VPN is a community project. It is not affiliated with Famatech, the makers of Radmin VPN.</p>
     <p xml:lang="pt-BR">O Linmin VPN é uma janela nativa e um ícone na bandeja para o Radmin VPN no Linux. Crie e entre nas mesmas redes dos seus amigos no Windows, sem terminal e sem senha a cada início.</p>
-    <p xml:lang="pt-BR">O serviço oficial do Radmin VPN roda no Wine dentro de uma sandbox, então continua compatível com todos os clientes do Windows.</p>
+    <p xml:lang="pt-BR">Ele fala o protocolo do Radmin VPN de forma nativa e conversa com clientes Windows sem Wine.</p>
     <p xml:lang="pt-BR">O Linmin VPN é um projeto da comunidade, sem ligação com a Famatech, que faz o Radmin VPN.</p>
   </description>
   <launchable type="desktop-id">linmin-vpn.desktop</launchable>

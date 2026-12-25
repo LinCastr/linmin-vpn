@@ -24,7 +24,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native Linux front end for Radmin VPN (via radmin-vpn-linux): tray, no terminal, no sudo prompts"
+description = "Native Linux front end for Radmin VPN (native protocol): tray, no terminal, no sudo prompts"
 
 [dependencies]
 anyhow.workspace = true

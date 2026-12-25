@@ -12,11 +12,9 @@ ExclusiveArch:  x86_64
 
 BuildRequires:  cargo
 BuildRequires:  gcc
-BuildRequires:  mingw32-gcc
 BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  systemd-rpm-macros
-Requires:       bubblewrap
 Requires:       dbus-common
 Requires:       iproute
 Requires:       polkit
@@ -36,8 +34,7 @@ Recommends:     wl-clipboard
 
 %description
 Create and join Radmin VPN networks to play LAN games with friends on Windows.
-The official service runs under Wine in a sandbox. The Wine runtime (about
-200 MB) is downloaded and verified on first use.
+It speaks the Radmin VPN protocol itself; no Windows program is needed.
 
 %prep
 %autosetup -a 1

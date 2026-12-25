@@ -26,11 +26,29 @@ Copyright: The Linmin VPN contributors
 License: GPL-3+
  On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
 
-Files: bridge/tap_bridge.c
-Copyright: The radmin-vpn-linux contributors
-Comment: from https://github.com/baptisterajaut/radmin-vpn-linux, code unchanged
-License: GPL-3
- On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
+Files: crates/openrad/*
+Copyright: The openrad contributors
+Comment: from https://github.com/gringoestrangeiro/openrad, modified
+License: Expat
+
+License: Expat
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
 EOF
 
 mkdir "$root/DEBIAN"
@@ -42,15 +60,14 @@ Version: $version
 Architecture: amd64
 Maintainer: LinCastr <lincastr@users.noreply.github.com>
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
-Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, dbus, polkitd | policykit-1, pkexec | policykit-1, iproute2, bubblewrap
+Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, dbus, polkitd | policykit-1, pkexec | policykit-1, iproute2
 Recommends: iptables | nftables, wl-clipboard | xclip
 Section: net
 Priority: optional
 Homepage: https://github.com/LinCastr/linmin-vpn
 Description: Native window and tray icon for Radmin VPN
  Create and join Radmin VPN networks to play LAN games with friends on Windows.
- The official service runs under Wine in a sandbox. The Wine runtime (about
- 200 MB) is downloaded and verified on first use.
+  It speaks the Radmin VPN protocol itself; no Windows program is needed.
 EOF
 cat > "$root/DEBIAN/postinst" <<'EOF'
 #!/bin/sh

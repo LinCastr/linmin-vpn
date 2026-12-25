@@ -6,7 +6,6 @@ runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
-  - org.freedesktop.Sdk.Extension.mingw-w64
 command: linmin-vpn
 finish-args:
   - --share=network
@@ -21,7 +20,7 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   - --talk-name=org.freedesktop.Notifications
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/mingw-w64/bin
+  append-path: /usr/lib/sdk/rust-stable/bin
 modules:
   - name: linmin-vpn
     buildsystem: simple

@@ -2,12 +2,12 @@
 pkgname=linmin-vpn
 pkgver=0.4.1
 pkgrel=1
-pkgdesc='Native window and tray icon for Radmin VPN, with Wine sandboxed out of sight'
+pkgdesc='Native window and tray icon for Radmin VPN'
 arch=('x86_64')
 url='https://github.com/LinCastr/linmin-vpn'
 license=('GPL-3.0-or-later')
-depends=('libgcc' 'glibc' 'fontconfig' 'libxkbcommon' 'libxkbcommon-x11' 'libxcursor' 'libxi' 'polkit' 'dbus' 'systemd' 'iproute2' 'bubblewrap' 'hicolor-icon-theme')
-makedepends=('cargo' 'git' 'mingw-w64-gcc')
+depends=('libgcc' 'glibc' 'fontconfig' 'libxkbcommon' 'libxkbcommon-x11' 'libxcursor' 'libxi' 'polkit' 'dbus' 'systemd' 'iproute2' 'hicolor-icon-theme')
+makedepends=('cargo' 'git')
 optdepends=('iptables: open an iptables or ufw firewall for games'
             'nftables: open an nftables firewall for games'
             'wl-clipboard: copy addresses on Wayland'

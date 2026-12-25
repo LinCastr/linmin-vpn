@@ -13,16 +13,12 @@
   libX11,
   libXcursor,
   libXi,
-  bubblewrap,
 }:
 
 let
-  # The Wine runtime is built for ordinary distributions, and expects its loader
-  # and libraries in the usual places.
   fhs = buildFHSEnv {
     name = "linmin-vpn-fhs";
     targetPkgs = pkgs: [
-      pkgs.bubblewrap
       pkgs.fontconfig
       pkgs.freetype
       pkgs.gnutls
@@ -41,10 +37,8 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     pkg-config
     makeWrapper
-    pkgsCross.mingw32.buildPackages.gcc
   ];
   buildInputs = [ fontconfig ];
-  env.LINMIN_RELAY_CC = "i686-w64-mingw32-gcc";
   cargoBuildFlags = [ "--workspace" ];
   # Needs network namespaces, which the build sandbox does not allow.
   checkFlags = [

@@ -67,7 +67,6 @@ fi
 missing=()
 command -v pkexec >/dev/null || missing+=("polkit")
 command -v ip >/dev/null     || missing+=("iproute2")
-command -v bwrap >/dev/null  || missing+=("bubblewrap (isolates Wine from your files)")
 command -v wl-copy >/dev/null || command -v xclip >/dev/null || missing+=("wl-clipboard or xclip")
 if [ "${XDG_SESSION_TYPE:-}" = x11 ] && command -v ldconfig >/dev/null &&
   ! ldconfig -p | grep -F libxkbcommon-x11.so.0 >/dev/null; then
@@ -83,4 +82,4 @@ case ":$PATH:" in
 esac
 
 say "Done. Run 'linmin-vpn' (or open it from your app menu)."
-say "The first launch downloads the Radmin runtime and asks once to install the network service."
+say "The first launch asks once to install the network service."

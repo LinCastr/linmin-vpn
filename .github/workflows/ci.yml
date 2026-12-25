@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            appstream bubblewrap dbus-daemon desktop-file-utils gcc-mingw-w64-i686-win32 gettext \
+            appstream dbus-daemon desktop-file-utils gettext \
             iproute2 iptables libfontconfig1-dev libxkbcommon-dev libxml2-utils nftables pkg-config shellcheck
       - name: Install the pinned Rust
         run: rustup toolchain install
