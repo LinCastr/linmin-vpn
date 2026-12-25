@@ -66,6 +66,12 @@ fn register(dir: &DataDir) -> Result<()> {
     }
     let server = dir.use_server()?;
     let reports = openrad::output::ReportDirectory::new(&dir.identity_root().join("profile"))?;
+    // Keep the address and networks this machine had under Wine.
+    let hive = std::fs::read_to_string(crate::runtime::prefix().join("system.reg")).unwrap_or_default();
+    if let Some(record) = crate::import::identity(&hive) {
+        openrad::protocol::Identity::from_secret(record.as_bytes())?.save(&reports)?;
+        return Ok(());
+    }
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let name = match name.trim() {
         "" => "linux",
