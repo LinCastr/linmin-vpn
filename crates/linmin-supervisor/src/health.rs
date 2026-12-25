@@ -70,7 +70,6 @@ pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>, bloc
                 Finding::RadminService { answers },
                 Finding::Route { elsewhere },
                 Finding::Firewall(snapshot.firewall.clone()),
-                Finding::PortMapping(snapshot.port_mapping.clone()),
                 Finding::Nat(nat.join().expect("the NAT probe does not panic")),
             ]
             .into_iter()

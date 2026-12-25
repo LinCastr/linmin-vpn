@@ -207,10 +207,10 @@ fn describe_nat(nat: Nat) -> (String, String) {
         Nat::Strict => (
             tr!("Internet: strict NAT", "Internet: NAT restrito", "Internet: NAT estricto", "Интернет: строгий NAT"),
             tr!(
-                "Connections often go through Radmin's servers, with more delay. A port open on the router helps.",
-                "As conexões costumam passar pelos servidores do Radmin, com mais atraso. Uma porta aberta no roteador ajuda.",
-                "Las conexiones suelen pasar por los servidores de Radmin, con más retraso. Un puerto abierto en el router ayuda.",
-                "Подключения часто идут через серверы Radmin, с большей задержкой. Поможет открытый порт на роутере."
+                "Connections often go through Radmin's servers, with more delay.",
+                "As conexões costumam passar pelos servidores do Radmin, com mais atraso.",
+                "Las conexiones suelen pasar por los servidores de Radmin, con más retraso.",
+                "Подключения часто идут через серверы Radmin, с большей задержкой."
             ),
         ),
         Nat::Double => (

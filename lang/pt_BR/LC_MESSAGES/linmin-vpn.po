@@ -249,12 +249,6 @@ msgstr "Abrir o firewall para jogos"
 msgid "Only for the VPN, while it is on."
 msgstr "Só para a VPN, enquanto ela está ligada."
 
-msgid "Open a port on the router"
-msgstr "Abrir uma porta no roteador"
-
-msgid "Direct connections, less delay (UPnP)."
-msgstr "Conexão direta, menos atraso (UPnP)."
-
 msgid "Send LAN searches to the VPN"
 msgstr "Enviar buscas de LAN para a VPN"
 

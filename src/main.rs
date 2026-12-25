@@ -576,7 +576,6 @@ fn refresh_setup(ui: &AppWindow) {
         setup::ServiceState::Packaged => 3,
     });
     ui.set_open_firewall(cfg.network.firewall);
-    ui.set_port_mapping(cfg.network.port_mapping);
     ui.set_lan_broadcast(cfg.network.lan_broadcast);
     *BLOCKED.lock().unwrap() = cfg.network.blocked_peers;
     ui.set_blocked_ports(port_list(&cfg.network.blocked_ports).into());
@@ -1550,7 +1549,6 @@ fn main() {
         }
     };
     ui.on_set_open_firewall(set_network(|o, on| o.firewall = on));
-    ui.on_set_port_mapping(set_network(|o, on| o.port_mapping = on));
     ui.on_set_lan_broadcast(set_network(|o, on| o.lan_broadcast = on));
     {
         let weak = ui.as_weak();
@@ -1717,7 +1715,6 @@ fn main() {
             // Nothing known yet: the supervisor is still starting.
             let Some(snap) = snap else { return };
             ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());
-            ui.set_port_mapping_status(backend::describe_extra(&snap.port_mapping).into());
             let wanted = !ui.get_blocked_ports().is_empty();
             let blocked = backend::describe_blocked(&snap.blocked, wanted, snap.phase == Phase::On);
             // The user counts on this one: say it wherever they are.

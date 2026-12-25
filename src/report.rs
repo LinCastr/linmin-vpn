@@ -261,7 +261,6 @@ pub fn text(found: Option<Health>) -> String {
             };
             let _ = writeln!(head, "VPN: {phase}");
             let _ = writeln!(head, "Firewall: {}", extra(&s.firewall));
-            let _ = writeln!(head, "Router port: {}", extra(&s.port_mapping));
             let _ = writeln!(head, "Blocked ports: {}", extra(&s.blocked));
             let _ = writeln!(head, "Blocked people: {}", extra(&s.blocked_peers));
             for network in s.networks.iter().flatten() {

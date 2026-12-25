@@ -22,17 +22,16 @@
 
 </div>
 
-Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.com/baptisterajaut/radmin-vpn-linux) enables running it on Linux through Wine, it relies on the bundled legacy Wine GUI, requires a terminal window, and prompts for your administrator (`sudo`) password every single launch.
+Radmin VPN is officially Windows-only. **Linmin VPN** speaks its protocol natively on Linux, built on [openrad](https://github.com/gringoestrangeiro/openrad): no Wine and no Windows program.
 
-**Linmin VPN** replaces the Wine GUI with a clean, native desktop application in Rust:
+It is a clean desktop application in Rust:
 
 - **Native window and tray:** a small Slint window and a tray icon (StatusNotifierItem). No terminal.
-- **The official service underneath:** Radmin's own Windows service runs under Wine, so your friends on Windows notice no difference. Create, join and manage networks, approve and remove members, and chat, all from the native window.
-- **Wine kept apart:** it runs in a bubblewrap sandbox with an empty home and no privileges.
+- **Works with Windows friends:** create, join and manage networks, approve and remove members, and chat, all from the native window.
 - **No password on every start:** a small network service does the few things that need root, and nothing else.
-- **Ready to host games:** opens the firewall for the VPN only, asks the router for a port over UPnP, has a connection check that says what is wrong and fixes what it can, and closes the ports you choose to friends.
+- **Ready to host games:** opens the firewall for the VPN only, has a connection check that says what is wrong and fixes what it can, and closes the ports you choose to friends.
 - **Ways out of trouble:** a report for bug reports without names or addresses, and a reset of Radmin that can be undone.
-- **Nothing to prepare:** a pinned, verified runtime is downloaded on first use. No FUSE, no system Wine, no Python.
+- **Nothing to download:** everything is in the package. A machine that already ran Radmin under Wine keeps its address and networks.
 - **Theming:** follows [wallust](https://github.com/huacnlee/wallust) colors when present.
 - **Stays connected:** after sleep, another network or a crash of Radmin's service, it connects again by itself.
 - **Tells you who is there:** a notification when a friend comes online or asks to join while the window is closed, and a mark on friends reached through Radmin's servers instead of directly.
@@ -46,8 +45,7 @@ Radmin VPN is officially Windows-only. While [radmin-vpn-linux](https://github.c
 ## Prerequisites
 
 - **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch)
-- **bubblewrap** (`bwrap`), recommended: isolates Wine from your files.
-- **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses. Wine is bundled.
+- **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses.
 - **A graphical Polkit agent**, which most desktops have. On Hyprland, Sway and similar, start one yourself, such as `polkit-kde-authentication-agent-1`.
 - **Tray:** any StatusNotifierItem host (KDE, Waybar, Quickshell, most others). None is required: on a desktop without one, such as stock GNOME, closing the window leaves the VPN on, a notification says so, and opening the app again brings it back.
 
@@ -67,9 +65,6 @@ The first time you turn the VPN on, it asks for your password once to install th
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
 
-The first download happens in the window, where you accept Famatech's
-[license agreement](https://www.radmin-vpn.com/eula/).
-
 ### Command-Line Interface
 
 Linmin VPN can also be controlled headlessly or through scripts:
@@ -86,7 +81,7 @@ linmin-vpn block PERSON   # Let nothing of theirs in, by name or address (unbloc
 linmin-vpn check          # Find out what keeps games from connecting
 linmin-vpn tune           # Fix what can be fixed, and check again
 linmin-vpn report         # Print a report for bug reports, without names or addresses
-linmin-vpn reset-radmin   # Install Radmin again, keeping the identity (undo-reset goes back)
+linmin-vpn reset-radmin   # Start over, keeping the identity (undo-reset goes back)
 linmin-vpn install-service  # Install the network service (remove-service undoes it)
 linmin-vpn --tray         # Start directly minimized in the tray
 linmin-vpn --help         # All commands
@@ -99,7 +94,7 @@ an argument, since every user of the machine can see those.
 
 ## Building from Source
 
-You need **Rust** (the version in `rust-toolchain.toml`, which rustup picks up by itself), the **mingw-w64** compiler for 32-bit Windows (`i686-w64-mingw32-gcc`; Zig works too) for the small `rvrelay.exe`, and the headers of fontconfig and xkbcommon.
+You need **Rust** (the version in `rust-toolchain.toml`, which rustup picks up by itself), and the headers of fontconfig and xkbcommon.
 
 ```bash
 git clone https://github.com/LinCastr/linmin-vpn.git
@@ -114,7 +109,8 @@ packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz
 
 ## Acknowledgments & Credits
 
-- **[Baptiste Rajaut (baptisterajaut/radmin-vpn-linux)](https://github.com/baptisterajaut/radmin-vpn-linux):** For creating the pioneering Wine runtime wrapper, TAP network bridge, and standalone AppImage that powers the underlying VPN service.
+- **[openrad](https://github.com/gringoestrangeiro/openrad):** the Rust implementation of the protocol (MIT), vendored in `crates/openrad` with changes.
+- **[Baptiste Rajaut (radmin-vpn-linux)](https://github.com/baptisterajaut/radmin-vpn-linux):** ran Radmin on Linux through Wine, which earlier versions of this app were built on.
 - **[Slint](https://slint.dev/):** The lightweight native GUI toolkit powering the user interface.
 
 ---
@@ -123,7 +119,7 @@ packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz
 
 Linmin VPN is an independent, community-driven open-source project by the [LinCastr](https://github.com/LinCastr) organization and is **not** affiliated with, endorsed by, or sponsored by **Famatech Corp.** 
 
-*Radmin* and *Radmin VPN* are registered trademarks of Famatech Corp. Linmin VPN does not distribute or alter any Famatech binary: the official installer is downloaded from Famatech on first use, and its checksum is verified.
+*Radmin* and *Radmin VPN* are registered trademarks of Famatech Corp. Linmin VPN does not include or run any Famatech binary.
 
 ---
 

@@ -249,12 +249,6 @@ msgstr "Abrir el cortafuegos para juegos"
 msgid "Only for the VPN, while it is on."
 msgstr "Solo para la VPN, mientras está encendida."
 
-msgid "Open a port on the router"
-msgstr "Abrir un puerto en el router"
-
-msgid "Direct connections, less delay (UPnP)."
-msgstr "Conexiones directas, menos retraso (UPnP)."
-
 msgid "Send LAN searches to the VPN"
 msgstr "Enviar búsquedas de la LAN a la VPN"
 
