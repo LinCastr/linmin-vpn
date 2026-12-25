@@ -1,8 +1,8 @@
 //! Words for the health check: one line per finding, and what to do about it.
 
-use linmin_ipc::{Channel, Extra, Fault, FaultCode, Finding, Health, Listener, Nat, PeerHealth, Runtime, Verdict};
+use linmin_ipc::{Channel, Extra, Fault, FaultCode, Finding, Health, Listener, Nat, PeerHealth, Verdict};
 
-use crate::backend::{self, describe};
+use crate::backend::describe;
 use crate::tr;
 
 pub struct Line {
@@ -50,23 +50,6 @@ fn finding(f: &Finding) -> (String, String) {
     let ok = String::new;
     match f {
         Finding::VpnOff => (tr!("The VPN is off", "A VPN está desligada", "La VPN está apagada", "VPN выключена"), ok()),
-        Finding::Runtime(Runtime::Ready { version }) => {
-            (tr!("Radmin files: version {version}", "Arquivos do Radmin: versão {version}", "Archivos de Radmin: versión {version}", "Файлы Radmin: версия {version}"), ok())
-        }
-        Finding::Runtime(Runtime::Installing { .. }) => {
-            (tr!("Radmin files: downloading", "Arquivos do Radmin: baixando", "Archivos de Radmin: descargando", "Файлы Radmin: скачиваются"), ok())
-        }
-        Finding::Runtime(Runtime::Missing) if backend::runtime_outdated() => (
-            tr!("Radmin files: of an earlier version", "Arquivos do Radmin: de uma versão anterior", "Archivos de Radmin: de una versión anterior", "Файлы Radmin: от прежней версии"),
-            tr!("Download the new ones in the main window.", "Baixe os novos na janela principal.", "Descarga los nuevos en la ventana principal.", "Скачайте новые в главном окне."),
-        ),
-        Finding::Runtime(Runtime::Missing) => (
-            tr!("Radmin files: missing", "Arquivos do Radmin: faltando", "Archivos de Radmin: faltan", "Файлы Radmin: отсутствуют"),
-            tr!("Download them in the main window.", "Baixe na janela principal.", "Descárgalos en la ventana principal.", "Скачайте их в главном окне."),
-        ),
-        Finding::Runtime(Runtime::Broken(f)) => {
-            (tr!("Radmin files: damaged", "Arquivos do Radmin: corrompidos", "Archivos de Radmin: dañados", "Файлы Radmin: повреждены"), describe(f))
-        }
         Finding::NetworkService(None) => {
             (tr!("Network service: ready", "Serviço de rede: pronto", "Servicio de red: listo", "Сетевая служба: готова"), ok())
         }
@@ -82,13 +65,6 @@ fn finding(f: &Finding) -> (String, String) {
         Finding::NetworkService(Some(f)) => {
             (tr!("Network service: not available", "Serviço de rede: indisponível", "Servicio de red: no disponible", "Сетевая служба: недоступна"), describe(f))
         }
-        Finding::Isolation { active: true } => {
-            (tr!("Wine: kept apart from your files", "Wine: separado dos seus arquivos", "Wine: separado de tus archivos", "Wine: изолирован от ваших файлов"), ok())
-        }
-        Finding::Isolation { active: false } => (
-            tr!("Wine: can read your files", "Wine: pode ler seus arquivos", "Wine: puede leer tus archivos", "Wine: может читать ваши файлы"),
-            no_sandbox_advice(),
-        ),
         Finding::Interface { up: true, mtu } => {
             (tr!("Interface: up, packets up to {mtu} bytes", "Interface: ativa, pacotes de até {mtu} bytes", "Interfaz: activa, paquetes de hasta {mtu} bytes", "Интерфейс: включён, пакеты до {mtu} байт"), ok())
         }

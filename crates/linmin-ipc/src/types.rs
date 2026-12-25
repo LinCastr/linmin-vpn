@@ -27,8 +27,6 @@ pub enum Request {
     Stop,
     /// Forgets the last failure, so the snapshot reads "off" again.
     ClearFailure,
-    /// Fetches, verifies and installs the pinned runtime in the background.
-    InstallRuntime,
     CreateNetwork { name: String, password: String, allow_without_password: bool },
     JoinNetwork {
         name: String,
@@ -70,9 +68,6 @@ pub enum Request {
     },
     /// Brings back what the last reset put aside, in place of what is there now.
     UndoReset,
-    /// Opens Radmin's own window. The service takes one GUI client at a time, so
-    /// the native client stands down until that window closes.
-    OpenRadminWindow { display: Display },
     /// Asks an idle supervisor to exit, so an updated one can take its place.
     Shutdown,
 }
@@ -143,15 +138,6 @@ pub enum Extra {
 pub struct Log {
     pub name: String,
     pub text: String,
-}
-
-/// The X display for the one feature that needs it. The cookie travels by value
-/// because the sandboxed Wine cannot read the user's Xauthority file.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Display {
-    pub name: String,
-    #[serde(default)]
-    pub xauthority: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -270,17 +256,6 @@ pub enum Step {
     Connecting,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "state", content = "detail", rename_all = "snake_case")]
-pub enum Runtime {
-    #[default]
-    Missing,
-    /// Bytes done and in total; a total of 0 means it is not known yet.
-    Installing { done: u64, total: u64 },
-    Ready { version: String },
-    Broken(Fault),
-}
-
 /// Something that works, but not the way it should. Never silent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -293,11 +268,6 @@ pub enum Notice {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub phase: Phase,
-    pub runtime: Runtime,
-    /// The runtime of an earlier version is there, and the one this version needs
-    /// is not. Not a state of `runtime`: an app from before would not know it.
-    #[serde(default)]
-    pub runtime_outdated: bool,
     /// The VPN was on and is on its way back by itself.
     #[serde(default)]
     pub reconnecting: bool,

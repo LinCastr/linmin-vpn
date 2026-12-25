@@ -5,8 +5,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use linmin_ipc::{
-    self as ipc, ChatWith, Display, Extra, Fault, FaultCode, Finding, Health, Log, Message, Phase, PublicNetwork, Request,
-    Response, Runtime, Snapshot, Step,
+    self as ipc, ChatWith, Extra, Fault, FaultCode, Finding, Health, Log, Message, Phase, PublicNetwork, Request,
+    Response, Snapshot, Step,
 };
 
 use crate::{setup, tr};
@@ -104,7 +104,6 @@ pub fn ping(ip: std::net::Ipv4Addr) -> Result<Option<f32>, Fault> {
 /// What the app itself can do about a check's findings, besides `Request::Tune`.
 struct Remedies {
     service: bool,
-    runtime: bool,
     restart: bool,
 }
 
@@ -116,8 +115,6 @@ impl Remedies {
             service: any(|f| matches!(f, Finding::NetworkService(Some(f)) if f.code == FaultCode::NetworkHelperUnavailable))
                 && !setup::in_flatpak()
                 && setup::service_state() != setup::ServiceState::Packaged,
-            // A first install (Missing) starts only in the window, where Famatech's license is accepted.
-            runtime: any(|f| matches!(f, Finding::Runtime(Runtime::Broken(_)))),
             restart: any(|f| {
                 matches!(
                     f,
@@ -132,9 +129,9 @@ impl Remedies {
 }
 
 pub fn fixable(found: &Health) -> bool {
-    let Remedies { service, runtime, restart } = Remedies::of(found);
+    let Remedies { service, restart } = Remedies::of(found);
     // Tuning belongs to a session.
-    service || runtime || restart || (found.tunable() && !found.findings.contains(&Finding::VpnOff))
+    service || restart || (found.tunable() && !found.findings.contains(&Finding::VpnOff))
 }
 
 /// Does what can be done about `found`, and checks again.
@@ -145,13 +142,6 @@ pub fn fix(found: &Health) -> Result<Health, Fault> {
             e if e == setup::CANCELLED => Fault::new(FaultCode::NotAuthorized, e),
             e => Fault::new(FaultCode::NetworkHelperUnavailable, e),
         })?;
-    }
-    if todo.runtime {
-        send(&Request::InstallRuntime)?;
-        // As long as the download takes; the main page shows how far it is.
-        while matches!(fetch()?.runtime, Runtime::Installing { .. }) {
-            std::thread::sleep(Duration::from_secs(1));
-        }
     }
     if todo.restart {
         restart()?;
@@ -196,22 +186,6 @@ pub fn describe_blocked(state: &Extra, wanted: bool, on: bool) -> String {
     }
 }
 
-/// The X display this session offers, for Radmin's own window.
-pub fn display() -> Display {
-    let xauthority = std::env::var_os("XAUTHORITY")
-        .map(Into::into)
-        .unwrap_or_else(|| crate::home().join(".Xauthority"));
-    Display {
-        name: std::env::var("DISPLAY").unwrap_or_default(),
-        xauthority: std::fs::read(xauthority).unwrap_or_default(),
-    }
-}
-
-/// Whether the runtime that is missing is only a newer one.
-pub fn runtime_outdated() -> bool {
-    latest().is_some_and(|s| s.runtime_outdated)
-}
-
 /// The user-facing text for a failure, in the interface language.
 pub fn describe(f: &Fault) -> String {
     let m = &f.message;
@@ -232,12 +206,6 @@ pub fn describe(f: &Fault) -> String {
             "O serviço em segundo plano não iniciou: {m}",
             "El servicio en segundo plano no arrancó: {m}",
             "Фоновая служба не запустилась: {m}"
-        ),
-        FaultCode::RuntimeMissing if runtime_outdated() => tr!(
-            "This version needs newer Radmin files: download them in the main window",
-            "Esta versão precisa de arquivos mais novos do Radmin: baixe na janela principal",
-            "Esta versión necesita archivos de Radmin más nuevos: descárgalos en la ventana principal",
-            "Этой версии нужны более новые файлы Radmin: скачайте их в главном окне"
         ),
         FaultCode::RuntimeMissing => tr!(
             "The Radmin runtime is not installed yet",

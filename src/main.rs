@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use linmin_ipc::{Channel, Extra, Fault, FaultCode, Health, Notice, NetworkId, Phase, Request, Runtime, Snapshot, Step, Verdict};
+use linmin_ipc::{Channel, Extra, Fault, FaultCode, Health, Notice, NetworkId, Phase, Request, Snapshot, Step, Verdict};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -584,30 +584,6 @@ fn refresh_setup(ui: &AppWindow) {
     ui.set_connect_on_login(cfg.connect_on_login);
     ui.set_notify_online(cfg.notify_online);
     ui.set_language(i18n::CHOICES.iter().position(|c| *c == cfg.language).unwrap_or(0) as i32);
-}
-
-/// Shows whether the runtime is there, on its way, or broken.
-fn show_runtime(ui: &AppWindow, runtime: &Runtime, outdated: bool) {
-    ui.set_runtime_ready(matches!(runtime, Runtime::Ready { .. }));
-    ui.set_downloading(matches!(runtime, Runtime::Installing { .. }));
-    // The download may have to remove the old one first; it is still an update.
-    let updating = matches!(runtime, Runtime::Installing { .. }) && ui.get_runtime_outdated();
-    ui.set_runtime_outdated(outdated || updating);
-    match runtime {
-        Runtime::Installing { total: 0, .. } => {
-            ui.set_download_progress(0.0);
-            ui.set_download_text(tr!("Preparing…", "Preparando…", "Preparando…", "Подготовка…").into());
-        }
-        Runtime::Installing { done, total } => {
-            let mb = |b: &u64| *b as f64 / 1_048_576.0;
-            ui.set_download_progress(*done as f32 / *total as f32);
-            ui.set_download_text(
-                tr!("Downloading… {:.0} of {:.0} MB", "Baixando… {:.0} de {:.0} MB", "Descargando… {:.0} de {:.0} MB", "Скачивание… {:.0} из {:.0} МБ", mb(done), mb(total)).into(),
-            );
-        }
-        Runtime::Broken(f) => toast_error(ui, backend::describe(f)),
-        Runtime::Missing | Runtime::Ready { .. } => {}
-    }
 }
 
 fn toast(ui: &AppWindow, text: String) {
@@ -1176,14 +1152,6 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
-        ui.on_open_radmin(move || {
-            if let Err(f) = backend::send(&Request::OpenRadminWindow { display: backend::display() }) {
-                toast_error(&weak.unwrap(), backend::describe(&f));
-            }
-        });
-    }
-    {
-        let weak = ui.as_weak();
         ui.on_create_network(move |name, password, allow_without_password| {
             let ui = weak.unwrap();
             let fail = |msg: String| {
@@ -1500,17 +1468,6 @@ fn main() {
             }
         });
     }
-    {
-        let weak = ui.as_weak();
-        ui.on_open_eula(|| {
-            let _ = Command::new("xdg-open").arg("https://www.radmin-vpn.com/eula/").stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        });
-        ui.on_download(move || {
-            if let Err(f) = backend::send(&Request::InstallRuntime) {
-                toast_error(&weak.unwrap(), backend::describe(&f));
-            }
-        });
-    }
     for install in [true, false] {
         let weak = ui.as_weak();
         let cb = move || {
@@ -1732,7 +1689,6 @@ fn main() {
     {
         let weak = ui.as_weak();
         let mut last: Option<(Phase, String, bool)> = None;
-        let mut last_runtime: Option<Runtime> = None;
         let mut last_palette = palette_mtime();
         let mut last_alias = String::new();
         let mut last_rows: Vec<NetInfo> = Vec::new();
@@ -1760,10 +1716,6 @@ fn main() {
             }
             // Nothing known yet: the supervisor is still starting.
             let Some(snap) = snap else { return };
-            if last_runtime.as_ref() != Some(&snap.runtime) {
-                show_runtime(&ui, &snap.runtime, snap.runtime_outdated);
-                last_runtime = Some(snap.runtime.clone());
-            }
             ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());
             ui.set_port_mapping_status(backend::describe_extra(&snap.port_mapping).into());
             let wanted = !ui.get_blocked_ports().is_empty();

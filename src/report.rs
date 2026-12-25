@@ -260,7 +260,6 @@ pub fn text(found: Option<Health>) -> String {
                 other => format!("{other:?}").to_lowercase(),
             };
             let _ = writeln!(head, "VPN: {phase}");
-            let _ = writeln!(head, "Radmin files: {:?}", s.runtime);
             let _ = writeln!(head, "Firewall: {}", extra(&s.firewall));
             let _ = writeln!(head, "Router port: {}", extra(&s.port_mapping));
             let _ = writeln!(head, "Blocked ports: {}", extra(&s.blocked));

@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Extra, Fault, FaultCode, Runtime};
+use crate::{Extra, Fault, FaultCode};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Health {
@@ -28,11 +28,8 @@ pub enum Verdict {
 pub enum Finding {
     /// The VPN is off, so there is not much to look at.
     VpnOff,
-    Runtime(Runtime),
     /// `linmin-vpnd` answers, or why it does not.
     NetworkService(Option<Fault>),
-    /// Whether Wine is kept apart from the user's files.
-    Isolation { active: bool },
     Interface { up: bool, mtu: u32 },
     /// This machine's address on the VPN interface.
     Address(Option<Ipv4Addr>),
@@ -122,11 +119,7 @@ impl Finding {
         use Verdict::{Bad, Good, Note, Warning};
         match self {
             Self::VpnOff => Warning,
-            Self::Runtime(Runtime::Ready { .. }) => Good,
-            Self::Runtime(Runtime::Installing { .. }) => Warning,
-            Self::Runtime(_) => Bad,
             Self::NetworkService(fault) => if fault.is_none() { Good } else { Bad },
-            Self::Isolation { active } => if *active { Good } else { Warning },
             Self::Interface { up, .. } => if *up { Good } else { Bad },
             Self::Address(ip) => if ip.is_some() { Good } else { Bad },
             Self::RadminService { answers } => if *answers { Good } else { Bad },

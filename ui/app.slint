@@ -657,11 +657,6 @@ export component AppWindow inherits Window {
     in-out property <string> props-new-pw-confirm;
 
     // Setup
-    in property <bool> runtime-ready;
-    in-out property <bool> runtime-outdated;
-    in property <bool> downloading;
-    in property <float> download-progress;
-    in property <string> download-text;
     in property <int> service-state; // 0 missing, 1 outdated, 2 installed, 3 packaged
     in property <bool> busy;
 
@@ -722,7 +717,6 @@ export component AppWindow inherits Window {
     in property <float> update-progress: 0.0;
 
     callback toggle-vpn;
-    callback open-radmin;
     callback create-network(string, string, bool);
     // (name, password, public)
     callback join-network(string, string, bool);
@@ -754,8 +748,6 @@ export component AppWindow inherits Window {
     callback set-blocked-ports(string) -> bool;
     // (network id, node id)
     callback approve-join(string, string);
-    callback download;
-    callback open-eula;
     callback install-service;
     callback remove-service;
     callback set-theme(int);
@@ -1006,60 +998,8 @@ export component AppWindow inherits Window {
             spacing: 12px;
             vertical-stretch: 1;
 
-            if !root.runtime-ready: VerticalLayout {
-                spacing: 8px;
-                alignment: start;
-                vertical-stretch: 0;
-                Text {
-                    text: root.runtime-outdated ? @tr("This version needs newer Radmin files.")
-                        : @tr("Radmin VPN for Linux is not installed yet.");
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: root.downloading ? root.download-text
-                        : root.runtime-outdated ? @tr("The download is about 180 MB. Your name and networks stay the same.")
-                        : @tr("It runs the official Radmin VPN through Wine (radmin-vpn-linux, about 180 MB).");
-                    color: Theme.dim;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-                if !root.downloading && !root.runtime-outdated: Text {
-                    text: @tr("Downloading installs Radmin VPN and means you accept Famatech's license agreement.");
-                    color: Theme.dim;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-                if !root.downloading && !root.runtime-outdated: HorizontalLayout {
-                    alignment: start;
-                    Button {
-                        text: @tr("Read the license");
-                        clicked => { root.open-eula(); }
-                    }
-                }
-                if root.downloading: Rectangle {
-                    height: 4px;
-                    border-radius: 2px;
-                    background: Theme.raised;
-                    Rectangle {
-                        x: 0;
-                        width: parent.width * root.download-progress;
-                        border-radius: 2px;
-                        background: Theme.accent;
-                    }
-                }
-                if !root.downloading: HorizontalLayout {
-                    alignment: start;
-                    Button {
-                        text: root.runtime-outdated ? @tr("Download") : @tr("Accept and download");
-                        primary: true;
-                        clicked => { root.download(); }
-                    }
-                }
-            }
-
             // Identity Header Card (Power Button + Name + IP + Status Pill)
-            if root.runtime-ready: Rectangle {
+            Rectangle {
                 vertical-stretch: 0;
                 background: Theme.surface;
                 border-radius: 6px;
@@ -1077,7 +1017,7 @@ export component AppWindow inherits Window {
                         PowerButton {
                             checked: root.phase == 2;
                             connecting: root.phase == 1;
-                            enabled: root.runtime-ready && root.phase != 3;
+                            enabled: root.phase != 3;
                             clicked => { root.toggle-vpn(); }
                         }
                     }
@@ -1132,7 +1072,7 @@ export component AppWindow inherits Window {
             }
 
             // Networks Section
-            if root.runtime-ready: VerticalLayout {
+            VerticalLayout {
                 spacing: 6px;
                 vertical-stretch: 1;
 
@@ -1841,26 +1781,17 @@ export component AppWindow inherits Window {
                 }
                 Divider { }
                 Row {
-                    title: @tr("Radmin window");
-                    hint: @tr("Opens the original Wine window.");
-                    Button {
-                        text: @tr("Open");
-                        enabled: root.phase == 2;
-                        clicked => { root.open-radmin(); }
-                    }
-                }
-                Row {
-                    title: @tr("Reset Radmin");
-                    hint: root.phase == 0 || root.phase == 4 ? @tr("Installs it again, for when it stops working.")
+                    title: @tr("Reset the VPN");
+                    hint: root.phase == 0 || root.phase == 4 ? @tr("Starts it over, for when it stops working.")
                         : @tr("Turn the VPN off first.");
                     Button {
                         text: @tr("Reset…");
-                        enabled: (root.phase == 0 || root.phase == 4) && root.runtime-ready && !root.busy;
+                        enabled: (root.phase == 0 || root.phase == 4) && !root.busy;
                         clicked => { root.reset-keep = true; root.show-reset-dialog = true; }
                     }
                 }
                 if root.can-undo-reset: Row {
-                    title: @tr("Previous Radmin installation");
+                    title: @tr("Previous data");
                     hint: @tr("Kept from before the reset.");
                     Button {
                         text: @tr("Restore…");
@@ -2299,7 +2230,7 @@ export component AppWindow inherits Window {
     }
 
     if root.show-reset-dialog: Dialog {
-        title: @tr("Reset Radmin?");
+        title: @tr("Reset the VPN?");
         accept-text: @tr("Reset");
         danger: true;
         focus-self: true;
@@ -2309,7 +2240,7 @@ export component AppWindow inherits Window {
             root.close-dialogs();
         }
         Text {
-            text: @tr("The next start installs it again and takes a little longer. The current installation is kept, so you can go back.");
+            text: @tr("The current data is kept, so you can go back.");
             color: Theme.dim;
             font-size: 12px;
             wrap: word-wrap;
@@ -2338,7 +2269,7 @@ export component AppWindow inherits Window {
     }
 
     if root.show-undo-dialog: Dialog {
-        title: @tr("Go back to the previous installation?");
+        title: @tr("Go back to the previous data?");
         accept-text: @tr("Restore");
         danger: true;
         focus-self: true;

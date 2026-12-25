@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot, Step};
+use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Snapshot, Step};
 use openrad::daemon::{self, DataDir, MemberActionWire, Request as Rad};
 use openrad::runtime::{PeerState, Snapshot as RadSnapshot};
 
@@ -378,14 +378,12 @@ impl Native {
 
     fn check(&self) -> ipc::Health {
         let snapshot = self.snapshot();
-        let mut health = if snapshot.phase == Phase::On {
+        let health = if snapshot.phase == Phase::On {
             let blocked = self.inner.lock().unwrap().options.blocked_ports.clone();
             health::check_on(&snapshot, true, None, &blocked)
         } else {
             health::check_off()
         };
-        // Both are about Wine.
-        health.findings.retain(|f| !matches!(f, ipc::Finding::Runtime(_) | ipc::Finding::Isolation { .. }));
         health
     }
 
@@ -511,8 +509,6 @@ impl Native {
             blocked: s.blocked.clone(),
             blocked_peers: s.blocked_peers.clone(),
             can_undo_reset: aside().exists(),
-            runtime: Runtime::Ready { version: "native".into() },
-            runtime_outdated: false,
             reconnecting: false,
             ip: s.address.filter(|_| on),
             alias: s.alias.clone(),
@@ -542,7 +538,6 @@ impl Native {
                     s.phase = Phase::Off;
                 }
             }
-            Request::InstallRuntime => {}
             Request::Shutdown => {
                 let mut s = self.inner.lock().unwrap();
                 if !matches!(s.phase, Phase::Off | Phase::Failed(_)) {
@@ -627,9 +622,6 @@ impl Native {
             // There is no installation to start over: what is left is who this machine is.
             Request::ResetRadmin { keep_identity } => self.reset(keep_identity)?,
             Request::UndoReset => self.undo_reset()?,
-            Request::OpenRadminWindow { .. } => {
-                return Err(Fault::new(FaultCode::WindowMissing, "there is no Radmin window without Wine"));
-            }
         }
         Ok(Response::Done)
     }
