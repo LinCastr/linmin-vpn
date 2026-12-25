@@ -694,6 +694,8 @@ fn control_loop(
                 continue;
             }
             let data = session.receive().context("receiving attachment record")?;
+            #[cfg(unix)]
+            crate::capture::record("server", &data);
             let operation = op(&data).context("decoding attachment operation")?;
             received += 1;
             last_receive = Instant::now();

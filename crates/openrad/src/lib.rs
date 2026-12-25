@@ -1,4 +1,6 @@
 //! Reusable protocol, session, peer, tunnel and long-lived application engine.
+#[cfg(unix)]
+mod capture;
 pub mod client;
 mod config;
 pub mod crypto;

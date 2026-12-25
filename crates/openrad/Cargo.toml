@@ -1,5 +1,6 @@
 # Vendored from https://github.com/gringoestrangeiro/openrad (d4314fa, 2.4.0), MIT.
-# Local changes: src/tunnel.rs (frame flags), src/daemon.rs (no signal handler).
+# Local changes: src/tunnel.rs (frame flags), src/daemon.rs (no signal handler),
+# src/capture.rs (opt-in record of server and unknown peer messages).
 [package]
 name = "openrad"
 version = "2.4.0"
