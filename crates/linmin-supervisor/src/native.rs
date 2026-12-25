@@ -150,7 +150,8 @@ fn open_tap() -> Result<File> {
 fn command(request: Rad) -> Result<serde_json::Value, Fault> {
     let internal = |e: anyhow::Error| Fault::new(FaultCode::Internal, format!("{e:#}"));
     let dir = data_dir().map_err(internal)?;
-    let reply = daemon::request(&dir, &request).map_err(internal)?;
+    // No service answering: the VPN is off.
+    let reply = daemon::request(&dir, &request).map_err(|_| Fault::new(FaultCode::NotConnected, "the VPN is off"))?;
     if reply.ok { Ok(reply.data) } else { Err(Fault::new(FaultCode::Internal, reply.message)) }
 }
 
@@ -556,6 +557,9 @@ impl Native {
             }
             Request::Chat { with } => {
                 let mut s = self.inner.lock().unwrap();
+                if s.phase != Phase::On {
+                    return Err(Fault::new(FaultCode::NotConnected, "the VPN is off"));
+                }
                 let Some(chat) = chat_of(&s, with) else { return Ok(Response::Chat(vec![])) };
                 if s.chats.loaded.insert(chat) {
                     drop(s);
