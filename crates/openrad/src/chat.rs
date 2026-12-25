@@ -12,6 +12,7 @@ pub const OPERATION: u32 = 48;
 /// What a request asks for.
 pub const START: u32 = 0;
 pub const POST: u32 = 2;
+pub const HISTORY: u32 = 9;
 /// Kept until the front end takes it; more than this is dropped, oldest first.
 const INBOX: usize = 2000;
 
@@ -26,6 +27,8 @@ pub struct Event {
     /// Zero when the server did not say.
     pub author: u64,
     pub text: String,
+    /// From the answer to a request, not something just said.
+    pub history: bool,
 }
 
 fn request(sequence: u64, context: u32, args: Vec<u8>) -> Vec<u8> {
@@ -49,6 +52,12 @@ pub fn start(sequence: u64, member: u64) -> Vec<u8> {
     request(sequence, sequence as u32, [u32v(0x01000380, START), u64v(0x020001e1, member)].concat())
 }
 
+/// Asks for what was said, from the newest back.
+pub fn history(sequence: u64, chat: u64) -> Vec<u8> {
+    let args = [u32v(0x01000380, HISTORY), u64v(0x02000381, chat), u32v(0x01000397, 0)].concat();
+    request(sequence, sequence as u32, args)
+}
+
 /// Every message in a server record, at any depth. Unreadable parts are skipped.
 pub fn messages(data: &[u8]) -> Vec<Event> {
     fn walk(data: &[u8], depth: u8, out: &mut Vec<Event>) {
@@ -60,6 +69,7 @@ pub fn messages(data: &[u8]) -> Vec<Event> {
                 id: int64(field(&fields, 0x02000383)?)?,
                 author: field(&fields, 0x020001e1).and_then(int64).unwrap_or(0),
                 text: String::from_utf8_lossy(text.strip_suffix(&[0]).unwrap_or(text)).into_owned(),
+                history: false,
             })
         };
         if let Ok(event) = read() {
@@ -103,7 +113,8 @@ pub(crate) fn receive(data: &[u8]) {
         eprintln!("openrad: chat request refused (server error {code})");
     }
     let mut inbox = RECEIVED.lock().unwrap_or_else(|e| e.into_inner());
-    inbox.extend(messages(data));
+    let answer = records(data).is_ok_and(|r| field(&r, 0x1349).is_ok());
+    inbox.extend(messages(data).into_iter().map(|m| Event { history: answer, ..m }));
     let extra = inbox.len().saturating_sub(INBOX);
     inbox.drain(..extra);
 }
@@ -133,7 +144,7 @@ mod tests {
         ]
         .concat();
         let record = [u32v(0x01000320, OPERATION), tlv(0x134c, &tlv(0x1346, &message))].concat();
-        assert_eq!(messages(&record), [Event { chat: 7, id: 9, author: 42, text: "teste123".into() }]);
+        assert_eq!(messages(&record), [Event { chat: 7, id: 9, author: 42, text: "teste123".into(), history: false }]);
         assert!(messages(&[1, 2, 3]).is_empty());
     }
 }

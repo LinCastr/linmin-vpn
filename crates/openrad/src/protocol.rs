@@ -665,6 +665,9 @@ pub struct Network {
     pub allow_without_password: bool,
     #[serde(default)]
     pub block_new_members: bool,
+    /// This machine stays a member but does not connect to it.
+    #[serde(default)]
+    pub disabled: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Peer {
@@ -764,6 +767,7 @@ impl Membership {
             chat: optional(&f, 0x02000381)?.map(int64).transpose()?.or(old.and_then(|n| n.chat)),
             allow_without_password: flag(0x0b000308, bit(1, old.is_some_and(|n| n.allow_without_password)))?,
             block_new_members: flag(0x0b000323, bit(2, old.is_some_and(|n| n.block_new_members)))?,
+            disabled: bit(0x10, old.is_some_and(|n| n.disabled)),
             name,
             network_id: id.clone(),
         };

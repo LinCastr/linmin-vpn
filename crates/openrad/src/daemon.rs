@@ -563,6 +563,10 @@ pub enum Request {
         member: u64,
         action: MemberActionWire,
     },
+    Enable {
+        network: String,
+        enabled: bool,
+    },
     Update {
         network: String,
         name: String,
@@ -663,6 +667,7 @@ impl Request {
                         MemberAction::Approve => MemberActionWire::Approve,
                     },
                 },
+                NetworkRequest::Enable { network, enabled } => Self::Enable { network, enabled },
                 NetworkRequest::Update { network, name, allow_without_password, block_new_members, password } => {
                     Self::Update { network, name, allow_without_password, block_new_members, password }
                 }
@@ -1641,6 +1646,9 @@ impl Shared {
             Request::RetryInterface => self.queue(Command::RetryInterface),
             Request::AttachInterface => {
                 Reply::error("interface attachment requires a descriptor from a local terminal")
+            }
+            Request::Enable { network, enabled } => {
+                self.command(Command::Network(NetworkRequest::Enable { network, enabled }))
             }
             Request::Update { network, name, allow_without_password, block_new_members, password } => {
                 self.command(Command::Network(NetworkRequest::Update {

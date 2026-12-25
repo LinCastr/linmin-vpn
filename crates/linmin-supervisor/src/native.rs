@@ -17,12 +17,14 @@ use openrad::daemon::{self, DataDir, MemberActionWire, Request as Rad};
 use openrad::runtime::{PeerState, Snapshot as RadSnapshot};
 
 use crate::host::proto::NetOp;
-use crate::net;
+use crate::{health, net};
 use crate::probe::{Latencies, Pinger};
 
 const IDLE_EXIT: Duration = Duration::from_secs(60);
 /// How long a start may take to connect and take over the interface.
 const START_PATIENCE: Duration = Duration::from_secs(60);
+/// Says that a reset asked for a new identity.
+const NEW_IDENTITY: &str = "new-identity";
 const LATENCY_PERIOD: Duration = Duration::from_secs(5);
 
 /// What was said since this service started.
@@ -34,6 +36,8 @@ struct Chats {
     private: HashMap<u64, u64>,
     /// Who each request to open a private chat was for.
     opening: HashMap<u64, u64>,
+    /// Chats whose earlier messages were asked for.
+    loaded: HashSet<u64>,
     sent: u32,
 }
 
@@ -56,7 +60,7 @@ impl Chats {
         };
         messages.push(ipc::Message { id: event.id, author, mine, time: 0, text: event.text });
         messages.sort_by_key(|m| m.id);
-        if !mine {
+        if !mine && !event.history {
             *self.unread.entry(event.chat).or_default() += 1;
         }
     }
@@ -111,7 +115,9 @@ fn register(dir: &DataDir) -> Result<()> {
     let reports = openrad::output::ReportDirectory::new(&dir.identity_root().join("profile"))?;
     // Keep the address and networks this machine had under Wine.
     let hive = std::fs::read_to_string(crate::runtime::prefix().join("system.reg")).unwrap_or_default();
-    if let Some(record) = crate::import::identity(&hive) {
+    if !data_path().join(NEW_IDENTITY).exists()
+        && let Some(record) = crate::import::identity(&hive)
+    {
         openrad::protocol::Identity::from_secret(record.as_bytes())?.save(&reports)?;
         return Ok(());
     }
@@ -148,8 +154,31 @@ fn command(request: Rad) -> Result<serde_json::Value, Fault> {
     if reply.ok { Ok(reply.data) } else { Err(Fault::new(FaultCode::Internal, reply.message)) }
 }
 
-fn not_yet() -> Fault {
-    Fault::new(FaultCode::Internal, "not available in the native engine yet")
+/// Where a reset puts what it replaces.
+fn aside() -> PathBuf {
+    data_path().with_extension("before-reset")
+}
+
+/// The logs of this engine, each with its end if it is long.
+fn logs() -> Vec<ipc::Log> {
+    fn walk(dir: &std::path::Path, depth: u8, out: &mut Vec<ipc::Log>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() && depth < 3 {
+                walk(&path, depth + 1, out);
+            } else if path.extension().is_some_and(|e| e == "log" || e == "jsonl") {
+                let bytes = std::fs::read(&path).unwrap_or_default();
+                let tail = &bytes[bytes.len().saturating_sub(120_000)..];
+                out.push(ipc::Log {
+                    name: entry.file_name().to_string_lossy().into_owned(),
+                    text: String::from_utf8_lossy(tail).into_owned(),
+                });
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&data_path(), 0, &mut out);
+    out
 }
 
 impl Native {
@@ -346,6 +375,68 @@ impl Native {
         Ok(())
     }
 
+    fn check(&self) -> ipc::Health {
+        let snapshot = self.snapshot();
+        let mut health = if snapshot.phase == Phase::On {
+            let blocked = self.inner.lock().unwrap().options.blocked_ports.clone();
+            health::check_on(&snapshot, true, None, &blocked)
+        } else {
+            health::check_off(&snapshot)
+        };
+        // Both are about Wine.
+        health.findings.retain(|f| !matches!(f, ipc::Finding::Runtime(_) | ipc::Finding::Isolation { .. }));
+        health
+    }
+
+    /// Changes this session only.
+    fn tune(&self) -> Result<ipc::Health, Fault> {
+        let daemon = self.inner.lock().unwrap().daemon.clone();
+        let daemon = daemon.ok_or_else(|| Fault::new(FaultCode::NotConnected, "the VPN is off"))?;
+        let found = self.check();
+        if found.findings.iter().any(|f| matches!(f, ipc::Finding::Route { elsewhere: Some(_) })) {
+            daemon.tune("route_priority", true.into())?;
+        }
+        if let Some(mtu) = found.better_mtu() {
+            daemon.tune("mtu", mtu.into())?;
+        }
+        self.apply_options();
+        Ok(self.check())
+    }
+
+    fn off(&self) -> Result<(), Fault> {
+        match self.inner.lock().unwrap().phase {
+            Phase::Off | Phase::Failed(_) => Ok(()),
+            _ => Err(Fault::new(FaultCode::BadRequest, "the VPN is on")),
+        }
+    }
+
+    fn reset(&self, keep_identity: bool) -> Result<(), Fault> {
+        self.off()?;
+        if keep_identity {
+            return Ok(());
+        }
+        let io = |e: std::io::Error| Fault::new(FaultCode::Internal, format!("reset: {e}"));
+        if data_path().exists() {
+            let _ = std::fs::remove_dir_all(aside());
+            std::fs::rename(data_path(), aside()).map_err(io)?;
+        }
+        // A new identity, not the one an old installation still has.
+        data_dir().map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))?;
+        std::fs::write(data_path().join(NEW_IDENTITY), "").map_err(io)
+    }
+
+    fn undo_reset(&self) -> Result<(), Fault> {
+        self.off()?;
+        let io = |e: std::io::Error| Fault::new(FaultCode::Internal, format!("undo reset: {e}"));
+        if !aside().exists() {
+            return Err(Fault::new(FaultCode::BadRequest, "there is nothing to bring back"));
+        }
+        if data_path().exists() {
+            std::fs::remove_dir_all(data_path()).map_err(io)?;
+        }
+        std::fs::rename(aside(), data_path()).map_err(io)
+    }
+
     /// Follows the service.
     pub fn tick(&self) {
         let generation = {
@@ -418,7 +509,7 @@ impl Native {
             port_mapping: ipc::Extra::Off,
             blocked: s.blocked.clone(),
             blocked_peers: s.blocked_peers.clone(),
-            can_undo_reset: false,
+            can_undo_reset: aside().exists(),
             runtime: Runtime::Ready { version: "native".into() },
             runtime_outdated: false,
             reconnecting: false,
@@ -466,6 +557,14 @@ impl Native {
             Request::Chat { with } => {
                 let mut s = self.inner.lock().unwrap();
                 let Some(chat) = chat_of(&s, with) else { return Ok(Response::Chat(vec![])) };
+                if s.chats.loaded.insert(chat) {
+                    drop(s);
+                    command(Rad::Chat { record: openrad::chat::history(sequence(), chat) })?;
+                    // The next look has it, if this wait is too short.
+                    std::thread::sleep(Duration::from_millis(700));
+                    self.tick();
+                    s = self.inner.lock().unwrap();
+                }
                 s.chats.unread.remove(&chat);
                 return Ok(Response::Chat(s.chats.messages.get(&chat).cloned().unwrap_or_default()));
             }
@@ -515,7 +614,18 @@ impl Native {
             Request::Rename { alias } => {
                 command(Rad::Rename { node_name: alias })?;
             }
-            _ => return Err(not_yet()),
+            Request::SetNetworkEnabled { id, enabled } => {
+                command(Rad::Enable { network: id.to_string(), enabled })?;
+            }
+            Request::CheckHealth => return Ok(Response::Health(self.check())),
+            Request::Tune => return Ok(Response::Health(self.tune()?)),
+            Request::Logs => return Ok(Response::Logs(logs())),
+            // There is no installation to start over: what is left is who this machine is.
+            Request::ResetRadmin { keep_identity } => self.reset(keep_identity)?,
+            Request::UndoReset => self.undo_reset()?,
+            Request::OpenRadminWindow { .. } => {
+                return Err(Fault::new(FaultCode::WindowMissing, "there is no Radmin window without Wine"));
+            }
         }
         Ok(Response::Done)
     }
@@ -591,7 +701,7 @@ fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>, ch
                 can_delete: admin,
                 last_admin: admin && admins.len() == 1,
                 admin,
-                disabled: false,
+                disabled: n.disabled,
                 chat: n.chat.is_some(),
                 unread: chats.unread(n.chat),
                 nodes,

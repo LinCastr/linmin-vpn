@@ -102,6 +102,10 @@ pub enum NetworkRequest {
         member: u64,
         action: MemberAction,
     },
+    Enable {
+        network: String,
+        enabled: bool,
+    },
     Update {
         network: String,
         name: String,
@@ -230,6 +234,7 @@ enum Purpose {
     Delete(String),
     Member(String, u64, MemberAction),
     Update(String, bool, bool),
+    Enable(String, bool),
 }
 struct JoinAuth {
     sh: ShClient,
@@ -305,6 +310,10 @@ impl NetworkOperation {
                 let bytes = management(7, id, sequence, guid(&network)?)?;
                 (Purpose::Delete(network), bytes)
             }
+            NetworkRequest::Enable { network, enabled } => {
+                let fields = [guid(&network)?, u32v(0x0b000316, enabled.into())].concat();
+                (Purpose::Enable(network, enabled), management(11, id, sequence, fields)?)
+            }
             NetworkRequest::Update { network, name, allow_without_password, block_new_members, password } => {
                 let verifier = match &password {
                     Some(password) => {
@@ -361,6 +370,7 @@ impl NetworkOperation {
             Purpose::Delete(_) => 7,
             Purpose::Member(_, _, a) => a.code(),
             Purpose::Update(..) => 6,
+            Purpose::Enable(..) => 11,
         }
     }
     pub(crate) fn is_join(&self) -> bool {
@@ -508,6 +518,12 @@ impl NetworkOperation {
                     );
                     membership.snapshot(&snapshot)?;
                     return Ok(Progress::done(format!("Created {name}"), false));
+                }
+                Purpose::Enable(network, enabled) => {
+                    if let Some(known) = membership.networks.get_mut(network) {
+                        known.disabled = !*enabled;
+                    }
+                    return Ok(Progress::done("Network switched".into(), false));
                 }
                 Purpose::Update(network, allow, block) => {
                     if let Some(known) = membership.networks.get_mut(network) {
