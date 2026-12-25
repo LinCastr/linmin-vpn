@@ -1467,6 +1467,10 @@ fn forward_peer(
         }
         let data = channel.receive()?;
         activity.last_receive = Some(Instant::now());
+        #[cfg(unix)]
+        if !matches!(data.get(..2), Some([0, 3 | 7])) {
+            crate::capture::record("peer", &data);
+        }
         // Stealth block: every record is decrypted (cipher chain, keepalives), but
         // Ethernet records from a blocked address are discarded without parsing,
         // validation, allocation or a queue handoff.

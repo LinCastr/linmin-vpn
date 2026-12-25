@@ -155,10 +155,6 @@ fn worker(
                 continue;
             }
             let plain = channel.receive()?;
-            #[cfg(unix)]
-            if plain.get(..2).is_some_and(|kind| !matches!(kind, [0, 0 | 3 | 7])) {
-                crate::capture::record("peer", &plain);
-            }
             match tunnel::decode_owned(plain)? {
                 OwnedPacket::Keepalive {
                     sequence,
