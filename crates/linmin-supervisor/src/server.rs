@@ -10,6 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use linmin_ipc::{Fault, FaultCode, Request, Response, ensure_runtime_dir, read_message, same_user, socket_path, write_message};
 
+use crate::native::Native;
 use crate::session::Session;
 
 /// A client that connects and says nothing does not get to hold a thread.
@@ -39,7 +40,46 @@ pub fn run() -> Result<()> {
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
 
-    let session = Arc::new(Session::new());
+    if std::env::var_os("LINMIN_NATIVE").is_some() {
+        serve_with(listener, path, Arc::new(Native::new()))
+    } else {
+        serve_with(listener, path, Arc::new(Session::new()))
+    }
+}
+
+/// What the accept loop needs from either engine.
+trait Engine: Send + Sync + 'static {
+    fn request(self: &Arc<Self>, req: Request) -> Result<Response, Fault>;
+    fn follow_latencies(&self);
+    fn tick(&self);
+    fn finished(&self) -> bool;
+    fn close(&self);
+}
+
+macro_rules! engine {
+    ($($engine:ty),*) => {$(
+        impl Engine for $engine {
+            fn request(self: &Arc<Self>, req: Request) -> Result<Response, Fault> {
+                self.handle(req)
+            }
+            fn follow_latencies(&self) {
+                <$engine>::follow_latencies(self)
+            }
+            fn tick(&self) {
+                <$engine>::tick(self)
+            }
+            fn finished(&self) -> bool {
+                <$engine>::finished(self)
+            }
+            fn close(&self) {
+                <$engine>::close(self)
+            }
+        }
+    )*};
+}
+engine!(Session, Native);
+
+fn serve_with<E: Engine>(listener: UnixListener, path: std::path::PathBuf, session: Arc<E>) -> Result<()> {
     {
         let session = Arc::clone(&session);
         std::thread::spawn(move || {
@@ -62,14 +102,14 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-fn serve(stream: &UnixStream, session: &Arc<Session>) {
+fn serve<E: Engine>(stream: &UnixStream, session: &Arc<E>) {
     let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
     let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
     let answer = if !same_user(stream) {
         Response::Error(Fault::new(FaultCode::NotAuthorized, "this supervisor serves another user"))
     } else {
         match read_message::<Request>(stream) {
-            Ok(req) => session.handle(req).unwrap_or_else(Response::Error),
+            Ok(req) => session.request(req).unwrap_or_else(Response::Error),
             Err(f) => Response::Error(f),
         }
     };

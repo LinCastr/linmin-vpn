@@ -1,0 +1,474 @@
+//! The native engine: openrad speaks Radmin's protocol, no Wine.
+//! Opt in with `LINMIN_NATIVE=1`.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{File, OpenOptions};
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::os::fd::AsRawFd;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use linmin_ipc::{self as ipc, Fault, FaultCode, Phase, Request, Response, Runtime, Snapshot, Step};
+use openrad::daemon::{self, DataDir, MemberActionWire, Request as Rad};
+use openrad::runtime::{PeerState, Snapshot as RadSnapshot};
+
+use crate::host::proto::NetOp;
+use crate::net;
+use crate::probe::{Latencies, Pinger};
+
+const IDLE_EXIT: Duration = Duration::from_secs(60);
+/// How long a start may take to connect and take over the interface.
+const START_PATIENCE: Duration = Duration::from_secs(60);
+const LATENCY_PERIOD: Duration = Duration::from_secs(5);
+
+pub struct Native {
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    phase: Phase,
+    /// Bumped by every start and stop, so a late start knows it was overtaken.
+    generation: u64,
+    started: Instant,
+    daemon: Option<Arc<net::Net>>,
+    service: Option<JoinHandle<()>>,
+    rid: u64,
+    address: Option<Ipv4Addr>,
+    alias: String,
+    live: Option<RadSnapshot>,
+    latencies: HashMap<Ipv4Addr, u32>,
+    options: ipc::Options,
+    firewall: ipc::Extra,
+    blocked: ipc::Extra,
+    blocked_peers: ipc::Extra,
+    last_request: Instant,
+    shutdown: bool,
+}
+
+fn data_path() -> PathBuf {
+    std::env::var_os("LINMIN_NATIVE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::home().join(".local/share/linmin-vpn/native"))
+}
+
+fn data_dir() -> Result<DataDir> {
+    DataDir::open(Some(data_path()))
+}
+
+/// Registers this machine with the Radmin servers, once.
+fn register(dir: &DataDir) -> Result<()> {
+    let _lock = dir.profile_lock()?;
+    if dir.identity_file_present() {
+        return Ok(());
+    }
+    let server = dir.use_server()?;
+    let reports = openrad::output::ReportDirectory::new(&dir.identity_root().join("profile"))?;
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let name = match name.trim() {
+        "" => "linux",
+        name => name,
+    };
+    openrad::session::Session::provision(&server.modulus, name, &server.host, &reports)?;
+    Ok(())
+}
+
+/// Attaches to the interface the privileged daemon made for this user.
+fn open_tap() -> Result<File> {
+    let file = OpenOptions::new().read(true).write(true).open("/dev/net/tun").context("open /dev/net/tun")?;
+    // SAFETY: an ifreq with a NUL-terminated name, for TUNSETIFF.
+    unsafe {
+        let mut request: libc::ifreq = std::mem::zeroed();
+        for (to, from) in request.ifr_name.iter_mut().zip(openrad::tap::DEFAULT_LINUX_INTERFACE_NAME.bytes()) {
+            *to = from as libc::c_char;
+        }
+        request.ifr_ifru.ifru_flags = (libc::IFF_TAP | libc::IFF_NO_PI) as libc::c_short;
+        if libc::ioctl(file.as_raw_fd(), libc::TUNSETIFF, &request) != 0 {
+            bail!("attach to the interface: {}", std::io::Error::last_os_error());
+        }
+    }
+    Ok(file)
+}
+
+fn command(request: Rad) -> Result<serde_json::Value, Fault> {
+    let internal = |e: anyhow::Error| Fault::new(FaultCode::Internal, format!("{e:#}"));
+    let dir = data_dir().map_err(internal)?;
+    let reply = daemon::request(&dir, &request).map_err(internal)?;
+    if reply.ok { Ok(reply.data) } else { Err(Fault::new(FaultCode::Internal, reply.message)) }
+}
+
+fn not_yet() -> Fault {
+    Fault::new(FaultCode::Internal, "not available in the native engine yet")
+}
+
+impl Native {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                phase: Phase::Off,
+                generation: 0,
+                started: Instant::now(),
+                daemon: None,
+                service: None,
+                rid: 0,
+                address: None,
+                alias: String::new(),
+                live: None,
+                latencies: HashMap::new(),
+                options: ipc::Options::default(),
+                firewall: ipc::Extra::Off,
+                blocked: ipc::Extra::Off,
+                blocked_peers: ipc::Extra::Off,
+                last_request: Instant::now(),
+                shutdown: false,
+            }),
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        let s = self.inner.lock().unwrap();
+        let idle = matches!(s.phase, Phase::Off | Phase::Failed(_)) && s.last_request.elapsed() > IDLE_EXIT;
+        s.shutdown || idle
+    }
+
+    pub fn close(&self) {
+        let (daemon, service) = {
+            let mut s = self.inner.lock().unwrap();
+            s.generation += 1;
+            s.phase = Phase::Stopping;
+            s.live = None;
+            (s.daemon.take(), s.service.take())
+        };
+        if let Some(service) = service {
+            if command(Rad::Stop).is_ok() {
+                let _ = service.join();
+            }
+        }
+        if let Some(daemon) = daemon {
+            daemon.close();
+        }
+        self.inner.lock().unwrap().phase = Phase::Off;
+    }
+
+    fn start(self: &Arc<Self>, options: ipc::Options) {
+        let generation = {
+            let mut s = self.inner.lock().unwrap();
+            s.options = options;
+            if !matches!(s.phase, Phase::Off | Phase::Failed(_)) {
+                return;
+            }
+            s.generation += 1;
+            s.phase = Phase::Starting(Step::Connecting);
+            s.started = Instant::now();
+            s.generation
+        };
+        let me = Arc::clone(self);
+        std::thread::spawn(move || {
+            if let Err(e) = me.bring_up(generation) {
+                if me.inner.lock().unwrap().generation == generation {
+                    me.close();
+                    me.inner.lock().unwrap().phase =
+                        Phase::Failed(Fault::new(FaultCode::NetworkFailed, format!("{e:#}")));
+                }
+            }
+        });
+    }
+
+    fn step(&self, generation: u64, step: Step) -> Result<()> {
+        let mut s = self.inner.lock().unwrap();
+        if s.generation != generation {
+            bail!("stopped");
+        }
+        s.phase = Phase::Starting(step);
+        Ok(())
+    }
+
+    fn bring_up(&self, generation: u64) -> Result<()> {
+        let dir = data_dir()?;
+        register(&dir)?;
+        let identity = dir.load_identity()?;
+        let vip = identity.vip;
+        let [a, b, c, d] = vip.octets();
+
+        self.step(generation, Step::CreatingInterface)?;
+        let daemon = Arc::new(net::Net::connect()?);
+        daemon.apply(&NetOp::Open { mac: format!("02:1a:{a:02x}:{b:02x}:{c:02x}:{d:02x}") })?;
+        {
+            let mut s = self.inner.lock().unwrap();
+            if s.generation != generation {
+                daemon.close();
+                bail!("stopped");
+            }
+            s.daemon = Some(Arc::clone(&daemon));
+            s.rid = identity.rid;
+            s.address = Some(vip);
+            s.alias = identity.node_name.clone();
+        }
+        daemon.apply(&NetOp::AddV4(vip))?;
+        let v6 = Ipv6Addr::new(0xfdfd, 0, 0, 0, 0, 0, u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
+        daemon.apply(&NetOp::AddV6(v6))?;
+        let tap = open_tap()?;
+
+        self.step(generation, Step::StartingService)?;
+        let service = std::thread::spawn(move || {
+            if let Err(e) = data_dir().and_then(|dir| daemon::run_with(dir, false, true)) {
+                eprintln!("linmin-supervisor: openrad: {e:#}");
+            }
+        });
+        self.inner.lock().unwrap().service = Some(service);
+        // It takes the interface only once it is connected.
+        let deadline = Instant::now() + START_PATIENCE;
+        loop {
+            self.step(generation, Step::Connecting)?;
+            if self.inner.lock().unwrap().service.as_ref().is_none_or(JoinHandle::is_finished) {
+                bail!("the protocol service did not start");
+            }
+            let status = daemon::request(&dir, &Rad::Status).ok();
+            if status.as_ref().is_some_and(|s| s.data["phase"] == "connected") {
+                break;
+            }
+            if Instant::now() > deadline {
+                let why = status.and_then(|s| s.data["error"].as_str().map(String::from));
+                bail!("{}", why.unwrap_or_else(|| "timed out connecting to the Radmin servers".into()));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let reply = daemon::attach_interface(&dir, tap)?;
+        if !reply.ok {
+            bail!("the service refused the interface: {}", reply.message);
+        }
+        self.apply_options();
+        Ok(())
+    }
+
+    fn apply_options(&self) {
+        let (daemon, options) = {
+            let s = self.inner.lock().unwrap();
+            (s.daemon.clone(), s.options.clone())
+        };
+        let Some(daemon) = daemon else { return };
+        let extra = |result: Result<String, Fault>| result.map_or_else(ipc::Extra::Failed, ipc::Extra::Active);
+        let firewall = if options.firewall { extra(daemon.set_firewall(true)) } else {
+            let _ = daemon.set_firewall(false);
+            ipc::Extra::Off
+        };
+        let list = |n: usize, result: Result<(), Fault>| match result {
+            Err(f) => ipc::Extra::Failed(f),
+            Ok(()) if n == 0 => ipc::Extra::Off,
+            Ok(()) => ipc::Extra::Active(n.to_string()),
+        };
+        let blocked = list(options.blocked_ports.len(), daemon.block_ports(&options.blocked_ports));
+        let blocked_peers = list(options.blocked_peers.len(), daemon.block_peers(&options.blocked_peers));
+        let _ = daemon.tune("lan_broadcast", options.lan_broadcast.into());
+        let mut s = self.inner.lock().unwrap();
+        (s.firewall, s.blocked, s.blocked_peers) = (firewall, blocked, blocked_peers);
+    }
+
+    /// Follows the service.
+    pub fn tick(&self) {
+        let generation = {
+            let s = self.inner.lock().unwrap();
+            if s.service.is_none() {
+                return;
+            }
+            s.generation
+        };
+        let Ok(mut data) = command(Rad::Status) else { return };
+        let connected = data["phase"] == "connected";
+        let live = serde_json::from_value::<Option<RadSnapshot>>(data["snapshot"].take()).ok().flatten();
+        let mut s = self.inner.lock().unwrap();
+        if s.generation != generation {
+            return;
+        }
+        if let Some(name) = data["node_name"].as_str() {
+            s.alias = name.into();
+        }
+        let ready = live.as_ref().is_some_and(|l| l.interface_ready);
+        // The service reports an interface error until it takes over ours, so
+        // only one that outlasts the start is a failure.
+        let error = live.as_ref().and_then(|l| l.interface_error.clone());
+        if connected && ready {
+            s.phase = Phase::On;
+        } else if s.phase != Phase::On && s.started.elapsed() > START_PATIENCE {
+            let why = error.or_else(|| data["error"].as_str().map(Into::into));
+            let why = why.unwrap_or_else(|| "timed out connecting to the Radmin servers".into());
+            drop(s);
+            self.close();
+            self.inner.lock().unwrap().phase = Phase::Failed(Fault::new(FaultCode::Timeout, why));
+            return;
+        }
+        s.live = live;
+    }
+
+    pub fn follow_latencies(&self) {
+        let mut latencies = Latencies::default();
+        loop {
+            std::thread::sleep(LATENCY_PERIOD);
+            let peers: Vec<Ipv4Addr> = {
+                let s = self.inner.lock().unwrap();
+                s.live
+                    .iter()
+                    .flat_map(|l| l.peers.values())
+                    .filter(|p| p.status == PeerState::Connected)
+                    .map(|p| p.peer.vip)
+                    .collect()
+            };
+            let _ = latencies.measure(&peers, Duration::from_secs(1));
+            self.inner.lock().unwrap().latencies = latencies.current();
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let s = self.inner.lock().unwrap();
+        let on = s.phase == Phase::On;
+        Snapshot {
+            phase: s.phase.clone(),
+            firewall: s.firewall.clone(),
+            port_mapping: ipc::Extra::Off,
+            blocked: s.blocked.clone(),
+            blocked_peers: s.blocked_peers.clone(),
+            can_undo_reset: false,
+            runtime: Runtime::Ready { version: "native".into() },
+            runtime_outdated: false,
+            reconnecting: false,
+            ip: s.address.filter(|_| on),
+            alias: s.alias.clone(),
+            networks: s.live.as_ref().filter(|_| on).map(|l| networks(l, s.rid, &s.latencies)),
+            seen: vec![],
+            notices: vec![],
+            log: data_path().join("service.log").to_string_lossy().into_owned(),
+        }
+    }
+
+    pub fn handle(self: &Arc<Self>, req: Request) -> Result<Response, Fault> {
+        self.inner.lock().unwrap().last_request = Instant::now();
+        match req {
+            Request::Hello => {
+                return Ok(Response::Hello { version: env!("CARGO_PKG_VERSION").into() });
+            }
+            Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
+            Request::Start(options) => self.start(options),
+            Request::Configure(options) => {
+                self.inner.lock().unwrap().options = options;
+                self.apply_options();
+            }
+            Request::Stop => self.close(),
+            Request::ClearFailure => {
+                let mut s = self.inner.lock().unwrap();
+                if matches!(s.phase, Phase::Failed(_)) {
+                    s.phase = Phase::Off;
+                }
+            }
+            Request::InstallRuntime => {}
+            Request::Shutdown => {
+                let mut s = self.inner.lock().unwrap();
+                if !matches!(s.phase, Phase::Off | Phase::Failed(_)) {
+                    return Err(Fault::new(FaultCode::BadRequest, "the VPN is on"));
+                }
+                s.shutdown = true;
+            }
+            Request::Ping { ip } => {
+                let mut pinger = Pinger::new(ip)
+                    .map_err(|e| Fault::new(FaultCode::Internal, format!("this system does not allow pings: {e}")))?;
+                return Ok(Response::Ping(pinger.ping()));
+            }
+            Request::Chat { .. } => return Ok(Response::Chat(vec![])),
+            Request::PublicNetworks { filter } => {
+                let data = command(Rad::Search { query: filter, cursor: 0 })?;
+                let found = data["networks"].as_array().into_iter().flatten();
+                return Ok(Response::PublicNetworks(
+                    found
+                        .filter_map(|n| {
+                            Some(ipc::PublicNetwork {
+                                name: n["name"].as_str()?.into(),
+                                members: n["reported_count"].as_u64()? as u32,
+                            })
+                        })
+                        .collect(),
+                ));
+            }
+            Request::CreateNetwork { name, password, .. } => {
+                command(Rad::Create { name, password: secret(password)? })?;
+            }
+            Request::JoinNetwork { name, password, public } => {
+                let password = if public || password.is_empty() { None } else { Some(secret(password)?) };
+                command(Rad::Join { name, password })?;
+            }
+            Request::LeaveNetwork { id } => {
+                command(Rad::Leave { network: id.to_string() })?;
+            }
+            Request::DeleteNetwork { id } => {
+                command(Rad::Delete { network: id.to_string() })?;
+            }
+            Request::KickMember { id, node } => member(id, node, MemberActionWire::Kick)?,
+            Request::SetAdmin { id, node, admin } => {
+                let action = if admin { MemberActionWire::GrantAdmin } else { MemberActionWire::RevokeAdmin };
+                member(id, node, action)?;
+            }
+            Request::Rename { alias } => {
+                command(Rad::Rename { node_name: alias })?;
+            }
+            _ => return Err(not_yet()),
+        }
+        Ok(Response::Done)
+    }
+}
+
+fn secret(password: String) -> Result<openrad::network::NetworkPassword, Fault> {
+    openrad::network::NetworkPassword::new(password).map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))
+}
+
+fn member(id: ipc::NetworkId, member: u64, action: MemberActionWire) -> Result<(), Fault> {
+    command(Rad::Member { network: id.to_string(), member, action }).map(|_| ())
+}
+
+/// openrad's roles: 0 waits for approval, 1 member, 2 administrator.
+fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>) -> Vec<ipc::Network> {
+    live.networks
+        .iter()
+        .filter_map(|n| {
+            let roles = live.roles.get(&n.network_id);
+            let role = |rid: u64| roles.and_then(|r| r.get(&rid).copied());
+            let admins: HashSet<u64> = roles.into_iter().flatten().filter(|r| *r.1 == 2).map(|r| *r.0).collect();
+            let admin = admins.contains(&own);
+            let nodes = live
+                .peers
+                .values()
+                .filter(|p| p.peer.rid != own && p.peer.network_ids.contains(&n.network_id))
+                .map(|p| {
+                    let online = p.status != PeerState::Offline;
+                    ipc::Node {
+                        id: p.peer.rid,
+                        alias: p.peer.name.clone(),
+                        ip: Some(p.peer.vip),
+                        online,
+                        rtt_ms: latencies.get(&p.peer.vip).copied().filter(|_| online),
+                        channel: p.transport.map(|t| match t {
+                            openrad::peer::TransportPath::Relay => ipc::Channel::Relay,
+                            _ => ipc::Channel::Direct,
+                        }),
+                        applicant: role(p.peer.rid) == Some(0),
+                        admin: admins.contains(&p.peer.rid),
+                        unread: 0,
+                    }
+                })
+                .collect();
+            Some(ipc::Network {
+                id: n.network_id.parse().ok()?,
+                name: n.name.clone(),
+                allow_without_password: false,
+                block_new_members: false,
+                props_known: false,
+                can_delete: admin,
+                last_admin: admin && admins.len() == 1,
+                admin,
+                disabled: false,
+                chat: false,
+                unread: 0,
+                nodes,
+            })
+        })
+        .collect()
+}

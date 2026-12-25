@@ -7,6 +7,7 @@ repository.workspace = true
 description = "Owns the Wine side of Linmin VPN: runtime, prefix, Radmin service and pipe relay"
 
 [dependencies]
+openrad = { path = "../openrad" }
 anyhow.workspace = true
 libc.workspace = true
 linmin-ipc.workspace = true

@@ -11,6 +11,7 @@ mod health;
 mod host;
 mod legacy;
 mod msg;
+mod native;
 mod net;
 mod pipe;
 mod ports;
