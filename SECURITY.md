@@ -6,16 +6,15 @@ Use [private vulnerability reporting](https://github.com/LinCastr/linmin-vpn/sec
 on GitHub, not a public issue. Leave out your 26.x address, network names and
 passwords. Only the latest release gets fixes.
 
-Problems in Radmin VPN itself belong to Famatech, and problems in the Wine bridge to
-[radmin-vpn-linux](https://github.com/baptisterajaut/radmin-vpn-linux). If unsure,
+Problems in Radmin VPN and its servers belong to Famatech, and problems in the protocol
+implementation to [openrad](https://github.com/gringoestrangeiro/openrad). If unsure,
 report here.
 
 ## What is trusted with what
 
 | Part | Trusted with | Kept from |
 |---|---|---|
-| Radmin's service and Wine | the VPN's traffic, the Wine prefix, the internet | your files, D-Bus, root |
-| `linmin-supervisor` | everything your user can do | root |
+| `linmin-supervisor` (speaks the protocol, reads what peers send) | everything your user can do | root |
 | `linmin-vpnd` | `CAP_NET_ADMIN`, `CAP_NET_RAW`, `/dev/net/tun` | your files, the internet, other devices |
 | Members of your networks | pings and ports 1024–65535 on `radminvpn0` | ports below 1024 (SSH, file sharing, printing), if your system has a firewall; the ports you block |
 
@@ -30,16 +29,14 @@ networks of people you know, or turn the switch off when you do not host.
 programs on this computer also reach every member of your networks. Common services at
 home are left out, but no list has them all. It is off unless you turn it on.
 
-**The sandbox has limits.** It hides your files, but it shares the machine's network
-with Wine, and lets it see the X11 socket. Where the system forbids user namespaces
-there is no sandbox at all, and the app says so.
+**There is no sandbox.** The engine that parses what servers and peers send runs as your user.
 
 **Without a password** means this: a member of `wheel`, `sudo` or `netdev` at an active
 local session may start the VPN without typing one. So may any program that person
 runs. What it gains is `radminvpn0` with an address in 26.0.0.0/8, and firewall
 openings on that interface. It may also open up to eight ports from 1024 up on the
-interface that leads to the internet: the app asks for the ones Radmin listens on, but
-the service cannot tell whose they are.
+interface that leads to the internet: the app does not ask for any, but
+the service cannot tell who does.
 
 ## What leaves your machine
 
@@ -47,9 +44,7 @@ the service cannot tell whose they are.
 |---|---|---|
 | Famatech's servers | while the VPN is on | what Radmin VPN sends on Windows too |
 | Members of your networks | while the VPN is on | VPN traffic; your public address, if connected directly |
-| Your router | while the VPN is on, if port mapping is on | a UPnP request |
-| `github.com` | on start, updates and first setup | version check, downloads |
-| `download.radmin-vpn.com` | first setup | download of the installer |
+| `github.com` | on start and updates | version check, downloads |
 | `stun.cloudflare.com`, `stun.l.google.com` | only when you run the connection check | an empty STUN request |
 
 There is no telemetry. A copy installed by a package manager does not check for updates.
@@ -57,7 +52,7 @@ There is no telemetry. A copy installed by a package manager does not check for 
 A report for bug reports stays on your computer until you send it. It leaves out names
 and addresses, but read it first.
 
-Network passwords go straight to Radmin's service. They are not stored or logged by us.
+Network passwords go to Famatech's servers as Radmin sends them. They are not stored or logged by us.
 
 ## Checking a download
 

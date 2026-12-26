@@ -1,40 +1,22 @@
-//! linmin-supervisor: the only Linmin VPN process that knows about Wine.
+//! linmin-supervisor: the process that speaks the Radmin protocol for Linmin VPN.
 //!
-//! It owns the runtime, the prefix, the Radmin service and the `rvrelay.exe`
-//! pipe bridge, and offers the front end the typed interface in `linmin-ipc`.
-//! It runs as the desktop user, and exits by itself when idle.
+//! It offers the front end the typed interface in `linmin-ipc`, asks
+//! `linmin-vpnd` for what needs root, runs as the desktop user, and exits by
+//! itself when idle.
 
-mod chat;
-mod engine;
-mod extras;
 mod health;
-mod host;
-mod legacy;
-mod msg;
+mod import;
+mod native;
 mod net;
-mod pipe;
 mod ports;
 mod probe;
-mod proto;
-mod reset;
-mod revive;
-mod runtime;
-mod sandbox;
 mod server;
-mod session;
-mod state;
-mod tap;
-mod upnp;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-const USAGE: &str = "\
-usage: linmin-supervisor                             run as the background service
-       linmin-supervisor runtime verify [DIR]        check a runtime against the pins
-       linmin-supervisor runtime build APPIMAGE DIR  build a runtime, for packagers
-       linmin-supervisor runtime pin APPIMAGE DIR    build one of another version, and print its pins";
+const USAGE: &str = "usage: linmin-supervisor    run as the background service";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -48,24 +30,23 @@ fn main() {
 fn run(args: &[&str]) -> Result<()> {
     match args {
         [] => server::run(),
-        // Internal: started by the engine, inside the sandbox.
-        ["host"] => host::main(),
-        // Internal: started by the host.
-        [tap::ARG] => tap::main(),
-        ["runtime", "verify"] => {
-            println!("{}", runtime::locate()?.display());
-            Ok(())
-        }
-        ["runtime", "verify", dir] => runtime::verify_tree(Path::new(dir)),
-        ["runtime", "pin", appimage, dir] => {
-            print!("{}", runtime::pin(Path::new(appimage), Path::new(dir))?);
-            Ok(())
-        }
-        ["runtime", "build", appimage, dir] => runtime::build(Path::new(appimage), Path::new(dir)),
         _ => bail!("{USAGE}"),
     }
 }
 
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(Into::into).unwrap_or_else(|| "/".into())
+}
+
+fn data_home() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home().join(".local/share"))
+}
+
+/// Versions before 1.0 downloaded Wine and Radmin here. The Wine prefix, which
+/// the identity comes from, is somewhere else and stays.
+fn remove_old_runtime() {
+    let _ = std::fs::remove_dir_all(data_home().join("linmin-vpn/runtime"));
 }

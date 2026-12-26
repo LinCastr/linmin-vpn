@@ -6,8 +6,8 @@ msgstr ""
 msgid "Allow"
 msgstr "Разрешить"
 
-msgid "APPEARANCE"
-msgstr "ВНЕШНИЙ ВИД"
+msgid "Appearance"
+msgstr "Внешний вид"
 
 msgid "Asks for the admin password."
 msgstr "Запросит пароль администратора."
@@ -24,12 +24,6 @@ msgstr "Подключение…"
 msgid "Default"
 msgstr "Обычные"
 
-msgid "Download"
-msgstr "Скачать"
-
-msgid "It runs the official Radmin VPN through Wine (radmin-vpn-linux, about 180 MB)."
-msgstr "Официальный Radmin VPN работает через Wine (radmin-vpn-linux, около 180 МБ)."
-
 msgid "Language"
 msgstr "Язык"
 
@@ -45,20 +39,11 @@ msgstr "Меняет только интерфейс VPN."
 msgid "Open"
 msgstr "Открыть"
 
-msgid "This version needs newer Radmin files."
-msgstr "Этой версии нужны более новые файлы Radmin."
-
-msgid "The download is about 180 MB. Your name and networks stay the same."
-msgstr "Скачать нужно около 180 МБ. Ваше имя и сети останутся прежними."
-
-msgid "Radmin VPN for Linux is not installed yet."
-msgstr "Radmin VPN для Linux ещё не установлен."
-
 msgid "Settings"
 msgstr "Настройки"
 
-msgid "STARTUP"
-msgstr "ЗАПУСК"
+msgid "Startup"
+msgstr "Запуск"
 
 msgid "Start with the session"
 msgstr "Запускать при входе в систему"
@@ -78,8 +63,8 @@ msgstr "Включать VPN при запуске"
 msgid "Update"
 msgstr "Обновить"
 
-msgid "NETWORKS"
-msgstr "СЕТИ"
+msgid "Networks"
+msgstr "Сети"
 
 msgid "Leave"
 msgstr "Покинуть"
@@ -137,12 +122,6 @@ msgstr "Вход..."
 
 msgid "No networks yet. Create or join one below."
 msgstr "Сетей пока нет. Создайте свою или войдите в чужую ниже."
-
-msgid "Radmin window"
-msgstr "Окно Radmin"
-
-msgid "Opens the original Wine window."
-msgstr "Открывает исходное окно Wine."
 
 msgid "Network"
 msgstr "Сеть"
@@ -261,20 +240,11 @@ msgstr "Удалить"
 msgid "Change name"
 msgstr "Сменить имя"
 
-msgid "NETWORK"
-msgstr "СЕТЬ"
-
 msgid "Open the firewall for games"
 msgstr "Открыть межсетевой экран для игр"
 
 msgid "Only for the VPN, while it is on."
 msgstr "Только для VPN, пока она включена."
-
-msgid "Open a port on the router"
-msgstr "Открыть порт на роутере"
-
-msgid "Direct connections, less delay (UPnP)."
-msgstr "Прямые подключения, меньше задержка (UPnP)."
 
 msgid "Send LAN searches to the VPN"
 msgstr "Отправлять поиск по LAN в VPN"
@@ -315,17 +285,14 @@ msgstr "Потеряно"
 msgid "Ports closed to friends"
 msgstr "Порты, закрытые для друзей"
 
-msgid "For servers that are not games, such as 8080. Works with any firewall."
-msgstr "Для серверов, не связанных с играми, например 8080. Работает с любым межсетевым экраном."
+msgid "For servers that are not games, such as 8080."
+msgstr "Для серверов, не связанных с играми, например 8080."
 
 msgid "None"
 msgstr "Нет"
 
-msgid "Reset Radmin"
-msgstr "Сбросить Radmin"
-
-msgid "Installs it again, for when it stops working."
-msgstr "Устанавливает заново, если перестал работать."
+msgid "Reset the VPN"
+msgstr "Сбросить VPN"
 
 msgid "Turn the VPN off first."
 msgstr "Сначала выключите VPN."
@@ -333,32 +300,26 @@ msgstr "Сначала выключите VPN."
 msgid "Reset…"
 msgstr "Сбросить…"
 
-msgid "Previous Radmin installation"
-msgstr "Прежняя установка Radmin"
-
-msgid "Kept from before the reset."
-msgstr "Сохранена перед сбросом."
+msgid "Previous data"
+msgstr "Прежние данные"
 
 msgid "Restore…"
 msgstr "Вернуть…"
 
-msgid "Reset Radmin?"
-msgstr "Сбросить Radmin?"
+msgid "Reset the VPN?"
+msgstr "Сбросить VPN?"
 
 msgid "Reset"
 msgstr "Сбросить"
 
-msgid "The next start installs it again and takes a little longer. The current installation is kept, so you can go back."
-msgstr "При следующем включении он установится заново, это займёт чуть больше времени. Текущая установка сохранится, к ней можно вернуться."
-
-msgid "Keep my name and networks"
-msgstr "Сохранить моё имя и сети"
+msgid "The current data is kept, so you can go back."
+msgstr "Текущие данные сохраняются, так что можно вернуться."
 
 msgid "Radmin will see a new computer: another address, and you have to join your networks again."
 msgstr "Radmin увидит новый компьютер: адрес сменится, и в сети придётся войти заново."
 
-msgid "Go back to the previous installation?"
-msgstr "Вернуться к прежней установке?"
+msgid "Go back to the previous data?"
+msgstr "Вернуть прежние данные?"
 
 msgid "Restore"
 msgstr "Вернуть"
@@ -443,15 +404,3 @@ msgstr "через сервер"
 
 msgid "Tell me when a friend comes online"
 msgstr "Сообщать, когда друг появляется в сети"
-
-msgid "While this window is closed."
-msgstr "Пока это окно закрыто."
-
-msgid "Downloading installs Radmin VPN and means you accept Famatech's license agreement."
-msgstr "Загрузка устанавливает Radmin VPN и означает, что вы принимаете лицензионное соглашение Famatech."
-
-msgid "Read the license"
-msgstr "Прочитать лицензию"
-
-msgid "Accept and download"
-msgstr "Принять и скачать"

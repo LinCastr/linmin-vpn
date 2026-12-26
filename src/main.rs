@@ -1,7 +1,7 @@
 //! linmin-vpn: a small native front end for Radmin VPN on Linux.
 //!
 //! This binary is only the interface: a window, a tray icon and a command line.
-//! Wine, the Radmin service and the network belong to `linmin-supervisor`, which
+//! The Radmin protocol and the network belong to `linmin-supervisor`, which
 //! it reaches through the typed requests in `linmin-ipc` and nothing else.
 
 mod backend;
@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use linmin_ipc::{Channel, Extra, Fault, FaultCode, Health, Notice, NetworkId, Phase, Request, Runtime, Snapshot, Step, Verdict};
+use linmin_ipc::{Channel, Extra, Fault, FaultCode, Health, NetworkId, Phase, Request, Snapshot, Step, Verdict};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
@@ -102,7 +102,7 @@ fn load_tray_icon() -> Option<ksni::Icon> {
     let info = reader.next_frame(&mut buf).ok()?;
     // ksni expects ARGB32 in network byte order (A, R, G, B)
     let mut argb = Vec::with_capacity((info.width * info.height * 4) as usize);
-    for chunk in buf[..info.buffer_size()].chunks_exact(4) {
+    for chunk in buf[..info.buffer_size()].as_chunks::<4>().0 {
         argb.push(chunk[3]); // A
         argb.push(chunk[0]); // R
         argb.push(chunk[1]); // G
@@ -266,7 +266,7 @@ fn peer_info(node: &linmin_ipc::Node, blocked: &[Ipv4Addr]) -> PeerInfo {
     } else {
         node.alias.clone()
     };
-    let latency = if node.online && node.rtt_ms.map_or(false, |ms| ms > 0) {
+    let latency = if node.online && node.rtt_ms.is_some_and(|ms| ms > 0) {
         node.rtt_ms.map(|ms| format!("{ms} ms")).unwrap_or_default()
     } else {
         String::new()
@@ -477,7 +477,7 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
         slint::Timer::single_shot(Duration::ZERO, move || weak.unwrap().invoke_ping_peer(ip.into(), "ANA".into()));
     }
     let weak = ui.as_weak();
-    // The pipe client needs a moment to spawn Wine and receive the first state;
+    // The first state takes a moment to arrive;
     // LINMIN_SNAPSHOT_DELAY (ms) lets a test wait for it.
     let delay = std::env::var("LINMIN_SNAPSHOT_DELAY")
         .ok()
@@ -552,15 +552,14 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
         // rebuild by the status timer.
         let after = std::env::var("LINMIN_SNAPSHOT_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
         slint::Timer::single_shot(Duration::from_millis(after), move || {
-            if let Some(ui) = weak.upgrade() {
-                if let Ok(img) = ui.window().take_snapshot() {
+            if let Some(ui) = weak.upgrade()
+                && let Ok(img) = ui.window().take_snapshot() {
                     let file = std::fs::File::create(&out).expect("snapshot file");
                     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), img.width(), img.height());
                     enc.set_color(png::ColorType::Rgba);
                     enc.set_depth(png::BitDepth::Eight);
                     let _ = enc.write_header().and_then(|mut w| w.write_image_data(img.as_bytes()));
                 }
-            }
             let _ = slint::quit_event_loop();
         });
     });
@@ -576,7 +575,6 @@ fn refresh_setup(ui: &AppWindow) {
         setup::ServiceState::Packaged => 3,
     });
     ui.set_open_firewall(cfg.network.firewall);
-    ui.set_port_mapping(cfg.network.port_mapping);
     ui.set_lan_broadcast(cfg.network.lan_broadcast);
     *BLOCKED.lock().unwrap() = cfg.network.blocked_peers;
     ui.set_blocked_ports(port_list(&cfg.network.blocked_ports).into());
@@ -584,30 +582,6 @@ fn refresh_setup(ui: &AppWindow) {
     ui.set_connect_on_login(cfg.connect_on_login);
     ui.set_notify_online(cfg.notify_online);
     ui.set_language(i18n::CHOICES.iter().position(|c| *c == cfg.language).unwrap_or(0) as i32);
-}
-
-/// Shows whether the runtime is there, on its way, or broken.
-fn show_runtime(ui: &AppWindow, runtime: &Runtime, outdated: bool) {
-    ui.set_runtime_ready(matches!(runtime, Runtime::Ready { .. }));
-    ui.set_downloading(matches!(runtime, Runtime::Installing { .. }));
-    // The download may have to remove the old one first; it is still an update.
-    let updating = matches!(runtime, Runtime::Installing { .. }) && ui.get_runtime_outdated();
-    ui.set_runtime_outdated(outdated || updating);
-    match runtime {
-        Runtime::Installing { total: 0, .. } => {
-            ui.set_download_progress(0.0);
-            ui.set_download_text(tr!("Preparing…", "Preparando…", "Preparando…", "Подготовка…").into());
-        }
-        Runtime::Installing { done, total } => {
-            let mb = |b: &u64| *b as f64 / 1_048_576.0;
-            ui.set_download_progress(*done as f32 / *total as f32);
-            ui.set_download_text(
-                tr!("Downloading… {:.0} of {:.0} MB", "Baixando… {:.0} de {:.0} MB", "Descargando… {:.0} de {:.0} MB", "Скачивание… {:.0} из {:.0} МБ", mb(done), mb(total)).into(),
-            );
-        }
-        Runtime::Broken(f) => toast_error(ui, backend::describe(f)),
-        Runtime::Missing | Runtime::Ready { .. } => {}
-    }
 }
 
 fn toast(ui: &AppWindow, text: String) {
@@ -670,7 +644,7 @@ fn start_vpn(ui: &AppWindow) {
                 Err(Failure::Vpn(f)) => {
                     let text = backend::describe(&f);
                     // At login, with only the tray icon, nobody would see the toast.
-                    if f.code == FaultCode::RuntimeMissing && !ui.window().is_visible() {
+                    if f.code == FaultCode::NetworkHelperUnavailable && !ui.window().is_visible() {
                         let text = text.clone();
                         std::thread::spawn(move || notify::send(&text));
                     }
@@ -887,9 +861,9 @@ fn run_command(args: &[String]) -> Option<i32> {
         "tune" => cli_check(true),
         "report" => backend::ready().map_err(|f| f.to_string()).map(|()| print!("{}", report::text(None))),
         "reset-radmin" => match args.get(1).map(String::as_str) {
-            None => cli_reset(&Request::ResetRadmin { keep_identity: true }),
+            None => Err("reset-radmin makes a new identity: confirm with --new-identity".into()),
             Some("--new-identity") => cli_reset(&Request::ResetRadmin { keep_identity: false }),
-            Some(other) => Err(format!("reset-radmin takes --new-identity or nothing, not {other}")),
+            Some(other) => Err(format!("reset-radmin takes --new-identity, not {other}")),
         },
         "undo-reset" => cli_reset(&Request::UndoReset),
         "install-service" | "install-helper" => cli_service(true),
@@ -943,11 +917,6 @@ fn cli_service(install: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn no_sandbox() -> String {
-    let advice = health::no_sandbox_advice();
-    tr!("Wine is running without isolation. {advice}", "O Wine está rodando sem isolamento. {advice}", "Wine funciona sin aislamiento. {advice}", "Wine работает без изоляции. {advice}")
-}
-
 /// Starts the VPN and stays until it is up, so scripts can rely on the result.
 fn cli_reset(request: &Request) -> Result<(), String> {
     backend::ready().and_then(|()| backend::change_radmin(request)).map_err(|f| backend::describe(&f))
@@ -962,9 +931,6 @@ fn cli_up() -> Result<(), String> {
         let snap = backend::fetch().map_err(text)?;
         match snap.phase {
             Phase::On => {
-                if snap.notices.contains(&Notice::NoSandbox) {
-                    eprintln!("{}", no_sandbox());
-                }
                 return Ok(());
             }
             Phase::Failed(f) => return Err(f.to_string()),
@@ -1012,7 +978,7 @@ fn cli_status() -> Result<(), String> {
         "{}",
         serde_json::json!({
             "phase": phase, "detail": detail, "reconnecting": snap.reconnecting, "ip": snap.ip,
-            "firewall": snap.firewall, "port_mapping": snap.port_mapping, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
+            "firewall": snap.firewall, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
         })
     );
     Ok(())
@@ -1023,9 +989,9 @@ fn init_window() -> AppWindow {
     loop {
         // At login the process may start before WAYLAND_DISPLAY/DISPLAY reach
         // its environment. Look for the compositor's socket instead.
-        if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
-            if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
-                if let Ok(entries) = std::fs::read_dir(&runtime) {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none()
+            && let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR")
+                && let Ok(entries) = std::fs::read_dir(&runtime) {
                     for entry in entries.flatten() {
                         let name = entry.file_name();
                         let s = name.to_string_lossy();
@@ -1037,8 +1003,6 @@ fn init_window() -> AppWindow {
                         }
                     }
                 }
-            }
-        }
         match AppWindow::new() {
             Ok(ui) => return ui,
             Err(_e) if start.elapsed() < std::time::Duration::from_secs(6) => {
@@ -1171,14 +1135,6 @@ fn main() {
                 }
                 Some(Phase::Stopping) => {}
                 _ => start_vpn(&ui),
-            }
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        ui.on_open_radmin(move || {
-            if let Err(f) = backend::send(&Request::OpenRadminWindow { display: backend::display() }) {
-                toast_error(&weak.unwrap(), backend::describe(&f));
             }
         });
     }
@@ -1429,9 +1385,9 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
-        ui.on_reset_radmin(move |keep_identity| {
+        ui.on_reset_radmin(move || {
             let done = tr!("Done. Radmin is installed again on the next start.", "Pronto. O Radmin será reinstalado ao ligar.", "Listo. Radmin se instalará de nuevo en el próximo arranque.", "Готово. При следующем включении Radmin установится заново.");
-            change_radmin(&weak.unwrap(), Request::ResetRadmin { keep_identity }, done);
+            change_radmin(&weak.unwrap(), Request::ResetRadmin { keep_identity: false }, done);
         });
     }
     {
@@ -1497,17 +1453,6 @@ fn main() {
                 toast(&ui, tr!("Copied {text}", "{text} copiado", "Copiado: {text}", "Скопировано: {text}"));
             } else {
                 toast_error(&ui, tr!("Install wl-clipboard or xclip to copy", "Instale wl-clipboard ou xclip para copiar", "Instala wl-clipboard o xclip para copiar", "Для копирования установите wl-clipboard или xclip"));
-            }
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        ui.on_open_eula(|| {
-            let _ = Command::new("xdg-open").arg("https://www.radmin-vpn.com/eula/").stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        });
-        ui.on_download(move || {
-            if let Err(f) = backend::send(&Request::InstallRuntime) {
-                toast_error(&weak.unwrap(), backend::describe(&f));
             }
         });
     }
@@ -1593,7 +1538,6 @@ fn main() {
         }
     };
     ui.on_set_open_firewall(set_network(|o, on| o.firewall = on));
-    ui.on_set_port_mapping(set_network(|o, on| o.port_mapping = on));
     ui.on_set_lan_broadcast(set_network(|o, on| o.lan_broadcast = on));
     {
         let weak = ui.as_weak();
@@ -1732,7 +1676,6 @@ fn main() {
     {
         let weak = ui.as_weak();
         let mut last: Option<(Phase, String, bool)> = None;
-        let mut last_runtime: Option<Runtime> = None;
         let mut last_palette = palette_mtime();
         let mut last_alias = String::new();
         let mut last_rows: Vec<NetInfo> = Vec::new();
@@ -1751,7 +1694,7 @@ fn main() {
                 return;
             }
             tick += 1;
-            if tick % 3 == 0 {
+            if tick.is_multiple_of(3) {
                 let m = palette_mtime();
                 if m != last_palette {
                     last_palette = m;
@@ -1760,12 +1703,7 @@ fn main() {
             }
             // Nothing known yet: the supervisor is still starting.
             let Some(snap) = snap else { return };
-            if last_runtime.as_ref() != Some(&snap.runtime) {
-                show_runtime(&ui, &snap.runtime, snap.runtime_outdated);
-                last_runtime = Some(snap.runtime.clone());
-            }
             ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());
-            ui.set_port_mapping_status(backend::describe_extra(&snap.port_mapping).into());
             let wanted = !ui.get_blocked_ports().is_empty();
             let blocked = backend::describe_blocked(&snap.blocked, wanted, snap.phase == Phase::On);
             // The user counts on this one: say it wherever they are.
@@ -1816,7 +1754,6 @@ fn main() {
                 last_rows = rows.clone();
                 networks_model.set_vec(rows);
             }
-            let exposed = snap.notices.contains(&Notice::NoSandbox);
             let ip = snap.ip.map(|ip| ip.to_string()).unwrap_or_default();
             // The app says it in one way, whichever half of the VPN is being redone.
             let phase = if snap.reconnecting { Phase::Starting(Step::Connecting) } else { snap.phase };
@@ -1835,9 +1772,6 @@ fn main() {
                 Phase::Stopping => (3, String::new()),
                 Phase::Failed(f) => (4, backend::describe(f)),
             };
-            if exposed && *phase == Phase::On && !matches!(&last, Some((Phase::On, ..))) {
-                toast_error(&ui, no_sandbox());
-            }
             ui.set_phase(code);
             ui.set_phase_detail(detail.into());
             ui.set_ip(ip.into());

@@ -6,8 +6,8 @@ msgstr ""
 msgid "Allow"
 msgstr "Permitir"
 
-msgid "APPEARANCE"
-msgstr "APARIENCIA"
+msgid "Appearance"
+msgstr "Apariencia"
 
 msgid "Asks for the admin password."
 msgstr "Pide la contraseña de administrador."
@@ -24,12 +24,6 @@ msgstr "Conectando…"
 msgid "Default"
 msgstr "Predeterminado"
 
-msgid "Download"
-msgstr "Descargar"
-
-msgid "It runs the official Radmin VPN through Wine (radmin-vpn-linux, about 180 MB)."
-msgstr "Ejecuta el Radmin VPN oficial con Wine (radmin-vpn-linux, unos 180 MB)."
-
 msgid "Language"
 msgstr "Idioma"
 
@@ -45,20 +39,11 @@ msgstr "Solo cambia la interfaz de la VPN."
 msgid "Open"
 msgstr "Abrir"
 
-msgid "This version needs newer Radmin files."
-msgstr "Esta versión necesita archivos de Radmin más nuevos."
-
-msgid "The download is about 180 MB. Your name and networks stay the same."
-msgstr "La descarga es de unos 180 MB. Tu nombre y tus redes no cambian."
-
-msgid "Radmin VPN for Linux is not installed yet."
-msgstr "Radmin VPN para Linux aún no está instalado."
-
 msgid "Settings"
 msgstr "Ajustes"
 
-msgid "STARTUP"
-msgstr "INICIO"
+msgid "Startup"
+msgstr "Inicio"
 
 msgid "Start with the session"
 msgstr "Iniciar con la sesión"
@@ -78,8 +63,8 @@ msgstr "Encender la VPN al iniciar"
 msgid "Update"
 msgstr "Actualizar"
 
-msgid "NETWORKS"
-msgstr "REDES"
+msgid "Networks"
+msgstr "Redes"
 
 msgid "Leave"
 msgstr "Salir"
@@ -137,12 +122,6 @@ msgstr "Uniéndose..."
 
 msgid "No networks yet. Create or join one below."
 msgstr "Aún no hay redes. Crea una o únete abajo."
-
-msgid "Radmin window"
-msgstr "Ventana de Radmin"
-
-msgid "Opens the original Wine window."
-msgstr "Abre la ventana original de Wine."
 
 msgid "Network"
 msgstr "Red"
@@ -261,20 +240,11 @@ msgstr "Desinstalar"
 msgid "Change name"
 msgstr "Cambiar nombre"
 
-msgid "NETWORK"
-msgstr "RED"
-
 msgid "Open the firewall for games"
 msgstr "Abrir el cortafuegos para juegos"
 
 msgid "Only for the VPN, while it is on."
 msgstr "Solo para la VPN, mientras está encendida."
-
-msgid "Open a port on the router"
-msgstr "Abrir un puerto en el router"
-
-msgid "Direct connections, less delay (UPnP)."
-msgstr "Conexiones directas, menos retraso (UPnP)."
 
 msgid "Send LAN searches to the VPN"
 msgstr "Enviar búsquedas de la LAN a la VPN"
@@ -315,17 +285,14 @@ msgstr "Perdidos"
 msgid "Ports closed to friends"
 msgstr "Puertos cerrados para tus amigos"
 
-msgid "For servers that are not games, such as 8080. Works with any firewall."
-msgstr "Para servidores que no son juegos, como 8080. Funciona con cualquier cortafuegos."
+msgid "For servers that are not games, such as 8080."
+msgstr "Para servidores que no son juegos, como 8080."
 
 msgid "None"
 msgstr "Ninguno"
 
-msgid "Reset Radmin"
-msgstr "Restablecer Radmin"
-
-msgid "Installs it again, for when it stops working."
-msgstr "Lo instala de nuevo, por si deja de funcionar."
+msgid "Reset the VPN"
+msgstr "Restablecer la VPN"
 
 msgid "Turn the VPN off first."
 msgstr "Apaga antes la VPN."
@@ -333,32 +300,26 @@ msgstr "Apaga antes la VPN."
 msgid "Reset…"
 msgstr "Restablecer…"
 
-msgid "Previous Radmin installation"
-msgstr "Instalación anterior de Radmin"
-
-msgid "Kept from before the reset."
-msgstr "Guardada antes de restablecer."
+msgid "Previous data"
+msgstr "Datos anteriores"
 
 msgid "Restore…"
 msgstr "Recuperar…"
 
-msgid "Reset Radmin?"
-msgstr "¿Restablecer Radmin?"
+msgid "Reset the VPN?"
+msgstr "¿Restablecer la VPN?"
 
 msgid "Reset"
 msgstr "Restablecer"
 
-msgid "The next start installs it again and takes a little longer. The current installation is kept, so you can go back."
-msgstr "El próximo arranque lo instala de nuevo y tarda un poco más. La instalación actual se guarda, así que puedes volver a ella."
-
-msgid "Keep my name and networks"
-msgstr "Conservar mi nombre y mis redes"
+msgid "The current data is kept, so you can go back."
+msgstr "Los datos actuales se guardan, así puedes volver."
 
 msgid "Radmin will see a new computer: another address, and you have to join your networks again."
 msgstr "Radmin verá un equipo nuevo: otra dirección, y tendrás que unirte de nuevo a tus redes."
 
-msgid "Go back to the previous installation?"
-msgstr "¿Volver a la instalación anterior?"
+msgid "Go back to the previous data?"
+msgstr "¿Volver a los datos anteriores?"
 
 msgid "Restore"
 msgstr "Recuperar"
@@ -443,15 +404,3 @@ msgstr "vía servidor"
 
 msgid "Tell me when a friend comes online"
 msgstr "Avisar cuando un amigo se conecte"
-
-msgid "While this window is closed."
-msgstr "Mientras esta ventana esté cerrada."
-
-msgid "Downloading installs Radmin VPN and means you accept Famatech's license agreement."
-msgstr "Al descargar se instala Radmin VPN y aceptas el acuerdo de licencia de Famatech."
-
-msgid "Read the license"
-msgstr "Leer la licencia"
-
-msgid "Accept and download"
-msgstr "Aceptar y descargar"

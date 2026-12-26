@@ -3,7 +3,7 @@ members = ["crates/linmin-ipc", "crates/linmin-supervisor", "crates/linmin-vpnd"
 resolver = "3"
 
 [workspace.package]
-version = "0.4.1"
+version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/LinCastr/linmin-vpn"
@@ -24,7 +24,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native Linux front end for Radmin VPN (via radmin-vpn-linux): tray, no terminal, no sudo prompts"
+description = "Native Linux front end for Radmin VPN (native protocol): tray, no terminal, no sudo prompts"
 
 [dependencies]
 anyhow.workspace = true

@@ -1,10 +1,10 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        0.4.1
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
-License:        GPL-3.0-or-later
+License:        GPL-3.0-or-later AND MIT
 URL:            https://github.com/LinCastr/linmin-vpn
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.gz
@@ -12,11 +12,9 @@ ExclusiveArch:  x86_64
 
 BuildRequires:  cargo
 BuildRequires:  gcc
-BuildRequires:  mingw32-gcc
 BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  systemd-rpm-macros
-Requires:       bubblewrap
 Requires:       dbus-common
 Requires:       iproute
 Requires:       polkit
@@ -36,8 +34,7 @@ Recommends:     wl-clipboard
 
 %description
 Create and join Radmin VPN networks to play LAN games with friends on Windows.
-The official service runs under Wine in a sandbox. The Wine runtime (about
-200 MB) is downloaded and verified on first use.
+It speaks the Radmin VPN protocol itself; no Windows program is needed.
 
 %prep
 %autosetup -a 1
@@ -55,6 +52,7 @@ packaging/build.sh --offline
 %install
 packaging/install-tree.sh %{buildroot}
 rm -r %{buildroot}%{_datadir}/licenses
+cp crates/openrad/LICENSE LICENSE.openrad
 
 %post
 # A copy installed from inside the app would shadow this one.
@@ -68,7 +66,7 @@ rm -r %{buildroot}%{_datadir}/licenses
 %systemd_postun linmin-vpnd.service
 
 %files
-%license LICENSE
+%license LICENSE LICENSE.openrad
 %doc README.md SECURITY.md
 %{_bindir}/linmin-vpn
 %{_prefix}/lib/linmin-vpn/
@@ -84,6 +82,11 @@ rm -r %{buildroot}%{_datadir}/licenses
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Fri Dec 25 2026 LinCastr <lincastr@users.noreply.github.com> - 1.0.0-1
+- Speak the Radmin VPN protocol natively: no Wine and no Windows program
+- Keep reconnecting after sleep or a long outage
+- New icon and a flatter interface
+
 * Wed Dec 23 2026 LinCastr <lincastr@users.noreply.github.com> - 0.4.1-1
 - Show the measured delay in the list
 - Work with the legacy iptables and strict reverse path checks

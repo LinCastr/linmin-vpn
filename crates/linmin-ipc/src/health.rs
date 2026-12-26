@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Extra, Fault, FaultCode, Runtime};
+use crate::{Extra, Fault, FaultCode};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Health {
@@ -28,21 +28,17 @@ pub enum Verdict {
 pub enum Finding {
     /// The VPN is off, so there is not much to look at.
     VpnOff,
-    Runtime(Runtime),
     /// `linmin-vpnd` answers, or why it does not.
     NetworkService(Option<Fault>),
-    /// Whether Wine is kept apart from the user's files.
-    Isolation { active: bool },
     Interface { up: bool, mtu: u32 },
     /// This machine's address on the VPN interface.
     Address(Option<Ipv4Addr>),
-    /// Whether the Radmin service under Wine talks to us.
+    /// Whether the network engine talks to us.
     RadminService { answers: bool },
     /// Whether traffic to peers leaves through the VPN, and if not, what
     /// address it leaves from.
     Route { elsewhere: Option<Ipv4Addr> },
     Firewall(Extra),
-    PortMapping(Extra),
     Nat(Nat),
     /// Programs that wait for connections where peers cannot reach them. For
     /// most that is on purpose; for a game it is not.
@@ -122,18 +118,14 @@ impl Finding {
         use Verdict::{Bad, Good, Note, Warning};
         match self {
             Self::VpnOff => Warning,
-            Self::Runtime(Runtime::Ready { .. }) => Good,
-            Self::Runtime(Runtime::Installing { .. }) => Warning,
-            Self::Runtime(_) => Bad,
             Self::NetworkService(fault) => if fault.is_none() { Good } else { Bad },
-            Self::Isolation { active } => if *active { Good } else { Warning },
             Self::Interface { up, .. } => if *up { Good } else { Bad },
             Self::Address(ip) => if ip.is_some() { Good } else { Bad },
             Self::RadminService { answers } => if *answers { Good } else { Bad },
             Self::Route { elsewhere } => if elsewhere.is_none() { Good } else { Bad },
             Self::Firewall(Extra::Failed(_)) => Bad,
-            Self::Firewall(Extra::Active(_)) | Self::PortMapping(Extra::Active(_)) => Good,
-            Self::Firewall(_) | Self::PortMapping(_) => Warning,
+            Self::Firewall(Extra::Active(_)) => Good,
+            Self::Firewall(_) => Warning,
             Self::Nat(Nat::None | Nat::Friendly) => Good,
             Self::Nat(_) => Warning,
             Self::OutOfReach(_) | Self::WithinReach(_) => Note,
@@ -149,7 +141,7 @@ impl Finding {
             Self::Route { elsewhere } => elsewhere.is_some(),
             // Refused once is not refused for good.
             Self::Firewall(Extra::Failed(f)) => f.code == FaultCode::NotAuthorized,
-            Self::Firewall(e) | Self::PortMapping(e) => *e == Extra::Off,
+            Self::Firewall(e) => *e == Extra::Off,
             _ => false,
         }
     }

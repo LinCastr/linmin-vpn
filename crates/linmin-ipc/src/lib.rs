@@ -1,7 +1,7 @@
 //! The one contract between the Linmin VPN front end and its supervisor.
 //!
 //! The front end links this crate and nothing else from the backend, so it has
-//! no way to reach Wine, the prefix, or the Radmin pipe: everything it can ask
+//! no way to reach the network engine or the system: everything it can ask
 //! for is a [`Request`], and everything it can learn is a [`Response`].
 //!
 //! Transport: a Unix stream socket in the user's runtime directory. A client

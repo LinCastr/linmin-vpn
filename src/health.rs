@@ -1,8 +1,8 @@
 //! Words for the health check: one line per finding, and what to do about it.
 
-use linmin_ipc::{Channel, Extra, Fault, FaultCode, Finding, Health, Listener, Nat, PeerHealth, Runtime, Verdict};
+use linmin_ipc::{Channel, Extra, Fault, FaultCode, Finding, Health, Listener, Nat, PeerHealth, Verdict};
 
-use crate::backend::{self, describe};
+use crate::backend::describe;
 use crate::tr;
 
 pub struct Line {
@@ -50,23 +50,6 @@ fn finding(f: &Finding) -> (String, String) {
     let ok = String::new;
     match f {
         Finding::VpnOff => (tr!("The VPN is off", "A VPN está desligada", "La VPN está apagada", "VPN выключена"), ok()),
-        Finding::Runtime(Runtime::Ready { version }) => {
-            (tr!("Radmin files: version {version}", "Arquivos do Radmin: versão {version}", "Archivos de Radmin: versión {version}", "Файлы Radmin: версия {version}"), ok())
-        }
-        Finding::Runtime(Runtime::Installing { .. }) => {
-            (tr!("Radmin files: downloading", "Arquivos do Radmin: baixando", "Archivos de Radmin: descargando", "Файлы Radmin: скачиваются"), ok())
-        }
-        Finding::Runtime(Runtime::Missing) if backend::runtime_outdated() => (
-            tr!("Radmin files: of an earlier version", "Arquivos do Radmin: de uma versão anterior", "Archivos de Radmin: de una versión anterior", "Файлы Radmin: от прежней версии"),
-            tr!("Download the new ones in the main window.", "Baixe os novos na janela principal.", "Descarga los nuevos en la ventana principal.", "Скачайте новые в главном окне."),
-        ),
-        Finding::Runtime(Runtime::Missing) => (
-            tr!("Radmin files: missing", "Arquivos do Radmin: faltando", "Archivos de Radmin: faltan", "Файлы Radmin: отсутствуют"),
-            tr!("Download them in the main window.", "Baixe na janela principal.", "Descárgalos en la ventana principal.", "Скачайте их в главном окне."),
-        ),
-        Finding::Runtime(Runtime::Broken(f)) => {
-            (tr!("Radmin files: damaged", "Arquivos do Radmin: corrompidos", "Archivos de Radmin: dañados", "Файлы Radmin: повреждены"), describe(f))
-        }
         Finding::NetworkService(None) => {
             (tr!("Network service: ready", "Serviço de rede: pronto", "Servicio de red: listo", "Сетевая служба: готова"), ok())
         }
@@ -82,13 +65,6 @@ fn finding(f: &Finding) -> (String, String) {
         Finding::NetworkService(Some(f)) => {
             (tr!("Network service: not available", "Serviço de rede: indisponível", "Servicio de red: no disponible", "Сетевая служба: недоступна"), describe(f))
         }
-        Finding::Isolation { active: true } => {
-            (tr!("Wine: kept apart from your files", "Wine: separado dos seus arquivos", "Wine: separado de tus archivos", "Wine: изолирован от ваших файлов"), ok())
-        }
-        Finding::Isolation { active: false } => (
-            tr!("Wine: can read your files", "Wine: pode ler seus arquivos", "Wine: puede leer tus archivos", "Wine: может читать ваши файлы"),
-            no_sandbox_advice(),
-        ),
         Finding::Interface { up: true, mtu } => {
             (tr!("Interface: up, packets up to {mtu} bytes", "Interface: ativa, pacotes de até {mtu} bytes", "Interfaz: activa, paquetes de hasta {mtu} bytes", "Интерфейс: включён, пакеты до {mtu} байт"), ok())
         }
@@ -144,21 +120,6 @@ fn finding(f: &Finding) -> (String, String) {
                 "Se você hospedar um jogo, amigos podem não conseguir entrar.",
                 "Si creas una partida, puede que tus amigos no puedan entrar.",
                 "Если вы создадите игру, друзья могут не войти."
-            ),
-        ),
-        Finding::PortMapping(Extra::Active(ports)) => {
-            (tr!("Router: port open ({ports})", "Roteador: porta aberta ({ports})", "Router: puerto abierto ({ports})", "Роутер: порт открыт ({ports})"), ok())
-        }
-        Finding::PortMapping(Extra::Failed(f)) => {
-            (tr!("Router: no port open", "Roteador: nenhuma porta aberta", "Router: ningún puerto abierto", "Роутер: открытых портов нет"), describe(f))
-        }
-        Finding::PortMapping(_) => (
-            tr!("Router: no port open", "Roteador: nenhuma porta aberta", "Router: ningún puerto abierto", "Роутер: открытых портов нет"),
-            tr!(
-                "Connections may go through Radmin's servers.",
-                "As conexões podem passar pelos servidores do Radmin.",
-                "Las conexiones pueden pasar por los servidores de Radmin.",
-                "Подключения могут идти через серверы Radmin."
             ),
         ),
         Finding::Nat(nat) => describe_nat(*nat),
@@ -231,10 +192,10 @@ fn describe_nat(nat: Nat) -> (String, String) {
         Nat::Strict => (
             tr!("Internet: strict NAT", "Internet: NAT restrito", "Internet: NAT estricto", "Интернет: строгий NAT"),
             tr!(
-                "Connections often go through Radmin's servers, with more delay. A port open on the router helps.",
-                "As conexões costumam passar pelos servidores do Radmin, com mais atraso. Uma porta aberta no roteador ajuda.",
-                "Las conexiones suelen pasar por los servidores de Radmin, con más retraso. Un puerto abierto en el router ayuda.",
-                "Подключения часто идут через серверы Radmin, с большей задержкой. Поможет открытый порт на роутере."
+                "Connections often go through Radmin's servers, with more delay.",
+                "As conexões costumam passar pelos servidores do Radmin, com mais atraso.",
+                "Las conexiones suelen pasar por los servidores de Radmin, con más retraso.",
+                "Подключения часто идут через серверы Radmin, с большей задержкой."
             ),
         ),
         Nat::Double => (
@@ -303,15 +264,6 @@ fn peer(p: &PeerHealth) -> Line {
         String::new()
     };
     Line { verdict: p.verdict(), title: format!("{name}: {}", facts.join(", ")), advice }
-}
-
-pub fn no_sandbox_advice() -> String {
-    tr!(
-        "Install bubblewrap. If it is installed, the system forbids user namespaces.",
-        "Instale o bubblewrap. Se já estiver instalado, o sistema proíbe user namespaces.",
-        "Instala bubblewrap. Si ya está instalado, el sistema prohíbe los espacios de nombres de usuario.",
-        "Установите bubblewrap. Если он установлен, система запрещает пользовательские пространства имён."
-    )
 }
 
 #[cfg(test)]

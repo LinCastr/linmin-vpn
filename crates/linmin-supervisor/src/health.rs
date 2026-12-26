@@ -1,35 +1,27 @@
 //! The health check: what may keep a game from finding its players.
 
-use std::collections::HashMap;
 use std::net::IpAddr;
 
-use linmin_ipc::{Channel, Extra, Finding, Health, Listener, Node, Notice, PeerHealth, Snapshot};
+use linmin_ipc::{Extra, Finding, Health, Listener, Node, PeerHealth, Snapshot};
 
 use crate::net::{self, Net};
 use crate::ports;
 use crate::probe::{self, Pinger};
-use crate::runtime;
 
 /// Enough for any game, and not so many that it takes minutes.
 const MAX_PEERS: usize = 16;
 
 /// With the VPN off: what turning it on depends on.
-pub fn check_off(snapshot: &Snapshot) -> Health {
+pub fn check_off() -> Health {
     let service = Net::connect().and_then(|n| n.probe()).err();
     Health {
         findings: vec![
             Finding::VpnOff,
-            Finding::Runtime(snapshot.runtime.clone()),
             Finding::NetworkService(service),
-            isolation(snapshot),
             Finding::Nat(probe::nat(probe::STUN_SERVERS, None)),
         ],
         peers: Vec::new(),
     }
-}
-
-fn isolation(snapshot: &Snapshot) -> Finding {
-    Finding::Isolation { active: !snapshot.notices.contains(&Notice::NoSandbox) }
 }
 
 /// What `linmin-vpnd` answers when nothing filters. Then the ports below 1024 are
@@ -48,7 +40,7 @@ pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>, bloc
         let elsewhere = snapshot.ip.and_then(|ours| {
             targets.filter_map(probe::source_towards).find(|&source| source != ours)
         });
-        let programs = ports::programs(&runtime::prefix());
+        let programs = ports::programs(std::process::id());
         // With the firewall closed there is no telling, short of asking root.
         let lowest = match &snapshot.firewall {
             Extra::Active(name) if name == NO_FIREWALL => Some(1),
@@ -76,10 +68,8 @@ pub fn check_on(snapshot: &Snapshot, answers: bool, router: Option<IpAddr>, bloc
                 Finding::Interface { up: net::busy(), mtu },
                 Finding::Address(snapshot.ip),
                 Finding::RadminService { answers },
-                isolation(snapshot),
                 Finding::Route { elsewhere },
                 Finding::Firewall(snapshot.firewall.clone()),
-                Finding::PortMapping(snapshot.port_mapping.clone()),
                 Finding::Nat(nat.join().expect("the NAT probe does not panic")),
             ]
             .into_iter()
@@ -120,48 +110,10 @@ fn check_peer(peer: &Node, mtu: u32) -> Option<PeerHealth> {
     })
 }
 
-/// How each peer, by node id, is connected, from the service's own log:
-///
-/// ```text
-/// Connected to 123/'NAME' via TcpRelay/incoming
-/// Channel to 123/'NAME' is replaced by UDP/outgoing
-/// ```
-pub fn channels(log: &str) -> HashMap<u64, Channel> {
-    let mut found = HashMap::new();
-    for line in log.lines() {
-        // Names are the peers' to choose and may contain any of these words, so
-        // the kind is read from the end and the id from before the name.
-        let Some((before, after)) = line.split_once("/'") else { continue };
-        let Some(id) = before.split_whitespace().next_back().and_then(|id| id.parse().ok()) else { continue };
-        let Some((_, end)) = after.rsplit_once('\'') else { continue };
-        let kind = end.strip_prefix(" via ").or_else(|| end.strip_prefix(" is replaced by "));
-        match kind.and_then(|k| k.split('/').next()) {
-            Some("TcpRelay") => found.insert(id, Channel::Relay),
-            Some("TCP" | "UDP") => found.insert(id, Channel::Direct),
-            _ if end.starts_with(" disconnected") => found.remove(&id),
-            _ => None,
-        };
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use linmin_ipc::Network;
-
-    #[test]
-    fn follows_each_peers_channel() {
-        let log = "2026.01.01 10:00:00.000\tINFO\tConnected to 11/'ANA' via TcpRelay/incoming
-2026.01.01 10:00:01.000\tINFO\tConnected to 12/'BOB' via TcpRelay/outgoing
-2026.01.01 10:00:02.000\tINFO\tChannel to 11/'ANA' is replaced by UDP/incoming
-2026.01.01 10:00:03.000\tINFO\tConnected to 13/'it's via TCP/x' via TcpRelay/incoming
-2026.01.01 10:00:04.000\tINFO\tConnected to 14/'EVE' via TCP/outgoing
-2026.01.01 10:00:05.000\tINFO\t14/'EVE' disconnected. Error: 0x2746
-2026.01.01 10:00:06.000\tINFO\tConnected to server (16)";
-        let expected = [(11, Channel::Direct), (12, Channel::Relay), (13, Channel::Relay)];
-        assert_eq!(channels(log), expected.into_iter().collect());
-    }
 
     #[test]
     fn peers_are_checked_once_and_never_ourselves() {

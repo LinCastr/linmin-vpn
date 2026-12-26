@@ -2,7 +2,7 @@
 //! logs, without what says who anyone is.
 //!
 //! Names, addresses and ids become labels, the same one each time, so that the
-//! story in a log can still be followed. The logs are Radmin's and Wine's and may
+//! story in a log can still be followed. The logs may
 //! say things nobody thought of here, so the file also asks to be read before it
 //! is sent.
 
@@ -75,7 +75,7 @@ impl Labels {
         format!("[{kind} address {}]", self.addresses.entry(ip).or_insert(next))
     }
 
-    /// For any text of ours or Wine's.
+    /// For any text in the logs.
     fn clean(&mut self, text: &str) -> String {
         let mut text = self.numbers(text);
         for (name, label) in &self.known {
@@ -260,9 +260,7 @@ pub fn text(found: Option<Health>) -> String {
                 other => format!("{other:?}").to_lowercase(),
             };
             let _ = writeln!(head, "VPN: {phase}");
-            let _ = writeln!(head, "Radmin files: {:?}", s.runtime);
             let _ = writeln!(head, "Firewall: {}", extra(&s.firewall));
-            let _ = writeln!(head, "Router port: {}", extra(&s.port_mapping));
             let _ = writeln!(head, "Blocked ports: {}", extra(&s.blocked));
             let _ = writeln!(head, "Blocked people: {}", extra(&s.blocked_peers));
             for network in s.networks.iter().flatten() {

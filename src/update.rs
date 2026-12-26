@@ -81,13 +81,11 @@ pub fn latest_release_tag() -> Result<Option<String>> {
         .set("User-Agent", &ua)
         .timeout(std::time::Duration::from_secs(5))
         .call();
-    if let Ok(resp) = resp {
-        if let Ok(releases) = serde_json::from_reader::<_, Vec<ReleaseInfo>>(resp.into_reader()) {
-            if let Some(best) = pick_latest_release(&releases) {
+    if let Ok(resp) = resp
+        && let Ok(releases) = serde_json::from_reader::<_, Vec<ReleaseInfo>>(resp.into_reader())
+            && let Some(best) = pick_latest_release(&releases) {
                 return Ok(Some(best));
             }
-        }
-    }
 
     // Fallback to /releases/latest if the list endpoint was unavailable.
     let latest_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");

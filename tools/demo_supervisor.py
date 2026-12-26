@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for linmin-supervisor with made-up people, for screenshots.
 
-It never starts Wine and never touches the network. Run it with its own runtime
+It never touches the network. Run it with its own runtime
 directory, so that the real supervisor is left alone:
 
     XDG_RUNTIME_DIR=/tmp/demo tools/demo_supervisor.py
@@ -41,14 +41,11 @@ NETWORKS = [
 ]
 SNAPSHOT = {
     "phase": {"state": "on"},
-    "runtime": {"state": "ready", "detail": {"version": "1.1.3"}},
     "ip": "26.10.20.1",
     "alias": "my-desktop",
     "networks": NETWORKS,
     "seen": [],
-    "notices": [],
     "firewall": {"state": "active", "detail": "nftables"},
-    "port_mapping": {"state": "off"},
     "log": "",
 }
 SAID = [

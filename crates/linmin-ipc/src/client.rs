@@ -107,7 +107,7 @@ fn start_unit() -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Whether the unit would look for the Wine prefix where we would. It does not
+/// Whether the unit would look for the data folder where we would. It does not
 /// get our environment, and in another place it would set up a new Radmin identity.
 fn same_data_home() -> bool {
     let manager = Command::new("systemctl").args(["--user", "show-environment"]).stderr(Stdio::null()).output();

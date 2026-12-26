@@ -1,16 +1,13 @@
 [Unit]
-Description=Linmin VPN session (Radmin VPN under Wine)
+Description=Linmin VPN session (Radmin VPN protocol)
 Documentation=https://github.com/LinCastr/linmin-vpn/blob/main/README.md
 
 [Service]
 # Started by the app when needed; exits when the VPN is off and nobody asks.
 ExecStart=/usr/lib/linmin-vpn/linmin-supervisor
-# It asks Wine to close and waits before killing it.
 KillMode=mixed
 TimeoutStopSec=30
 
-# Wine itself runs in a tighter sandbox that the supervisor builds, so this unit
-# must not forbid the namespaces that takes.
 NoNewPrivileges=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes

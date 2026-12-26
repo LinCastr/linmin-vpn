@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::run::{exists, output, run};
 
-/// Fixed by the runtime's components, and never taken from a caller.
+/// The name Radmin VPN gives its adapter, and never taken from a caller.
 pub const DEV: &str = "radminvpn0";
 /// Radmin gives every machine an address in here.
 pub const NETWORK: &str = "26.0.0.0/8";

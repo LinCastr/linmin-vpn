@@ -1,13 +1,8 @@
-//! Who listens where: the ports of the Radmin service, and the programs that
-//! peers cannot reach.
-//!
-//! Wine keeps every socket in `wineserver`, so its descriptors matched against
-//! the kernel's socket tables give Radmin's ports, without asking Radmin.
+//! Who listens where: the programs that peers can and cannot reach.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::path::Path;
 
 use linmin_ipc::Listener;
 
@@ -17,26 +12,7 @@ pub enum Protocol {
     Udp,
 }
 
-impl Protocol {
-    pub fn name(self) -> &'static str {
-        match self {
-            Protocol::Tcp => "tcp",
-            Protocol::Udp => "udp",
-        }
-    }
-}
-
-/// Ports peers could reach Radmin on, sorted.
-pub fn of_radmin(prefix: &Path) -> Vec<(Protocol, u16)> {
-    let inodes = sockets_of_wineserver(prefix);
-    let mut ports = radmins(&table("tcp"), Protocol::Tcp, &inodes);
-    ports.extend(radmins(&table("udp"), Protocol::Udp, &inodes));
-    ports.sort();
-    ports.dedup();
-    ports
-}
-
-/// Where programs wait for connections, apart from Radmin's own.
+/// Where programs wait for connections, apart from the VPN itself.
 pub struct Programs {
     /// Listening on an address that peers cannot use: this machine's own
     /// (`127.0.0.1`) or the one on the local network. Only the user's.
@@ -51,9 +27,9 @@ struct Open {
     reachable: bool,
 }
 
-pub fn programs(prefix: &Path) -> Programs {
-    let (radmins, others): (Vec<i32>, Vec<i32>) = processes().partition(|&pid| serves(pid, prefix));
-    let radmins: HashSet<u64> = radmins.into_iter().flat_map(sockets).collect();
+/// `skip` is the VPN itself: its sockets are no program peers could join.
+pub fn programs(skip: u32) -> Programs {
+    let others = processes().filter(|&pid| pid != skip as i32);
     let mut owners: HashMap<u64, i32> = HashMap::new();
     for pid in others {
         for inode in sockets(pid) {
@@ -69,7 +45,6 @@ pub fn programs(prefix: &Path) -> Programs {
         [("tcp", Protocol::Tcp), ("tcp6", Protocol::Tcp), ("udp", Protocol::Udp), ("udp6", Protocol::Udp)]
             .into_iter()
             .flat_map(|(file, protocol)| parse(&table(file), protocol))
-            .filter(|s| !radmins.contains(&s.inode))
             .map(|s| Open {
                 listener: Listener {
                     program: owners.get(&s.inode).map(|&pid| name(pid)).unwrap_or_default(),
@@ -145,22 +120,6 @@ pub fn processes() -> impl Iterator<Item = i32> {
     fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok())
 }
 
-/// The `wineserver` processes that serve this prefix.
-pub fn wineservers(prefix: &Path) -> Vec<i32> {
-    processes().filter(|&pid| name(pid) == "wineserver" && serves(pid, prefix)).collect()
-}
-
-/// Whether a process runs in this prefix.
-fn serves(pid: i32, prefix: &Path) -> bool {
-    let ours = format!("WINEPREFIX={}", prefix.display());
-    fs::read(format!("/proc/{pid}/environ"))
-        .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == ours.as_bytes()))
-}
-
-fn sockets_of_wineserver(prefix: &Path) -> HashSet<u64> {
-    wineservers(prefix).into_iter().flat_map(sockets).collect()
-}
-
 /// The sockets a process holds, by inode. None if it is another user's.
 fn sockets(pid: i32) -> Vec<u64> {
     let fds = fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten();
@@ -213,33 +172,9 @@ fn parse_address(hex: &str) -> Option<IpAddr> {
     Some(Ipv6Addr::from(octets).to_canonical())
 }
 
-fn radmins(table: &str, protocol: Protocol, inodes: &HashSet<u64>) -> Vec<(Protocol, u16)> {
-    // Not the ones only this machine or the VPN itself can reach.
-    let outside = |ip: IpAddr| matches!(ip, IpAddr::V4(ip) if !ip.is_loopback() && ip.octets()[0] != 26);
-    parse(table, protocol)
-        .into_iter()
-        .filter(|s| outside(s.address) && s.port >= 1024 && inodes.contains(&s.inode))
-        .map(|s| (protocol, s.port))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn keeps_only_our_reachable_listeners() {
-        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
-   0: 00000000:C350 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11 1
-   1: 0100007F:C351 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12 1
-   2: 00000000:C352 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 99 1
-   3: 0A01A8C0:C353 08080808:01BB 01 00000000:00000000 00:00000000 00000000  1000        0 13 1
-   4: 0302011A:C354 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 14 1
-   5: 00000000:0087 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 15 1
-";
-        let inodes = (11..=15).collect();
-        assert_eq!(radmins(table, Protocol::Tcp, &inodes), [(Protocol::Tcp, 50000)]);
-    }
 
     #[test]
     fn reads_both_kinds_of_address() {
@@ -299,51 +234,9 @@ mod tests {
             return;
         };
         let port = socket.local_addr().unwrap().port();
-        let found = |port| programs(Path::new("/nonexistent")).out_of_reach.iter().any(|l| l.port == port);
+        let found = |port| programs(0).out_of_reach.iter().any(|l| l.port == port);
         assert!(found(port));
         drop(socket);
         assert!(!found(port));
-    }
-
-    /// Plays wineserver for the test below.
-    #[test]
-    #[ignore = "started by `finds_the_ports_of_the_prefix`"]
-    fn listener() {
-        let tcp = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
-        let _local = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let udp = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-        println!("ports {} {}", tcp.local_addr().unwrap().port(), udp.local_addr().unwrap().port());
-        let _ = std::io::stdin().read_line(&mut String::new());
-    }
-
-    #[test]
-    fn finds_the_ports_of_the_prefix() {
-        use std::io::{BufRead, BufReader};
-        use std::process::{Command, Stdio};
-        let dir = std::env::temp_dir().join(format!("linmin-ports-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        // The kernel names a process after the path it was started by.
-        let program = dir.join("wineserver");
-        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
-        let mut child = Command::new(&program)
-            .args(["--exact", "ports::tests::listener", "--ignored", "--nocapture"])
-            .env("WINEPREFIX", &dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let line = BufReader::new(child.stdout.take().unwrap())
-            .lines()
-            .map_while(Result::ok)
-            .find_map(|l| l.split_once("ports ").map(|(_, p)| p.to_string()))
-            .unwrap();
-        let numbers: Vec<u16> = line.split(' ').map(|n| n.parse().unwrap()).collect();
-        let found = of_radmin(&dir);
-        let elsewhere = of_radmin(Path::new("/nonexistent"));
-        child.kill().unwrap();
-        child.wait().unwrap();
-        fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(found, [(Protocol::Tcp, numbers[0]), (Protocol::Udp, numbers[1])]);
-        assert_eq!(elsewhere, []);
     }
 }

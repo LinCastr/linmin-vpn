@@ -1,5 +1,5 @@
 //! Drives a real supervisor process over its socket, in a throwaway home. No
-//! Wine, network or privileges needed: this covers the boundary itself.
+//! network or privileges needed: this covers the boundary itself.
 
 use std::io::Write;
 use std::net::Shutdown;
@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{FaultCode, NetworkId, Options, Phase, Request, Response, Runtime, read_message, write_message};
+use linmin_ipc::{FaultCode, NetworkId, Phase, Request, Response, read_message, write_message};
 
 struct Supervisor {
     dir: PathBuf,
@@ -17,14 +17,8 @@ struct Supervisor {
 
 impl Supervisor {
     fn start(name: &str) -> Self {
-        Self::start_in(name, |_| {})
-    }
-
-    /// `prepare` gets the home before the supervisor starts.
-    fn start_in(name: &str, prepare: impl FnOnce(&std::path::Path)) -> Self {
         let dir = std::env::temp_dir().join(format!("linmin-ipc-{name}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("run")).unwrap();
-        prepare(&dir);
         let mut me = Self { child: Self::command(&dir).spawn().unwrap(), dir };
         me.wait(|me| UnixStream::connect(me.socket()).is_ok());
         me
@@ -82,24 +76,11 @@ fn fault(r: Response) -> FaultCode {
 }
 
 #[test]
-fn a_fresh_supervisor_reports_off_and_a_missing_runtime() {
+fn a_fresh_supervisor_reports_off() {
     let s = Supervisor::start("fresh");
     let Response::Snapshot(snap) = s.call(&Request::Snapshot) else { panic!() };
     assert_eq!(snap.phase, Phase::Off);
-    assert_eq!((snap.runtime, snap.runtime_outdated), (Runtime::Missing, false));
     assert_eq!(snap.networks, None);
-    assert_eq!(fault(s.call(&Request::Start(Options::default()))), FaultCode::RuntimeMissing);
-}
-
-#[test]
-fn the_runtime_of_an_earlier_version_is_told_apart_and_kept() {
-    let old = |dir: &std::path::Path| dir.join(".local/share/linmin-vpn/runtime/0.0.1");
-    let s = Supervisor::start_in("outdated", |dir| std::fs::create_dir_all(old(dir)).unwrap());
-    let Response::Snapshot(snap) = s.call(&Request::Snapshot) else { panic!() };
-    assert_eq!((snap.runtime, snap.runtime_outdated), (Runtime::Missing, true));
-    assert_eq!(fault(s.call(&Request::Start(Options::default()))), FaultCode::RuntimeMissing);
-    // It goes only once the new one is there.
-    assert!(old(&s.dir).is_dir());
 }
 
 #[test]
