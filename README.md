@@ -45,7 +45,7 @@ It is a clean desktop application in Rust:
 ## Prerequisites
 
 - **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). The 1.0 build
-  was checked to install and start on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and Arch
+  was checked to install and start on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and Arch.
 - **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses.
 - **A graphical Polkit agent**, which most desktops have. On Hyprland, Sway and similar, start one yourself, such as `polkit-kde-authentication-agent-1`.
 - **Tray:** any StatusNotifierItem host (KDE, Waybar, Quickshell, most others). None is required: on a desktop without one, such as stock GNOME, closing the window leaves the VPN on, a notification says so, and opening the app again brings it back.
