@@ -1,0 +1,406 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+
+msgid "Allow"
+msgstr "Erlauben"
+
+msgid "Appearance"
+msgstr "Darstellung"
+
+msgid "Asks for the admin password."
+msgstr "Fragt nach dem Administratorpasswort."
+
+msgid "Back"
+msgstr "Zurück"
+
+msgid "Colors"
+msgstr "Farben"
+
+msgid "Connecting…"
+msgstr "Verbindung wird hergestellt…"
+
+msgid "Default"
+msgstr "Standard"
+
+msgid "Language"
+msgstr "Sprache"
+
+msgid "Session log"
+msgstr "Sitzungsprotokoll"
+
+msgid "No wallust palette found"
+msgstr "Keine wallust-Palette gefunden"
+
+msgid "Only changes the VPN interface."
+msgstr "Ändert nur die VPN-Schnittstelle."
+
+msgid "Open"
+msgstr "Öffnen"
+
+msgid "Settings"
+msgstr "Einstellungen"
+
+msgid "Startup"
+msgstr "Start"
+
+msgid "Start with the session"
+msgstr "Mit der Sitzung starten"
+
+msgid "Stays in the tray, window closed."
+msgstr "Bleibt im Infobereich, Fenster geschlossen."
+
+msgid "System"
+msgstr "System"
+
+msgid "Turning off…"
+msgstr "Wird ausgeschaltet…"
+
+msgid "Turn the VPN on at startup"
+msgstr "VPN beim Start einschalten"
+
+msgid "Update"
+msgstr "Aktualisieren"
+
+msgid "Networks"
+msgstr "Netzwerke"
+
+msgid "Leave"
+msgstr "Verlassen"
+
+msgid "Rename"
+msgstr "Umbenennen"
+
+msgid "Your name on the network"
+msgstr "Dein Name im Netzwerk"
+
+msgid "Turn the VPN on to see your networks."
+msgstr "Schalte das VPN ein, um deine Netzwerke zu sehen."
+
+msgid "Leave “{}”?"
+msgstr "„{}“ verlassen?"
+
+msgid "You will need the password to rejoin this network."
+msgstr "Um diesem Netzwerk wieder beizutreten, brauchst du das Passwort."
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Create network"
+msgstr "Netzwerk erstellen"
+
+msgid "Join network"
+msgstr "Netzwerk beitreten"
+
+msgid "Network name"
+msgstr "Netzwerkname"
+
+msgid "Password"
+msgstr "Passwort"
+
+msgid "Confirm password"
+msgstr "Passwort bestätigen"
+
+msgid "At least 6 characters"
+msgstr "Mindestens 6 Zeichen"
+
+msgid "Passwords do not match"
+msgstr "Die Passwörter stimmen nicht überein"
+
+msgid "Create"
+msgstr "Erstellen"
+
+msgid "Creating..."
+msgstr "Wird erstellt..."
+
+msgid "Join"
+msgstr "Beitreten"
+
+msgid "Joining..."
+msgstr "Beitritt läuft..."
+
+msgid "No networks yet. Create or join one below."
+msgstr "Noch keine Netzwerke. Erstelle unten eins oder tritt einem bei."
+
+msgid "Network"
+msgstr "Netzwerk"
+
+msgid "Your machine"
+msgstr "Dein Rechner"
+
+msgid "Online"
+msgstr "Online"
+
+msgid "Offline"
+msgstr "Offline"
+
+msgid "Change name…"
+msgstr "Namen ändern…"
+
+msgid "Exit"
+msgstr "Beenden"
+
+msgid "Create network…"
+msgstr "Netzwerk erstellen…"
+
+msgid "Join network…"
+msgstr "Netzwerk beitreten…"
+
+msgid "Copy IP address"
+msgstr "IP-Adresse kopieren"
+
+msgid "Copy name"
+msgstr "Namen kopieren"
+
+msgid "Ping"
+msgstr "Ping"
+
+msgid "Copy network name"
+msgstr "Netzwerknamen kopieren"
+
+msgid "Leave network"
+msgstr "Netzwerk verlassen"
+
+msgid "Delete network"
+msgstr "Netzwerk löschen"
+
+msgid "Delete “{}”?"
+msgstr "„{}“ löschen?"
+
+msgid "The network will be permanently deleted for all members."
+msgstr "Das Netzwerk wird für alle Mitglieder endgültig gelöscht."
+
+msgid "Delete"
+msgstr "Löschen"
+
+msgid "Network properties…"
+msgstr "Netzwerkeigenschaften…"
+
+msgid "Network properties"
+msgstr "Netzwerkeigenschaften"
+
+msgid "Allow join requests without password"
+msgstr "Anfragen ohne Passwort erlauben"
+
+msgid "Password (optional)"
+msgstr "Passwort (optional)"
+
+msgid "Optional (at least 6 characters)"
+msgstr "Optional (mindestens 6 Zeichen)"
+
+msgid "Password (blank asks the owner to approve)"
+msgstr "Passwort (leer: Besitzer muss zustimmen)"
+
+msgid "Password (if required)"
+msgstr "Passwort (falls nötig)"
+
+msgid "Block new members"
+msgstr "Neue Mitglieder blockieren"
+
+msgid "Change password"
+msgstr "Passwort ändern"
+
+msgid "New password"
+msgstr "Neues Passwort"
+
+msgid "Confirm new password"
+msgstr "Neues Passwort bestätigen"
+
+msgid "Save"
+msgstr "Speichern"
+
+msgid "pending"
+msgstr "ausstehend"
+
+msgid "Approve joining"
+msgstr "Beitritt genehmigen"
+
+msgid "Update Available"
+msgstr "Update verfügbar"
+
+msgid "Update Now"
+msgstr "Jetzt aktualisieren"
+
+msgid "Updating…"
+msgstr "Wird aktualisiert…"
+
+msgid "A new version ({}) is available! Your current version is {}."
+msgstr "Eine neue Version ({}) ist verfügbar! Deine aktuelle Version ist {}."
+
+msgid "The app restarts by itself, and the VPN stays as it is."
+msgstr "Die App startet von selbst neu, und das VPN bleibt, wie es ist."
+
+msgid "Downloading update…"
+msgstr "Update wird heruntergeladen…"
+
+msgid "Uninstall"
+msgstr "Deinstallieren"
+
+msgid "Change name"
+msgstr "Namen ändern"
+
+msgid "Open the firewall for games"
+msgstr "Firewall für Spiele öffnen"
+
+msgid "Only for the VPN, while it is on."
+msgstr "Nur für das VPN, solange es eingeschaltet ist."
+
+msgid "Send LAN searches to the VPN"
+msgstr "LAN-Suchen an das VPN senden"
+
+msgid "For games that do not find each other."
+msgstr "Für Spiele, die sich gegenseitig nicht finden."
+
+msgid "Network service"
+msgstr "Netzwerkdienst"
+
+msgid "Installed by the system."
+msgstr "Vom System installiert."
+
+msgid "Check connection"
+msgstr "Verbindung prüfen"
+
+msgid "Checking…"
+msgstr "Wird geprüft…"
+
+msgid "Check again"
+msgstr "Erneut prüfen"
+
+msgid "Fix"
+msgstr "Beheben"
+
+msgid "Save report"
+msgstr "Bericht speichern"
+
+msgid "40 s ago"
+msgstr "vor 40 s"
+
+msgid "now"
+msgstr "jetzt"
+
+msgid "Lost"
+msgstr "Verloren"
+
+msgid "Ports closed to friends"
+msgstr "Für Freunde geschlossene Ports"
+
+msgid "For servers that are not games, such as 8080."
+msgstr "Für Server, die keine Spiele sind, etwa 8080."
+
+msgid "None"
+msgstr "Keine"
+
+msgid "Reset the VPN"
+msgstr "VPN zurücksetzen"
+
+msgid "Turn the VPN off first."
+msgstr "Schalte zuerst das VPN aus."
+
+msgid "Reset…"
+msgstr "Zurücksetzen…"
+
+msgid "Previous data"
+msgstr "Vorherige Daten"
+
+msgid "Restore…"
+msgstr "Wiederherstellen…"
+
+msgid "Reset the VPN?"
+msgstr "VPN zurücksetzen?"
+
+msgid "Reset"
+msgstr "Zurücksetzen"
+
+msgid "The current data is kept, so you can go back."
+msgstr "Die aktuellen Daten bleiben erhalten, du kannst also zurückkehren."
+
+msgid "Radmin will see a new computer: another address, and you have to join your networks again."
+msgstr "Radmin sieht einen neuen Computer: eine andere Adresse, und du musst deinen Netzwerken erneut beitreten."
+
+msgid "Go back to the previous data?"
+msgstr "Zu den vorherigen Daten zurückkehren?"
+
+msgid "Restore"
+msgstr "Wiederherstellen"
+
+msgid "The current one is deleted. If it has another identity, the networks you joined with it are lost."
+msgstr "Die aktuellen Daten werden gelöscht. Haben sie eine andere Identität, gehen die damit beigetretenen Netzwerke verloren."
+
+msgid "Chat"
+msgstr "Chat"
+
+msgid "Public networks"
+msgstr "Öffentliche Netzwerke"
+
+msgid "Public networks…"
+msgstr "Öffentliche Netzwerke…"
+
+msgid "disabled"
+msgstr "deaktiviert"
+
+msgid "admin"
+msgstr "Admin"
+
+msgid "Message"
+msgstr "Nachricht"
+
+msgid "Send"
+msgstr "Senden"
+
+msgid "Part of the name"
+msgstr "Teil des Namens"
+
+msgid "Search"
+msgstr "Suchen"
+
+msgid "Remove as administrator"
+msgstr "Adminrechte entziehen"
+
+msgid "Make administrator"
+msgstr "Zum Administrator machen"
+
+msgid "Remove from network…"
+msgstr "Aus Netzwerk entfernen…"
+
+msgid "Enable network"
+msgstr "Netzwerk aktivieren"
+
+msgid "Disable network"
+msgstr "Netzwerk deaktivieren"
+
+msgid "Join “{}”?"
+msgstr "„{}“ beitreten?"
+
+msgid "Anyone can be in a public network, and they reach the programs open on this computer. Settings can close ports to them."
+msgstr "In einem öffentlichen Netzwerk kann jeder sein und die offenen Programme auf diesem Computer erreichen. In den Einstellungen lassen sich Ports dafür schließen."
+
+msgid "Remove “{}”?"
+msgstr "„{}“ entfernen?"
+
+msgid "Remove"
+msgstr "Entfernen"
+
+msgid "They leave “{}”, and can come back with the password."
+msgstr "Die Person verlässt „{}“ und kann mit dem Passwort zurückkommen."
+
+msgid "Block"
+msgstr "Blockieren"
+
+msgid "Unblock"
+msgstr "Blockierung aufheben"
+
+msgid "Unblock all"
+msgstr "Alle freigeben"
+
+msgid "Blocked people"
+msgstr "Blockierte Personen"
+
+msgid "blocked"
+msgstr "blockiert"
+
+msgid "relay"
+msgstr "über Server"
+
+msgid "Tell me when a friend comes online"
+msgstr "Benachrichtigen, wenn ein Freund online kommt"

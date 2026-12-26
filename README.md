@@ -38,7 +38,7 @@ It is a clean desktop application in Rust:
 - **Stays connected:** after sleep, a change of network or a dropped connection, it connects again by itself.
 - **Tells you who is there:** a notification when a friend comes online or asks to join while the window is closed, and a mark on friends reached through Radmin's servers instead of directly.
 - **Block a person:** nothing they send reaches your machine, in any network.
-- **English, Brazilian Portuguese, Spanish and Russian**, and it works with the keyboard alone and with screen readers.
+- **English, Brazilian Portuguese, Spanish, Russian, French and German**, and it works with the keyboard alone and with screen readers.
 
 [SECURITY.md](SECURITY.md) says what each may do and what leaves your machine.
 

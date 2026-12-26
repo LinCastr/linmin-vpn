@@ -176,12 +176,33 @@ fn settle(seconds: u64, done: impl Fn(&Phase) -> bool) -> Result<Phase, Fault> {
 /// what a supervisor or service from before an update says.
 pub fn describe_blocked(state: &Extra, wanted: bool, on: bool) -> String {
     match state {
-        Extra::Active(ports) => tr!("Closed: {ports}", "Fechadas: {ports}", "Cerrados: {ports}", "Закрыты: {ports}"),
+        Extra::Active(ports) => tr!(
+            "Closed: {ports}",
+            "Fechadas: {ports}",
+            "Cerrados: {ports}",
+            "Закрыты: {ports}",
+            "Fermés : {ports}",
+            "Geschlossen: {ports}"
+        ),
         Extra::Failed(f) => {
             let why = &f.message;
-            tr!("NOT closed: {why}", "NÃO fechadas: {why}", "NO cerrados: {why}", "НЕ закрыты: {why}")
+            tr!(
+                "NOT closed: {why}",
+                "NÃO fechadas: {why}",
+                "NO cerrados: {why}",
+                "НЕ закрыты: {why}",
+                "NON fermés : {why}",
+                "NICHT geschlossen: {why}"
+            )
         }
-        Extra::Off if wanted && on => tr!("Not closed yet. Turn the VPN off and on.", "Ainda não fechadas. Desligue e ligue a VPN.", "Aún no están cerrados. Apaga y enciende la VPN.", "Ещё не закрыты. Выключите и снова включите VPN."),
+        Extra::Off if wanted && on => tr!(
+            "Not closed yet. Turn the VPN off and on.",
+            "Ainda não fechadas. Desligue e ligue a VPN.",
+            "Aún no están cerrados. Apaga y enciende la VPN.",
+            "Ещё не закрыты. Выключите и снова включите VPN.",
+            "Pas encore fermés. Désactivez puis réactivez le VPN.",
+            "Noch nicht geschlossen. Schalte das VPN aus und wieder ein."
+        ),
         _ => String::new(),
     }
 }
@@ -192,45 +213,90 @@ pub fn describe(f: &Fault) -> String {
     match f.code {
         FaultCode::Service(code) => service_error(code),
         FaultCode::Timeout => {
-            tr!("Timed out waiting for the service", "Tempo esgotado aguardando o serviço", "El servicio tardó demasiado en responder", "Служба не ответила вовремя")
+            tr!(
+                "Timed out waiting for the service",
+                "Tempo esgotado aguardando o serviço",
+                "El servicio tardó demasiado en responder",
+                "Служба не ответила вовремя",
+                "Le service n'a pas répondu à temps",
+                "Der Dienst hat nicht rechtzeitig geantwortet"
+            )
         }
-        FaultCode::NotConnected => tr!("Not connected", "Sem conexão", "Sin conexión", "Нет подключения"),
+        FaultCode::NotConnected => tr!(
+            "Not connected",
+            "Sem conexão",
+            "Sin conexión",
+            "Нет подключения",
+            "Non connecté",
+            "Nicht verbunden"
+        ),
         FaultCode::ProtocolMismatch => tr!(
             "The background service is from another version: turn the VPN off and restart the app",
             "O serviço em segundo plano é de outra versão: desligue a VPN e reinicie o aplicativo",
             "El servicio en segundo plano es de otra versión: apaga la VPN y reinicia la aplicación",
-            "Фоновая служба другой версии: выключите VPN и перезапустите приложение"
+            "Фоновая служба другой версии: выключите VPN и перезапустите приложение",
+            "Le service en arrière-plan est d'une autre version : désactivez le VPN et redémarrez l'application",
+            "Der Hintergrunddienst gehört zu einer anderen Version: Schalte das VPN aus und starte die App neu"
         ),
         FaultCode::SupervisorUnavailable => tr!(
             "The background service did not start: {m}",
             "O serviço em segundo plano não iniciou: {m}",
             "El servicio en segundo plano no arrancó: {m}",
-            "Фоновая служба не запустилась: {m}"
+            "Фоновая служба не запустилась: {m}",
+            "Le service en arrière-plan n'a pas démarré : {m}",
+            "Der Hintergrunddienst ist nicht gestartet: {m}"
         ),
         FaultCode::NetworkHelperUnavailable => tr!(
             "The network helper is not available: {m}",
             "O serviço de rede não está disponível: {m}",
             "El servicio de red no está disponible: {m}",
-            "Сетевая служба недоступна: {m}"
+            "Сетевая служба недоступна: {m}",
+            "Le service réseau n'est pas disponible : {m}",
+            "Der Netzwerkdienst ist nicht verfügbar: {m}"
         ),
-        FaultCode::NotAuthorized => tr!("Not authorized", "Não autorizado", "Sin autorización", "Нет разрешения"),
+        FaultCode::NotAuthorized => tr!(
+            "Not authorized",
+            "Não autorizado",
+            "Sin autorización",
+            "Нет разрешения",
+            "Non autorisé",
+            "Nicht berechtigt"
+        ),
         FaultCode::NetworkFailed => tr!(
             "Could not configure the VPN interface: {m}",
             "Não foi possível configurar a interface da VPN: {m}",
             "No se pudo configurar la interfaz de la VPN: {m}",
-            "Не удалось настроить интерфейс VPN: {m}"
+            "Не удалось настроить интерфейс VPN: {m}",
+            "Impossible de configurer l'interface du VPN : {m}",
+            "Die VPN-Schnittstelle konnte nicht eingerichtet werden: {m}"
         ),
         FaultCode::InterfaceBusy => tr!(
             "Another Radmin VPN session is using the interface; close it first",
             "Outra sessão do Radmin VPN está usando a interface; feche-a primeiro",
             "Otra sesión de Radmin VPN usa la interfaz; ciérrala primero",
-            "Интерфейс занят другим сеансом Radmin VPN, сначала закройте его"
+            "Интерфейс занят другим сеансом Radmin VPN, сначала закройте его",
+            "Une autre session Radmin VPN utilise l'interface ; fermez-la d'abord",
+            "Eine andere Radmin-VPN-Sitzung verwendet die Schnittstelle; schließe sie zuerst"
         ),
         FaultCode::FirewallFailed => {
-            tr!("Could not open the firewall: {m}", "Não foi possível abrir o firewall: {m}", "No se pudo abrir el cortafuegos: {m}", "Не удалось открыть межсетевой экран: {m}")
+            tr!(
+                "Could not open the firewall: {m}",
+                "Não foi possível abrir o firewall: {m}",
+                "No se pudo abrir el cortafuegos: {m}",
+                "Не удалось открыть межсетевой экран: {m}",
+                "Impossible d'ouvrir le pare-feu : {m}",
+                "Die Firewall konnte nicht geöffnet werden: {m}"
+            )
         }
         FaultCode::ServiceExited => {
-            tr!("The Radmin service stopped: {m}", "O serviço do Radmin parou: {m}", "El servicio de Radmin se detuvo: {m}", "Служба Radmin остановилась: {m}")
+            tr!(
+                "The Radmin service stopped: {m}",
+                "O serviço do Radmin parou: {m}",
+                "El servicio de Radmin se detuvo: {m}",
+                "Служба Radmin остановилась: {m}",
+                "Le service Radmin s'est arrêté : {m}",
+                "Der Radmin-Dienst wurde beendet: {m}"
+            )
         }
         FaultCode::BadRequest | FaultCode::Internal => m.clone(),
     }
@@ -240,8 +306,15 @@ pub fn describe(f: &Fault) -> String {
 pub fn describe_extra(e: &Extra) -> String {
     match e {
         Extra::Off => String::new(),
-        Extra::Working => tr!("Working…", "Trabalhando…", "Trabajando…", "Выполняется…"),
-        Extra::Active(what) => tr!("Open: {what}", "Aberto: {what}", "Abiertos: {what}", "Открыты: {what}"),
+        Extra::Working => tr!("Working…", "Trabalhando…", "Trabajando…", "Выполняется…", "En cours…", "Wird ausgeführt…"),
+        Extra::Active(what) => tr!(
+            "Open: {what}",
+            "Aberto: {what}",
+            "Abiertos: {what}",
+            "Открыты: {what}",
+            "Ouverts : {what}",
+            "Offen: {what}"
+        ),
         Extra::Failed(f) => describe(f),
     }
 }
@@ -250,11 +323,32 @@ pub fn describe_extra(e: &Extra) -> String {
 pub fn describe_step(step: Step) -> String {
     match step {
         Step::CreatingInterface => {
-            tr!("Creating the network interface…", "Criando a interface de rede…", "Creando la interfaz de red…", "Создание сетевого интерфейса…")
+            tr!(
+                "Creating the network interface…",
+                "Criando a interface de rede…",
+                "Creando la interfaz de red…",
+                "Создание сетевого интерфейса…",
+                "Création de l'interface réseau…",
+                "Netzwerkschnittstelle wird erstellt…"
+            )
         }
-        Step::StartingService => tr!("Starting the Radmin service…", "Iniciando o serviço do Radmin…", "Iniciando el servicio de Radmin…", "Запуск службы Radmin…"),
+        Step::StartingService => tr!(
+            "Starting the Radmin service…",
+            "Iniciando o serviço do Radmin…",
+            "Iniciando el servicio de Radmin…",
+            "Запуск службы Radmin…",
+            "Démarrage du service Radmin…",
+            "Radmin-Dienst wird gestartet…"
+        ),
         Step::Connecting => {
-            tr!("Connecting to the Radmin servers…", "Conectando aos servidores do Radmin…", "Conectando con los servidores de Radmin…", "Подключение к серверам Radmin…")
+            tr!(
+                "Connecting to the Radmin servers…",
+                "Conectando aos servidores do Radmin…",
+                "Conectando con los servidores de Radmin…",
+                "Подключение к серверам Radmin…",
+                "Connexion aux serveurs Radmin…",
+                "Verbindung zu den Radmin-Servern wird hergestellt…"
+            )
         }
     }
 }
@@ -262,83 +356,121 @@ pub fn describe_step(step: Step) -> String {
 /// Wording for the Radmin service's own error codes (`0310`).
 fn service_error(code: u32) -> String {
     match code {
-        1001 => tr!("ID banned", "ID banido", "ID bloqueado", "ID заблокирован"),
+        1001 => tr!("ID banned", "ID banido", "ID bloqueado", "ID заблокирован", "ID banni", "ID gesperrt"),
         1002 => tr!(
             "Invalid network name or password",
             "Nome de rede ou senha inválidos",
             "Nombre de red o contraseña incorrectos",
-            "Неверное имя сети или пароль"
+            "Неверное имя сети или пароль",
+            "Nom de réseau ou mot de passe incorrect",
+            "Netzwerkname oder Passwort ungültig"
         ),
         1004 => tr!(
             "Cannot connect to Radmin server",
             "Não foi possível conectar ao servidor do Radmin",
             "No se puede conectar con el servidor de Radmin",
-            "Не удаётся подключиться к серверу Radmin"
+            "Не удаётся подключиться к серверу Radmin",
+            "Impossible de se connecter au serveur Radmin",
+            "Keine Verbindung zum Radmin-Server möglich"
         ),
-        1007 => tr!("Canceled", "Cancelado", "Cancelado", "Отменено"),
-        1008 => tr!("Timed out", "Tempo esgotado", "Tiempo agotado", "Время ожидания истекло"),
+        1007 => tr!("Canceled", "Cancelado", "Cancelado", "Отменено", "Annulé", "Abgebrochen"),
+        1008 => tr!("Timed out", "Tempo esgotado", "Tiempo agotado", "Время ожидания истекло", "Délai dépassé", "Zeitüberschreitung"),
         1009 => tr!(
             "This network name has already been taken",
             "Este nome de rede já está em uso",
             "Ese nombre de red ya está en uso",
-            "Это имя сети уже занято"
+            "Это имя сети уже занято",
+            "Ce nom de réseau est déjà pris",
+            "Dieser Netzwerkname ist bereits vergeben"
         ),
         1012 => tr!(
             "You cannot join this network without a password",
             "Não é possível entrar nesta rede sem senha",
             "No puedes unirte a esta red sin contraseña",
-            "В эту сеть нельзя войти без пароля"
+            "В эту сеть нельзя войти без пароля",
+            "Impossible de rejoindre ce réseau sans mot de passe",
+            "Diesem Netzwerk kannst du nicht ohne Passwort beitreten"
         ),
-        1013 => tr!("Connection prohibited", "Conexão proibida", "Conexión prohibida", "Подключение запрещено"),
+        1013 => tr!(
+            "Connection prohibited",
+            "Conexão proibida",
+            "Conexión prohibida",
+            "Подключение запрещено",
+            "Connexion interdite",
+            "Verbindung nicht erlaubt"
+        ),
         1014 => tr!(
             "Service connection lost",
             "Conexão com o serviço perdida",
             "Se perdió la conexión con el servicio",
-            "Связь со службой потеряна"
+            "Связь со службой потеряна",
+            "Connexion au service perdue",
+            "Verbindung zum Dienst verloren"
         ),
         1015 => tr!(
             "Password is too short",
             "A senha é muito curta",
             "La contraseña es demasiado corta",
-            "Пароль слишком короткий"
+            "Пароль слишком короткий",
+            "Le mot de passe est trop court",
+            "Das Passwort ist zu kurz"
         ),
-        1016 => tr!("Access denied", "Acesso negado", "Acceso denegado", "Доступ запрещён"),
+        1016 => tr!("Access denied", "Acesso negado", "Acceso denegado", "Доступ запрещён", "Accès refusé", "Zugriff verweigert"),
         1017 => tr!(
             "Invalid network name",
             "Nome de rede inválido",
             "Nombre de red no válido",
-            "Недопустимое имя сети"
+            "Недопустимое имя сети",
+            "Nom de réseau non valide",
+            "Ungültiger Netzwerkname"
         ),
         1019 => tr!(
             "Last administrator cannot leave the network",
             "O último administrador não pode sair da rede",
             "El último administrador no puede salir de la red",
-            "Последний администратор не может покинуть сеть"
+            "Последний администратор не может покинуть сеть",
+            "Le dernier administrateur ne peut pas quitter le réseau",
+            "Der letzte Administrator kann das Netzwerk nicht verlassen"
         ),
         1020 => tr!(
             "Network is closed to new members",
             "A rede está fechada para novos membros",
             "La red no admite nuevos miembros",
-            "Сеть закрыта для новых участников"
+            "Сеть закрыта для новых участников",
+            "Le réseau est fermé aux nouveaux membres",
+            "Das Netzwerk nimmt keine neuen Mitglieder auf"
         ),
         1021 => tr!(
             "Network name collision",
             "Conflito no nome da rede",
             "El nombre de la red está repetido",
-            "Совпадение имён сетей"
+            "Совпадение имён сетей",
+            "Conflit de nom de réseau",
+            "Konflikt beim Netzwerknamen"
         ),
         1024 => tr!(
             "Virtual network limit has been reached",
             "Limite de redes virtuais atingido",
             "Se alcanzó el límite de redes virtuales",
-            "Достигнут предел числа виртуальных сетей"
+            "Достигнут предел числа виртуальных сетей",
+            "Limite de réseaux virtuels atteinte",
+            "Höchstzahl virtueller Netzwerke erreicht"
         ),
         1035 => tr!(
             "You are sending messages too fast",
             "Você está enviando mensagens rápido demais",
             "Envías mensajes demasiado rápido",
-            "Вы отправляете сообщения слишком часто"
+            "Вы отправляете сообщения слишком часто",
+            "Vous envoyez des messages trop vite",
+            "Du sendest Nachrichten zu schnell"
         ),
-        _ => tr!("Service returned error {code}", "O serviço retornou o erro {code}", "El servicio devolvió el error {code}", "Служба вернула ошибку {code}"),
+        _ => tr!(
+            "Service returned error {code}",
+            "O serviço retornou o erro {code}",
+            "El servicio devolvió el error {code}",
+            "Служба вернула ошибку {code}",
+            "Le service a renvoyé l'erreur {code}",
+            "Der Dienst meldete den Fehler {code}"
+        ),
     }
 }
