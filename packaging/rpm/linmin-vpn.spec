@@ -1,7 +1,7 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later AND MIT
@@ -82,6 +82,10 @@ cp crates/openrad/LICENSE LICENSE.openrad
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Sat Dec 26 2026 LinCastr <lincastr@users.noreply.github.com> - 1.0.1-1
+- French and German
+- Pick the language from a menu in the settings
+
 * Fri Dec 25 2026 LinCastr <lincastr@users.noreply.github.com> - 1.0.0-1
 - Speak the Radmin VPN protocol natively: no Wine and no Windows program
 - Keep reconnecting after sleep or a long outage

@@ -26,20 +26,55 @@ impl Item {
     pub fn text(&self) -> String {
         match self {
             Item::Online(names) => match &names[..] {
-                [name] => tr!("{name} is online", "{name} está online", "{name} está en línea", "{name} в сети"),
-                [first, second] => tr!("{first} and {second} are online", "{first} e {second} estão online", "{first} y {second} están en línea", "{first} и {second} в сети"),
+                [name] => tr!(
+                    "{name} is online",
+                    "{name} está online",
+                    "{name} está en línea",
+                    "{name} в сети",
+                    "{name} est en ligne",
+                    "{name} ist online"
+                ),
+                [first, second] => tr!(
+                    "{first} and {second} are online",
+                    "{first} e {second} estão online",
+                    "{first} y {second} están en línea",
+                    "{first} и {second} в сети",
+                    "{first} et {second} sont en ligne",
+                    "{first} und {second} sind online"
+                ),
                 [first, rest @ ..] => {
                     let n = rest.len();
-                    tr!("{first} and {n} others are online", "{first} e mais {n} estão online", "{first} y {n} más están en línea", "{first} и ещё {n} в сети")
+                    tr!(
+                        "{first} and {n} others are online",
+                        "{first} e mais {n} estão online",
+                        "{first} y {n} más están en línea",
+                        "{first} и ещё {n} в сети",
+                        "{first} et {n} autres sont en ligne",
+                        "{first} und {n} weitere sind online"
+                    )
                 }
                 [] => String::new(),
             },
             Item::AsksToJoin(name, network) => {
-                tr!("{name} asks to join {network}", "{name} pede para entrar em {network}", "{name} pide unirse a {network}", "{name} просит принять в {network}")
+                tr!(
+                    "{name} asks to join {network}",
+                    "{name} pede para entrar em {network}",
+                    "{name} pide unirse a {network}",
+                    "{name} просит принять в {network}",
+                    "{name} demande à rejoindre {network}",
+                    "{name} möchte {network} beitreten"
+                )
             }
             Item::Stopped(fault) => {
                 let why = backend::describe(fault);
-                tr!("The VPN stopped. {why}", "A VPN parou. {why}", "La VPN se detuvo. {why}", "VPN остановилась. {why}")
+                tr!(
+                    "The VPN stopped. {why}",
+                    "A VPN parou. {why}",
+                    "La VPN se detuvo. {why}",
+                    "VPN остановилась. {why}",
+                    "Le VPN s'est arrêté. {why}",
+                    "Das VPN wurde beendet. {why}"
+                )
             }
         }
     }

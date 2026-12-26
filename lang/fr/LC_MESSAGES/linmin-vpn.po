@@ -1,0 +1,406 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+
+msgid "Allow"
+msgstr "Autoriser"
+
+msgid "Appearance"
+msgstr "Apparence"
+
+msgid "Asks for the admin password."
+msgstr "Demande le mot de passe administrateur."
+
+msgid "Back"
+msgstr "Retour"
+
+msgid "Colors"
+msgstr "Couleurs"
+
+msgid "Connecting…"
+msgstr "Connexion…"
+
+msgid "Default"
+msgstr "Par défaut"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Session log"
+msgstr "Journal de session"
+
+msgid "No wallust palette found"
+msgstr "Aucune palette wallust trouvée"
+
+msgid "Only changes the VPN interface."
+msgstr "Ne modifie que l'interface du VPN."
+
+msgid "Open"
+msgstr "Ouvrir"
+
+msgid "Settings"
+msgstr "Paramètres"
+
+msgid "Startup"
+msgstr "Démarrage"
+
+msgid "Start with the session"
+msgstr "Lancer avec la session"
+
+msgid "Stays in the tray, window closed."
+msgstr "Reste dans le systray, fenêtre fermée."
+
+msgid "System"
+msgstr "Système"
+
+msgid "Turning off…"
+msgstr "Désactivation…"
+
+msgid "Turn the VPN on at startup"
+msgstr "Activer le VPN au démarrage"
+
+msgid "Update"
+msgstr "Mettre à jour"
+
+msgid "Networks"
+msgstr "Réseaux"
+
+msgid "Leave"
+msgstr "Quitter"
+
+msgid "Rename"
+msgstr "Renommer"
+
+msgid "Your name on the network"
+msgstr "Votre nom sur le réseau"
+
+msgid "Turn the VPN on to see your networks."
+msgstr "Activez le VPN pour voir vos réseaux."
+
+msgid "Leave “{}”?"
+msgstr "Quitter « {} » ?"
+
+msgid "You will need the password to rejoin this network."
+msgstr "Il vous faudra le mot de passe pour rejoindre à nouveau ce réseau."
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Create network"
+msgstr "Créer un réseau"
+
+msgid "Join network"
+msgstr "Rejoindre un réseau"
+
+msgid "Network name"
+msgstr "Nom du réseau"
+
+msgid "Password"
+msgstr "Mot de passe"
+
+msgid "Confirm password"
+msgstr "Confirmer le mot de passe"
+
+msgid "At least 6 characters"
+msgstr "Au moins 6 caractères"
+
+msgid "Passwords do not match"
+msgstr "Les mots de passe ne correspondent pas"
+
+msgid "Create"
+msgstr "Créer"
+
+msgid "Creating..."
+msgstr "Création..."
+
+msgid "Join"
+msgstr "Rejoindre"
+
+msgid "Joining..."
+msgstr "Connexion au réseau..."
+
+msgid "No networks yet. Create or join one below."
+msgstr "Aucun réseau pour l'instant. Créez-en ou rejoignez-en un ci-dessous."
+
+msgid "Network"
+msgstr "Réseau"
+
+msgid "Your machine"
+msgstr "Votre machine"
+
+msgid "Online"
+msgstr "En ligne"
+
+msgid "Offline"
+msgstr "Hors ligne"
+
+msgid "Change name…"
+msgstr "Changer de nom…"
+
+msgid "Exit"
+msgstr "Quitter"
+
+msgid "Create network…"
+msgstr "Créer un réseau…"
+
+msgid "Join network…"
+msgstr "Rejoindre un réseau…"
+
+msgid "Copy IP address"
+msgstr "Copier l'adresse IP"
+
+msgid "Copy name"
+msgstr "Copier le nom"
+
+msgid "Ping"
+msgstr "Ping"
+
+msgid "Copy network name"
+msgstr "Copier le nom du réseau"
+
+msgid "Leave network"
+msgstr "Quitter le réseau"
+
+msgid "Delete network"
+msgstr "Supprimer le réseau"
+
+msgid "Delete “{}”?"
+msgstr "Supprimer « {} » ?"
+
+msgid "The network will be permanently deleted for all members."
+msgstr "Le réseau sera définitivement supprimé pour tous les membres."
+
+msgid "Delete"
+msgstr "Supprimer"
+
+msgid "Network properties…"
+msgstr "Propriétés du réseau…"
+
+msgid "Network properties"
+msgstr "Propriétés du réseau"
+
+msgid "Allow join requests without password"
+msgstr "Demandes sans mot de passe"
+
+msgid "Password (optional)"
+msgstr "Mot de passe (facultatif)"
+
+msgid "Optional (at least 6 characters)"
+msgstr "Facultatif (au moins 6 caractères)"
+
+msgid "Password (blank asks the owner to approve)"
+msgstr "Mot de passe (vide : accord du propriétaire)"
+
+msgid "Password (if required)"
+msgstr "Mot de passe (si nécessaire)"
+
+msgid "Block new members"
+msgstr "Bloquer les nouveaux membres"
+
+msgid "Change password"
+msgstr "Changer le mot de passe"
+
+msgid "New password"
+msgstr "Nouveau mot de passe"
+
+msgid "Confirm new password"
+msgstr "Confirmer le nouveau mot de passe"
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "pending"
+msgstr "en attente"
+
+msgid "Approve joining"
+msgstr "Approuver l'adhésion"
+
+msgid "Update Available"
+msgstr "Mise à jour disponible"
+
+msgid "Update Now"
+msgstr "Mettre à jour"
+
+msgid "Updating…"
+msgstr "Mise à jour…"
+
+msgid "A new version ({}) is available! Your current version is {}."
+msgstr "Une nouvelle version ({}) est disponible ! Votre version actuelle est la {}."
+
+msgid "The app restarts by itself, and the VPN stays as it is."
+msgstr "L'application redémarre toute seule et le VPN reste tel quel."
+
+msgid "Downloading update…"
+msgstr "Téléchargement de la mise à jour…"
+
+msgid "Uninstall"
+msgstr "Désinstaller"
+
+msgid "Change name"
+msgstr "Changer de nom"
+
+msgid "Open the firewall for games"
+msgstr "Ouvrir le pare-feu pour les jeux"
+
+msgid "Only for the VPN, while it is on."
+msgstr "Seulement pour le VPN, tant qu'il est activé."
+
+msgid "Send LAN searches to the VPN"
+msgstr "Envoyer les recherches LAN au VPN"
+
+msgid "For games that do not find each other."
+msgstr "Pour les jeux qui ne se trouvent pas."
+
+msgid "Network service"
+msgstr "Service réseau"
+
+msgid "Installed by the system."
+msgstr "Installé par le système."
+
+msgid "Check connection"
+msgstr "Vérifier la connexion"
+
+msgid "Checking…"
+msgstr "Vérification…"
+
+msgid "Check again"
+msgstr "Vérifier à nouveau"
+
+msgid "Fix"
+msgstr "Corriger"
+
+msgid "Save report"
+msgstr "Enregistrer le rapport"
+
+msgid "40 s ago"
+msgstr "il y a 40 s"
+
+msgid "now"
+msgstr "maintenant"
+
+msgid "Lost"
+msgstr "Perdus"
+
+msgid "Ports closed to friends"
+msgstr "Ports fermés aux amis"
+
+msgid "For servers that are not games, such as 8080."
+msgstr "Pour les serveurs hors jeux, comme 8080."
+
+msgid "None"
+msgstr "Aucun"
+
+msgid "Reset the VPN"
+msgstr "Réinitialiser le VPN"
+
+msgid "Turn the VPN off first."
+msgstr "Désactivez d'abord le VPN."
+
+msgid "Reset…"
+msgstr "Réinitialiser…"
+
+msgid "Previous data"
+msgstr "Données précédentes"
+
+msgid "Restore…"
+msgstr "Restaurer…"
+
+msgid "Reset the VPN?"
+msgstr "Réinitialiser le VPN ?"
+
+msgid "Reset"
+msgstr "Réinitialiser"
+
+msgid "The current data is kept, so you can go back."
+msgstr "Les données actuelles sont conservées : vous pourrez revenir en arrière."
+
+msgid "Radmin will see a new computer: another address, and you have to join your networks again."
+msgstr "Radmin verra un nouvel ordinateur : une autre adresse, et il faudra rejoindre à nouveau vos réseaux."
+
+msgid "Go back to the previous data?"
+msgstr "Revenir aux données précédentes ?"
+
+msgid "Restore"
+msgstr "Restaurer"
+
+msgid "The current one is deleted. If it has another identity, the networks you joined with it are lost."
+msgstr "Les données actuelles sont supprimées. Si elles ont une autre identité, les réseaux rejoints avec elle sont perdus."
+
+msgid "Chat"
+msgstr "Discussion"
+
+msgid "Public networks"
+msgstr "Réseaux publics"
+
+msgid "Public networks…"
+msgstr "Réseaux publics…"
+
+msgid "disabled"
+msgstr "désactivé"
+
+msgid "admin"
+msgstr "admin"
+
+msgid "Message"
+msgstr "Message"
+
+msgid "Send"
+msgstr "Envoyer"
+
+msgid "Part of the name"
+msgstr "Partie du nom"
+
+msgid "Search"
+msgstr "Rechercher"
+
+msgid "Remove as administrator"
+msgstr "Retirer les droits admin"
+
+msgid "Make administrator"
+msgstr "Nommer administrateur"
+
+msgid "Remove from network…"
+msgstr "Retirer du réseau…"
+
+msgid "Enable network"
+msgstr "Activer le réseau"
+
+msgid "Disable network"
+msgstr "Désactiver le réseau"
+
+msgid "Join “{}”?"
+msgstr "Rejoindre « {} » ?"
+
+msgid "Anyone can be in a public network, and they reach the programs open on this computer. Settings can close ports to them."
+msgstr "N'importe qui peut se trouver dans un réseau public et atteindre les programmes ouverts sur cet ordinateur. Les paramètres permettent de leur fermer des ports."
+
+msgid "Remove “{}”?"
+msgstr "Retirer « {} » ?"
+
+msgid "Remove"
+msgstr "Retirer"
+
+msgid "They leave “{}”, and can come back with the password."
+msgstr "Cette personne quitte « {} » et peut revenir avec le mot de passe."
+
+msgid "Block"
+msgstr "Bloquer"
+
+msgid "Unblock"
+msgstr "Débloquer"
+
+msgid "Unblock all"
+msgstr "Tout débloquer"
+
+msgid "Blocked people"
+msgstr "Personnes bloquées"
+
+msgid "blocked"
+msgstr "bloqué"
+
+msgid "relay"
+msgstr "via serveur"
+
+msgid "Tell me when a friend comes online"
+msgstr "M'avertir quand un ami se connecte"

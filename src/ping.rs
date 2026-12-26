@@ -33,7 +33,7 @@ impl History {
     pub fn now(&self) -> String {
         match self.0.back() {
             Some(Some(ms)) => milliseconds(*ms),
-            Some(None) if !self.silent() => tr!("lost", "perdido", "perdido", "потерян"),
+            Some(None) if !self.silent() => tr!("lost", "perdido", "perdido", "потерян", "perdu", "verloren"),
             _ => "—".into(),
         }
     }
@@ -50,7 +50,9 @@ impl History {
             "Average {average} · varies by {jitter} · {loss}% lost",
             "Média {average} · varia {jitter} · {loss}% de perda",
             "Promedio {average} · varía {jitter} · {loss}% perdido",
-            "Среднее {average} · разброс {jitter} · потеряно {loss}%"
+            "Среднее {average} · разброс {jitter} · потеряно {loss}%",
+            "Moyenne {average} · varie de {jitter} · {loss} % perdus",
+            "Mittel {average} · schwankt um {jitter} · {loss} % verloren"
         )
     }
 

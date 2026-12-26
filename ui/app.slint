@@ -331,9 +331,6 @@ component Switch inherits Rectangle {
 
 component Segmented inherits Rectangle {
     in property <[string]> options;
-    /// Said by screen readers in place of abbreviations.
-    in property <[string]> names: root.options;
-    in property <bool> narrow: false;
     in property <int> current;
     callback picked(int);
     height: 28px;
@@ -347,7 +344,7 @@ component Segmented inherits Rectangle {
             background: i == root.current ? Theme.raised : seg-ta.has-hover ? Theme.hover : transparent;
             animate background { duration: 100ms; easing: ease-out; }
             accessible-role: radio-button;
-            accessible-label: root.names[i];
+            accessible-label: opt;
             accessible-checkable: true;
             accessible-checked: i == root.current;
             accessible-action-default => { root.picked(i); }
@@ -362,8 +359,52 @@ component Segmented inherits Rectangle {
             seg-ta := Press {
                 clicked => { root.picked(i); }
             }
-            min-width: max(root.narrow ? 30px : 56px, opt-label.preferred-width + 14px);
+            min-width: max(56px, opt-label.preferred-width + 14px);
         }
+    }
+}
+
+// Shows the choice made; a click opens the menu to make another.
+component Dropdown inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <bool> open;
+    callback clicked;
+    width: 130px;
+    height: 28px;
+    border-radius: 6px;
+    background: root.open || dd-ta.has-hover ? Theme.raised : Theme.surface;
+    animate background { duration: 100ms; easing: ease-out; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            accessible-role: none;
+            horizontal-stretch: 1;
+            text: root.value;
+            font-size: 12px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 8px;
+                height: 5px;
+                viewbox-width: 8;
+                viewbox-height: 5;
+                commands: "M 1 1 L 4 4 L 7 1";
+                stroke: Theme.dim;
+                stroke-width: 1.5px;
+            }
+        }
+    }
+    dd-ta := Tap {
+        name: root.name + ", " + root.value;
+        border-radius: 6px;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -438,9 +479,11 @@ component Menu inherits Rectangle {
 component MenuItem inherits Rectangle {
     in property <string> text;
     in property <bool> danger: false;
+    in property <bool> current: false;
     callback clicked;
     accessible-role: button;
     accessible-label: root.text;
+    accessible-item-selected: root.current;
     accessible-action-default => { root.clicked(); }
     height: 28px;
     border-radius: 4px;
@@ -455,6 +498,18 @@ component MenuItem inherits Rectangle {
             font-size: 12px;
             color: root.danger ? Theme.error : Theme.text;
             vertical-alignment: center;
+        }
+        if root.current: VerticalLayout {
+            alignment: center;
+            Path {
+                width: 10px;
+                height: 8px;
+                viewbox-width: 10;
+                viewbox-height: 8;
+                commands: "M 1 4 L 4 7 L 9 1";
+                stroke: Theme.text;
+                stroke-width: 1.5px;
+            }
         }
     }
     ta := Press {
@@ -588,6 +643,10 @@ export component AppWindow inherits Window {
     in property <string> toast;
     in property <bool> toast-error;
     // A closing menu or dialog stays until it has faded.
+    // In the order of CHOICES in src/i18n.rs.
+    property <[string]> language-names: [@tr("System"), "English", "Português", "Español", "Русский", "Français", "Deutsch"];
+    property <float> fade-menu-language: root.show-menu-language ? 1 : 0;
+    animate fade-menu-language { duration: root.show-menu-language ? 180ms : 110ms; easing: ease-out; }
     property <float> fade-menu-system: root.show-menu-system ? 1 : 0;
     animate fade-menu-system { duration: root.show-menu-system ? 180ms : 110ms; easing: ease-out; }
     property <float> fade-menu-network: root.show-menu-network ? 1 : 0;
@@ -622,6 +681,7 @@ export component AppWindow inherits Window {
     animate fade-update-dialog { duration: root.show-update-dialog ? 180ms : 110ms; easing: ease-out; }
 
     // Menus superiores
+    in-out property <bool> show-menu-language: false;
     in-out property <bool> show-menu-system: false;
     in-out property <bool> show-menu-network: false;
 
@@ -879,6 +939,7 @@ export component AppWindow inherits Window {
 
     // Fecha todos os menus abertos
     function close-menus() {
+        root.show-menu-language = false;
         root.show-menu-system = false;
         root.show-menu-network = false;
         root.show-context-peer = false;
@@ -1652,12 +1713,16 @@ export component AppWindow inherits Window {
                 }
                 Row {
                     title: @tr("Language");
-                    Segmented {
-                        options: [@tr("System"), "EN", "PT", "ES", "RU"];
-                        names: [@tr("System"), "English", "Português", "Español", "Русский"];
-                        narrow: true;
-                        current: root.language;
-                        picked(i) => { root.set-language(i); }
+                    Dropdown {
+                        name: @tr("Language");
+                        value: root.language-names[root.language];
+                        open: root.show-menu-language;
+                        clicked => {
+                            root.close-menus();
+                            root.context-x = self.absolute-position.x;
+                            root.context-y = self.absolute-position.y + self.height + 4px;
+                            root.show-menu-language = true;
+                        }
                     }
                 }
                 Divider { }
@@ -1824,13 +1889,30 @@ export component AppWindow inherits Window {
     }
 
     // Backdrop global para fechar menus ao clicar fora
-    if root.show-menu-system || root.show-menu-network || root.show-context-peer || root.show-context-net || root.show-context-empty: Rectangle {
+    if root.show-menu-language || root.show-menu-system || root.show-menu-network || root.show-context-peer || root.show-context-net || root.show-context-empty: Rectangle {
         background: transparent;
         TouchArea {
             clicked => { root.close-menus(); }
             pointer-event(pe) => {
                 if pe.button == PointerEventButton.right && pe.kind == PointerEventKind.down {
                     root.close-menus();
+                }
+            }
+        }
+
+        // Settings: language
+        if root.show-menu-language || root.fade-menu-language > 0: Menu {
+            opacity: root.fade-menu-language;
+            dismissed => { root.close-menus(); }
+            x: max(4px, min(root.context-x, root.width - self.width - 4px));
+            y: max(4px, min(root.context-y, root.height - self.height - 4px));
+            width: 130px;
+            for name[i] in root.language-names: MenuItem {
+                text: name;
+                current: i == root.language;
+                clicked => {
+                    root.close-menus();
+                    root.set-language(i);
                 }
             }
         }

@@ -166,7 +166,14 @@ impl ksni::Tray for Tray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: if active { tr!("Turn off", "Desligar", "Apagar", "Выключить") } else { tr!("Turn on", "Ligar", "Encender", "Включить") },
+                label: if active { tr!("Turn off", "Desligar", "Apagar", "Выключить", "Désactiver", "Ausschalten") } else { tr!(
+                    "Turn on",
+                    "Ligar",
+                    "Encender",
+                    "Включить",
+                    "Activer",
+                    "Einschalten"
+                ) },
                 enabled: self.phase != Phase::Stopping,
                 activate: Box::new(|t: &mut Self| t.on_ui(|ui| ui.invoke_toggle_vpn())),
                 ..Default::default()
@@ -177,7 +184,14 @@ impl ksni::Tray for Tray {
             let ip = self.ip.clone();
             items.push(
                 StandardItem {
-                    label: tr!("Copy address", "Copiar endereço", "Copiar dirección", "Копировать адрес"),
+                    label: tr!(
+                        "Copy address",
+                        "Copiar endereço",
+                        "Copiar dirección",
+                        "Копировать адрес",
+                        "Copier l'adresse",
+                        "Adresse kopieren"
+                    ),
                     activate: Box::new(move |_: &mut Self| {
                         copy_text(&ip);
                     }),
@@ -188,7 +202,7 @@ impl ksni::Tray for Tray {
         }
         items.extend([
             StandardItem {
-                label: tr!("Open window", "Abrir janela", "Abrir ventana", "Открыть окно"),
+                label: tr!("Open window", "Abrir janela", "Abrir ventana", "Открыть окно", "Ouvrir la fenêtre", "Fenster öffnen"),
                 activate: Box::new(|t: &mut Self| {
                     t.on_ui(|ui| {
                         let _ = ui.window().show();
@@ -199,7 +213,7 @@ impl ksni::Tray for Tray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: tr!("Quit", "Sair", "Salir", "Выйти"),
+                label: tr!("Quit", "Sair", "Salir", "Выйти", "Quitter", "Beenden"),
                 activate: Box::new(|_: &mut Self| {
                     quit_and_disconnect();
                 }),
@@ -213,11 +227,32 @@ impl ksni::Tray for Tray {
 
 fn phase_text(p: &Phase, ip: &str) -> String {
     match p {
-        Phase::Off => tr!("Off", "Desligada", "Apagada", "Выключена"),
-        Phase::Starting(_) => tr!("Connecting…", "Conectando…", "Conectando…", "Подключение…"),
-        Phase::On => tr!("Connected — {ip}", "Conectada — {ip}", "Conectada — {ip}", "Подключено — {ip}"),
-        Phase::Stopping => tr!("Turning off…", "Desligando…", "Apagando…", "Выключение…"),
-        Phase::Failed(_) => tr!("Stopped unexpectedly", "Parou sozinha", "Se detuvo de forma inesperada", "Неожиданно остановилась"),
+        Phase::Off => tr!("Off", "Desligada", "Apagada", "Выключена", "Désactivé", "Ausgeschaltet"),
+        Phase::Starting(_) => tr!(
+            "Connecting…",
+            "Conectando…",
+            "Conectando…",
+            "Подключение…",
+            "Connexion…",
+            "Verbindung wird hergestellt…"
+        ),
+        Phase::On => tr!(
+            "Connected — {ip}",
+            "Conectada — {ip}",
+            "Conectada — {ip}",
+            "Подключено — {ip}",
+            "Connecté — {ip}",
+            "Verbunden — {ip}"
+        ),
+        Phase::Stopping => tr!("Turning off…", "Desligando…", "Apagando…", "Выключение…", "Désactivation…", "Wird ausgeschaltet…"),
+        Phase::Failed(_) => tr!(
+            "Stopped unexpectedly",
+            "Parou sozinha",
+            "Se detuvo de forma inesperada",
+            "Неожиданно остановилась",
+            "Arrêt inattendu",
+            "Unerwartet beendet"
+        ),
     }
 }
 
@@ -253,7 +288,9 @@ fn leave_without_tray() {
             "The VPN is still on. Open Linmin VPN again to see it or turn it off.",
             "A VPN continua ligada. Abra o Linmin VPN de novo para ver ou desligar.",
             "La VPN sigue encendida. Abre Linmin VPN de nuevo para verla o apagarla.",
-            "VPN всё ещё включена. Откройте Linmin VPN снова, чтобы увидеть её или выключить."
+            "VPN всё ещё включена. Откройте Linmin VPN снова, чтобы увидеть её или выключить.",
+            "Le VPN est toujours activé. Rouvrez Linmin VPN pour le voir ou le désactiver.",
+            "Das VPN ist noch eingeschaltet. Öffne Linmin VPN erneut, um es zu sehen oder auszuschalten."
         ));
     }
     let _ = slint::quit_event_loop();
@@ -303,7 +340,14 @@ fn set_blocked(change: impl FnOnce(&mut Vec<Ipv4Addr>)) -> Result<(), String> {
     let mut c = setup::load();
     change(&mut c.network.blocked_peers);
     if c.network.blocked_peers.len() > 64 {
-        return Err(tr!("Up to 64 people can be blocked", "Dá para bloquear até 64 pessoas", "Se pueden bloquear hasta 64 personas", "Можно заблокировать до 64 человек"));
+        return Err(tr!(
+            "Up to 64 people can be blocked",
+            "Dá para bloquear até 64 pessoas",
+            "Se pueden bloquear hasta 64 personas",
+            "Можно заблокировать до 64 человек",
+            "Vous pouvez bloquer jusqu'à 64 personnes",
+            "Es lassen sich bis zu 64 Personen blockieren"
+        ));
     }
     setup::save(&c).map_err(|e| e.to_string())?;
     *BLOCKED.lock().unwrap() = c.network.blocked_peers.clone();
@@ -375,7 +419,14 @@ fn network_rows(snap: &Snapshot, blocked: &[Ipv4Addr]) -> Vec<NetInfo> {
         })
         .collect();
     vec![NetInfo {
-        name: tr!("Seen on the network", "Vistos na rede", "Vistos en la red", "Замечены в сети").into(),
+        name: tr!(
+            "Seen on the network",
+            "Vistos na rede",
+            "Vistos en la red",
+            "Замечены в сети",
+            "Vus sur le réseau",
+            "Im Netzwerk gesehen"
+        ).into(),
         id: SharedString::new(),
         online: arp.len() as i32,
         total: arp.len() as i32,
@@ -607,10 +658,17 @@ fn show_toast(ui: &AppWindow, text: String, error: bool) {
 
 fn service_error(ui: &AppWindow, e: &anyhow::Error) {
     if e.to_string() == setup::CANCELLED {
-        toast(ui, tr!("Cancelled", "Cancelado", "Cancelado", "Отменено"));
+        toast(ui, tr!("Cancelled", "Cancelado", "Cancelado", "Отменено", "Annulé", "Abgebrochen"));
     } else {
         eprintln!("linmin-vpn: network service: {e:#}");
-        toast_error(ui, tr!("Network service: {e}", "Serviço de rede: {e}", "Servicio de red: {e}", "Сетевая служба: {e}"));
+        toast_error(ui, tr!(
+            "Network service: {e}",
+            "Serviço de rede: {e}",
+            "Servicio de red: {e}",
+            "Сетевая служба: {e}",
+            "Service réseau : {e}",
+            "Netzwerkdienst: {e}"
+        ));
     }
 }
 
@@ -700,13 +758,17 @@ fn run_pings(ui: &AppWindow, ip: std::net::Ipv4Addr, name: SharedString) {
                     "No answer: Windows ignores pings by default. Radmin itself measures {ms} ms.",
                     "Sem resposta: o Windows ignora pings por padrão. O próprio Radmin mede {ms} ms.",
                     "Sin respuesta: Windows ignora los pings por defecto. El propio Radmin mide {ms} ms.",
-                    "Нет ответа: Windows по умолчанию не отвечает на ping. Сам Radmin показывает {ms} мс."
+                    "Нет ответа: Windows по умолчанию не отвечает на ping. Сам Radmin показывает {ms} мс.",
+                    "Pas de réponse : Windows ignore les pings par défaut. Radmin lui-même mesure {ms} ms.",
+                    "Keine Antwort: Windows ignoriert Pings standardmäßig. Radmin selbst misst {ms} ms."
                 ),
                 (true, None) => tr!(
                     "No answer. Windows ignores pings by default, so this alone is not a problem.",
                     "Sem resposta. O Windows ignora pings por padrão, então só isso não é um problema.",
                     "Sin respuesta. Windows ignora los pings por defecto, así que esto solo no es un problema.",
-                    "Нет ответа. Windows по умолчанию не отвечает на ping, само по себе это не проблема."
+                    "Нет ответа. Windows по умолчанию не отвечает на ping, само по себе это не проблема.",
+                    "Pas de réponse. Windows ignore les pings par défaut : cela seul n'est pas un problème.",
+                    "Keine Antwort. Windows ignoriert Pings standardmäßig, das allein ist also kein Problem."
                 ),
             }
             .into(),
@@ -760,14 +822,21 @@ fn search_public(ui: &AppWindow, filter: String) {
         return;
     }
     ui.set_public_busy(true);
-    ui.set_public_note(tr!("Searching…", "Procurando…", "Buscando…", "Поиск…").into());
+    ui.set_public_note(tr!("Searching…", "Procurando…", "Buscando…", "Поиск…", "Recherche…", "Suche läuft…").into());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let result = backend::public_networks(filter);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_public_busy(false);
             let (mut found, note) = match result {
-                Ok(found) if found.is_empty() => (found, tr!("No public network found", "Nenhuma rede pública encontrada", "No se encontró ninguna red pública", "Публичные сети не найдены")),
+                Ok(found) if found.is_empty() => (found, tr!(
+                    "No public network found",
+                    "Nenhuma rede pública encontrada",
+                    "No se encontró ninguna red pública",
+                    "Публичные сети не найдены",
+                    "Aucun réseau public trouvé",
+                    "Kein öffentliches Netzwerk gefunden"
+                )),
                 Ok(found) => (found, String::new()),
                 Err(f) => (Vec::new(), backend::describe(&f)),
             };
@@ -873,7 +942,14 @@ fn run_command(args: &[String]) -> Option<i32> {
             Ok(())
         }
         flag if flag.starts_with('-') => return None,
-        other => Err(tr!("unknown command: {other}; see linmin-vpn --help", "comando desconhecido: {other}; veja linmin-vpn --help", "comando desconocido: {other}; mira linmin-vpn --help", "неизвестная команда: {other}; см. linmin-vpn --help")),
+        other => Err(tr!(
+            "unknown command: {other}; see linmin-vpn --help",
+            "comando desconhecido: {other}; veja linmin-vpn --help",
+            "comando desconocido: {other}; mira linmin-vpn --help",
+            "неизвестная команда: {other}; см. linmin-vpn --help",
+            "commande inconnue : {other} ; voir linmin-vpn --help",
+            "unbekannter Befehl: {other}; siehe linmin-vpn --help"
+        )),
     };
     Some(match result {
         Ok(()) => 0,
@@ -1147,14 +1223,23 @@ fn main() {
             };
             let name = name.trim().to_string();
             if name.is_empty() {
-                return fail(tr!("Network name is required", "Nome da rede é obrigatório", "Falta el nombre de la red", "Укажите имя сети"));
+                return fail(tr!(
+                    "Network name is required",
+                    "Nome da rede é obrigatório",
+                    "Falta el nombre de la red",
+                    "Укажите имя сети",
+                    "Le nom du réseau est obligatoire",
+                    "Der Netzwerkname fehlt"
+                ));
             }
             if !allow_without_password && password.chars().count() < 6 {
                 return fail(tr!(
                     "Password must have at least 6 characters",
                     "A senha precisa ter pelo menos 6 caracteres",
                     "La contraseña debe tener al menos 6 caracteres",
-                    "Пароль должен быть не короче 6 символов"
+                    "Пароль должен быть не короче 6 символов",
+                    "Le mot de passe doit contenir au moins 6 caractères",
+                    "Das Passwort muss mindestens 6 Zeichen haben"
                 ));
             }
             if allow_without_password && !password.is_empty() && password.chars().count() < 6 {
@@ -1162,7 +1247,9 @@ fn main() {
                     "Password must have at least 6 characters",
                     "A senha precisa ter pelo menos 6 caracteres",
                     "La contraseña debe tener al menos 6 caracteres",
-                    "Пароль должен быть не короче 6 символов"
+                    "Пароль должен быть не короче 6 символов",
+                    "Le mot de passe doit contenir au moins 6 caractères",
+                    "Das Passwort muss mindestens 6 Zeichen haben"
                 ));
             }
             ui.set_dialog_error("".into());
@@ -1199,7 +1286,14 @@ fn main() {
             };
             let name = name.trim().to_string();
             if name.is_empty() {
-                return fail(tr!("Network name is required", "Nome da rede é obrigatório", "Falta el nombre de la red", "Укажите имя сети"));
+                return fail(tr!(
+                    "Network name is required",
+                    "Nome da rede é obrigatório",
+                    "Falta el nombre de la red",
+                    "Укажите имя сети",
+                    "Le nom du réseau est obligatoire",
+                    "Der Netzwerkname fehlt"
+                ));
             }
             ui.set_dialog_error("".into());
             ui.set_dialog_busy(true);
@@ -1239,17 +1333,33 @@ fn main() {
                 };
                 let name = name.trim().to_string();
                 if name.is_empty() {
-                    return fail(tr!("Network name is required", "Nome da rede é obrigatório", "Falta el nombre de la red", "Укажите имя сети"));
+                    return fail(tr!(
+                        "Network name is required",
+                        "Nome da rede é obrigatório",
+                        "Falta el nombre de la red",
+                        "Укажите имя сети",
+                        "Le nom du réseau est obligatoire",
+                        "Der Netzwerkname fehlt"
+                    ));
                 }
                 let Ok(guid) = id.parse::<NetworkId>() else {
-                    return fail(tr!("Invalid network id", "ID de rede inválido", "Id de red no válido", "Недопустимый id сети"));
+                    return fail(tr!(
+                        "Invalid network id",
+                        "ID de rede inválido",
+                        "Id de red no válido",
+                        "Недопустимый id сети",
+                        "ID de réseau non valide",
+                        "Ungültige Netzwerk-ID"
+                    ));
                 };
                 if !new_password.is_empty() && new_password.chars().count() < 6 {
                     return fail(tr!(
                         "Password must have at least 6 characters",
                         "A senha precisa ter pelo menos 6 caracteres",
                         "La contraseña debe tener al menos 6 caracteres",
-                        "Пароль должен быть не короче 6 символов"
+                        "Пароль должен быть не короче 6 символов",
+                        "Le mot de passe doit contenir au moins 6 caractères",
+                        "Das Passwort muss mindestens 6 Zeichen haben"
                     ));
                 }
                 let req = Request::UpdateNetwork {
@@ -1275,7 +1385,14 @@ fn main() {
             let ui = weak.unwrap();
             let (Ok(id), Ok(node)) = (net_id.parse(), node_id.parse()) else { return };
             match backend::send(&Request::ApproveJoin { id, node }) {
-                Ok(()) => toast(&ui, tr!("Approval sent", "Aprovação enviada", "Aprobación enviada", "Разрешение отправлено")),
+                Ok(()) => toast(&ui, tr!(
+                    "Approval sent",
+                    "Aprovação enviada",
+                    "Aprobación enviada",
+                    "Разрешение отправлено",
+                    "Approbation envoyée",
+                    "Genehmigung gesendet"
+                )),
                 Err(f) => toast_error(&ui, backend::describe(&f)),
             }
         });
@@ -1375,9 +1492,23 @@ fn main() {
                             // To be read before it goes anywhere.
                             open_file(&path);
                             let path = path.display();
-                            toast(&ui, tr!("Saved: {path}", "Salvo: {path}", "Guardado: {path}", "Сохранено: {path}"));
+                            toast(&ui, tr!(
+                                "Saved: {path}",
+                                "Salvo: {path}",
+                                "Guardado: {path}",
+                                "Сохранено: {path}",
+                                "Enregistré : {path}",
+                                "Gespeichert: {path}"
+                            ));
                         }
-                        Err(e) => toast_error(&ui, tr!("Could not save the report: {e}", "Não foi possível salvar o relatório: {e}", "No se pudo guardar el informe: {e}", "Не удалось сохранить отчёт: {e}")),
+                        Err(e) => toast_error(&ui, tr!(
+                            "Could not save the report: {e}",
+                            "Não foi possível salvar o relatório: {e}",
+                            "No se pudo guardar el informe: {e}",
+                            "Не удалось сохранить отчёт: {e}",
+                            "Impossible d'enregistrer le rapport : {e}",
+                            "Der Bericht konnte nicht gespeichert werden: {e}"
+                        )),
                     }
                 });
             });
@@ -1386,14 +1517,28 @@ fn main() {
     {
         let weak = ui.as_weak();
         ui.on_reset_radmin(move || {
-            let done = tr!("Done. Radmin is installed again on the next start.", "Pronto. O Radmin será reinstalado ao ligar.", "Listo. Radmin se instalará de nuevo en el próximo arranque.", "Готово. При следующем включении Radmin установится заново.");
+            let done = tr!(
+                "Done. Radmin is installed again on the next start.",
+                "Pronto. O Radmin será reinstalado ao ligar.",
+                "Listo. Radmin se instalará de nuevo en el próximo arranque.",
+                "Готово. При следующем включении Radmin установится заново.",
+                "C'est fait. Radmin sera réinstallé au prochain démarrage.",
+                "Fertig. Radmin wird beim nächsten Start neu installiert."
+            );
             change_radmin(&weak.unwrap(), Request::ResetRadmin { keep_identity: false }, done);
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_undo_reset(move || {
-            let done = tr!("The previous installation is back", "A instalação anterior voltou", "La instalación anterior ha vuelto", "Прежняя установка возвращена");
+            let done = tr!(
+                "The previous installation is back",
+                "A instalação anterior voltou",
+                "La instalación anterior ha vuelto",
+                "Прежняя установка возвращена",
+                "L'installation précédente est de retour",
+                "Die vorherige Installation ist wieder da"
+            );
             change_radmin(&weak.unwrap(), Request::UndoReset, done);
         });
     }
@@ -1402,7 +1547,14 @@ fn main() {
         ui.on_set_blocked_ports(move |text| {
             let ui = weak.unwrap();
             let Some(ports) = parse_ports(&text) else {
-                toast_error(&ui, tr!("Up to 64 port numbers, like 8080, 8096", "Até 64 números de porta, como 8080, 8096", "Hasta 64 números de puerto, como 8080, 8096", "До 64 номеров портов, например 8080, 8096"));
+                toast_error(&ui, tr!(
+                    "Up to 64 port numbers, like 8080, 8096",
+                    "Até 64 números de porta, como 8080, 8096",
+                    "Hasta 64 números de puerto, como 8080, 8096",
+                    "До 64 номеров портов, например 8080, 8096",
+                    "Jusqu'à 64 numéros de port, comme 8080, 8096",
+                    "Bis zu 64 Portnummern, etwa 8080, 8096"
+                ));
                 return false;
             };
             let mut c = setup::load();
@@ -1434,7 +1586,14 @@ fn main() {
             };
             let name = name.trim();
             if name.is_empty() {
-                return fail(tr!("Name is required", "O nome é obrigatório", "Falta el nombre", "Укажите имя"));
+                return fail(tr!(
+                    "Name is required",
+                    "O nome é obrigatório",
+                    "Falta el nombre",
+                    "Укажите имя",
+                    "Le nom est obligatoire",
+                    "Der Name fehlt"
+                ));
             }
             match backend::send(&Request::Rename { alias: name.to_string() }) {
                 Ok(()) => {
@@ -1450,9 +1609,23 @@ fn main() {
         ui.on_copy(move |text| {
             let ui = weak.unwrap();
             if copy_text(&text) {
-                toast(&ui, tr!("Copied {text}", "{text} copiado", "Copiado: {text}", "Скопировано: {text}"));
+                toast(&ui, tr!(
+                    "Copied {text}",
+                    "{text} copiado",
+                    "Copiado: {text}",
+                    "Скопировано: {text}",
+                    "Copié : {text}",
+                    "Kopiert: {text}"
+                ));
             } else {
-                toast_error(&ui, tr!("Install wl-clipboard or xclip to copy", "Instale wl-clipboard ou xclip para copiar", "Instala wl-clipboard o xclip para copiar", "Для копирования установите wl-clipboard или xclip"));
+                toast_error(&ui, tr!(
+                    "Install wl-clipboard or xclip to copy",
+                    "Instale wl-clipboard ou xclip para copiar",
+                    "Instala wl-clipboard o xclip para copiar",
+                    "Для копирования установите wl-clipboard или xclip",
+                    "Installez wl-clipboard ou xclip pour copier",
+                    "Installiere wl-clipboard oder xclip zum Kopieren"
+                ));
             }
         });
     }
@@ -1494,7 +1667,7 @@ fn main() {
         let weak = ui.as_weak();
         ui.on_set_language(move |i| {
             let mut c = setup::load();
-            c.language = i18n::CHOICES[i.clamp(0, 4) as usize].into();
+            c.language = i18n::CHOICES.get(i as usize).copied().unwrap_or("auto").into();
             let _ = setup::save(&c);
             i18n::apply(&c.language);
             refresh_setup(&weak.unwrap());
@@ -1565,7 +1738,14 @@ fn main() {
         let weak = ui.as_weak();
         ui.on_check_for_updates(move || {
             let ui = weak.unwrap();
-            toast(&ui, tr!("Checking for updates…", "Verificando atualizações…", "Buscando actualizaciones…", "Проверка обновлений…"));
+            toast(&ui, tr!(
+                "Checking for updates…",
+                "Verificando atualizações…",
+                "Buscando actualizaciones…",
+                "Проверка обновлений…",
+                "Recherche de mises à jour…",
+                "Suche nach Updates…"
+            ));
             let weak = ui.as_weak();
             std::thread::spawn(move || {
                 match update::check_for_update() {
@@ -1588,6 +1768,8 @@ fn main() {
                                         "Você está na versão mais recente ({})",
                                         "Tienes la última versión ({})",
                                         "У вас последняя версия ({})",
+                                        "Vous avez la dernière version ({})",
+                                        "Du hast die neueste Version ({})",
                                         update::CURRENT_VERSION
                                     ),
                                 );
@@ -1603,7 +1785,9 @@ fn main() {
                                         "Could not check for updates: {e}",
                                         "Não foi possível verificar atualizações: {e}",
                                         "No se pudieron buscar actualizaciones: {e}",
-                                        "Не удалось проверить обновления: {e}"
+                                        "Не удалось проверить обновления: {e}",
+                                        "Impossible de rechercher les mises à jour : {e}",
+                                        "Die Suche nach Updates ist fehlgeschlagen: {e}"
                                     ),
                                 );
                             }
@@ -1643,7 +1827,14 @@ fn main() {
                             Err(e) => {
                                 toast_error(
                                     &ui,
-                                    tr!("Update failed: {e}", "Falha ao atualizar: {e}", "La actualización falló: {e}", "Обновление не удалось: {e}"),
+                                    tr!(
+                                        "Update failed: {e}",
+                                        "Falha ao atualizar: {e}",
+                                        "La actualización falló: {e}",
+                                        "Обновление не удалось: {e}",
+                                        "Échec de la mise à jour : {e}",
+                                        "Update fehlgeschlagen: {e}"
+                                    ),
                                 );
                             }
                         }
@@ -1708,14 +1899,28 @@ fn main() {
             let blocked = backend::describe_blocked(&snap.blocked, wanted, snap.phase == Phase::On);
             // The user counts on this one: say it wherever they are.
             if matches!(snap.blocked, Extra::Failed(_)) && ui.get_blocked_status() != blocked {
-                toast_error(&ui, tr!("Blocked ports: {blocked}", "Portas bloqueadas: {blocked}", "Puertos bloqueados: {blocked}", "Закрытые порты: {blocked}"));
+                toast_error(&ui, tr!(
+                    "Blocked ports: {blocked}",
+                    "Portas bloqueadas: {blocked}",
+                    "Puertos bloqueados: {blocked}",
+                    "Закрытые порты: {blocked}",
+                    "Ports bloqués : {blocked}",
+                    "Blockierte Ports: {blocked}"
+                ));
             }
             ui.set_blocked_status(blocked.into());
             if let Extra::Failed(f) = &snap.blocked_peers
                 && last_refusal.as_ref() != Some(f)
             {
                 let why = &f.message;
-                toast_error(&ui, tr!("The block does not work: {why}", "O bloqueio não funciona: {why}", "El bloqueo no funciona: {why}", "Блокировка не работает: {why}"));
+                toast_error(&ui, tr!(
+                    "The block does not work: {why}",
+                    "O bloqueio não funciona: {why}",
+                    "El bloqueo no funciona: {why}",
+                    "Блокировка не работает: {why}",
+                    "Le blocage ne fonctionne pas : {why}",
+                    "Die Blockierung funktioniert nicht: {why}"
+                ));
             }
             last_refusal = if let Extra::Failed(f) = &snap.blocked_peers { Some(f.clone()) } else { None };
             ui.set_can_undo_reset(snap.can_undo_reset);
@@ -1730,7 +1935,14 @@ fn main() {
             let silent = snap.phase == Phase::On && !people.is_empty() && snap.blocked_peers == Extra::Off;
             unblocked_for = if silent { unblocked_for + 1 } else { 0 };
             if unblocked_for == 10 {
-                toast_error(&ui, tr!("Turn the VPN off and on to block people", "Desligue e ligue a VPN para bloquear pessoas", "Apaga y enciende la VPN para bloquear personas", "Чтобы блокировать людей, выключите и снова включите VPN"));
+                toast_error(&ui, tr!(
+                    "Turn the VPN off and on to block people",
+                    "Desligue e ligue a VPN para bloquear pessoas",
+                    "Apaga y enciende la VPN para bloquear personas",
+                    "Чтобы блокировать людей, выключите и снова включите VPN",
+                    "Désactivez puis réactivez le VPN pour bloquer des personnes",
+                    "Schalte das VPN aus und wieder ein, um Personen zu blockieren"
+                ));
             }
             let mut rows = network_rows(&snap, &people);
             ui.set_blocked_people(names_of(&people, &snap).into());
@@ -1741,7 +1953,14 @@ fn main() {
             chat::WATCHED.store(visible, Ordering::Relaxed);
             let unread = rows.iter().map(|n| n.unread + n.peers.iter().map(|p| p.unread).sum::<i32>()).sum();
             if unread > last_unread && !visible {
-                std::thread::spawn(|| notify::send(&tr!("New message in the chat", "Nova mensagem na conversa", "Nuevo mensaje en el chat", "Новое сообщение в чате")));
+                std::thread::spawn(|| notify::send(&tr!(
+                    "New message in the chat",
+                    "Nova mensagem na conversa",
+                    "Nuevo mensaje en el chat",
+                    "Новое сообщение в чате",
+                    "Nouveau message dans la discussion",
+                    "Neue Nachricht im Chat"
+                )));
             }
             last_unread = unread;
             // Followed with the window open too, so that nothing old comes up later.
@@ -1765,7 +1984,14 @@ fn main() {
             let (code, detail) = match phase {
                 Phase::Off => (0, String::new()),
                 Phase::Starting(_) if *reconnecting => {
-                    (1, tr!("The connection dropped. Reconnecting…", "A conexão caiu. Reconectando…", "Se cortó la conexión. Reconectando…", "Связь прервалась. Переподключение…"))
+                    (1, tr!(
+                        "The connection dropped. Reconnecting…",
+                        "A conexão caiu. Reconectando…",
+                        "Se cortó la conexión. Reconectando…",
+                        "Связь прервалась. Переподключение…",
+                        "La connexion a été coupée. Reconnexion…",
+                        "Die Verbindung ist abgebrochen. Wird wiederhergestellt…"
+                    ))
                 }
                 Phase::Starting(step) => (1, backend::describe_step(*step)),
                 Phase::On => (2, String::new()),
@@ -1807,7 +2033,14 @@ fn main() {
     }
     if updated {
         let version = update::CURRENT_VERSION;
-        toast(&ui, tr!("Updated to {version}", "Atualizado para {version}", "Actualizado a {version}", "Обновлено до {version}"));
+        toast(&ui, tr!(
+            "Updated to {version}",
+            "Atualizado para {version}",
+            "Actualizado a {version}",
+            "Обновлено до {version}",
+            "Mis à jour vers {version}",
+            "Auf {version} aktualisiert"
+        ));
     }
     snapshot_mode(&ui);
     let _ = slint::run_event_loop_until_quit();
@@ -1817,7 +2050,14 @@ fn main() {
     if RESTARTING.load(Ordering::Relaxed) {
         let e = restart(!ui.window().is_visible());
         eprintln!("linmin-vpn: restart: {e:#}");
-        notify::send(&tr!("Updated. Open Linmin VPN again.", "Atualizado. Abra o Linmin VPN de novo.", "Actualizado. Abre Linmin VPN de nuevo.", "Обновлено. Откройте Linmin VPN снова."));
+        notify::send(&tr!(
+            "Updated. Open Linmin VPN again.",
+            "Atualizado. Abra o Linmin VPN de novo.",
+            "Actualizado. Abre Linmin VPN de nuevo.",
+            "Обновлено. Откройте Linmin VPN снова.",
+            "Mis à jour. Rouvrez Linmin VPN.",
+            "Aktualisiert. Öffne Linmin VPN erneut."
+        ));
     }
 }
 

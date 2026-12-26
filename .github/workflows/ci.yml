@@ -42,7 +42,7 @@ jobs:
           desktop-file-validate data/linmin-vpn.desktop
           appstreamcli validate --no-net data/io.github.lincastr.linmin-vpn.metainfo.xml
           xmllint --noout --nonet data/dbus/*.conf data/polkit/*.policy
-          msgfmt --check -o /dev/null lang/pt_BR/LC_MESSAGES/linmin-vpn.po
+          for po in lang/*/LC_MESSAGES/*.po; do msgfmt --check -o /dev/null "$po"; done
           packaging/check-versions.sh
 
   rpm:

@@ -38,7 +38,7 @@ O Radmin VPN só existe oficialmente para Windows. O **Linmin VPN** fala o proto
 - **Continua conectado:** depois de suspender, trocar de rede ou cair a conexão, reconecta sozinho.
 - **Avisa quem está lá:** uma notificação quando um amigo fica online ou pede para entrar com a janela fechada, e uma marca nos amigos conectados pelos servidores do Radmin em vez de diretamente.
 - **Bloquear uma pessoa:** nada do que ela envia chega ao seu computador, em nenhuma rede.
-- **Inglês, português do Brasil, espanhol e russo**, e funciona só pelo teclado e com leitores de tela.
+- **Inglês, português do Brasil, espanhol, russo, francês e alemão**, e funciona só pelo teclado e com leitores de tela.
 
 O [SECURITY.md](SECURITY.md) (em inglês) diz o que cada parte pode fazer e o que sai do seu computador.
 
