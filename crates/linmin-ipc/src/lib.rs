@@ -21,7 +21,7 @@ pub use wire::{MAX_LINE, read_message, same_user, write_message};
 use std::path::PathBuf;
 
 /// Bump on any incompatible change to [`Request`] or [`Response`].
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Private per-user directory for the sockets, `$XDG_RUNTIME_DIR/linmin-vpn`.
 /// Without a session runtime directory, a per-uid directory under `/tmp`.

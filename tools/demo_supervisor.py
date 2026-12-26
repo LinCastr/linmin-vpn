@@ -93,7 +93,7 @@ def main():
             if not line:
                 continue
             result, data = answer(json.loads(line))
-            reply = {"v": 2, "result": result}
+            reply = {"v": 1, "result": result}
             if data is not None:
                 reply["data"] = data
             stream.write(json.dumps(reply).encode() + b"\n")

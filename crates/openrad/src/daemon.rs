@@ -1827,7 +1827,9 @@ fn supervisor(
             helper: std::env::current_exe().ok(),
             interface_name: Some(preferences.interface_name.clone()),
             disable_interface,
-            await_interface: shared.await_interface.swap(false, Ordering::Relaxed),
+            // Linmin: every session, not only the first. The descriptor goes with
+            // the session, and only the supervisor can hand over a new one.
+            await_interface: shared.await_interface.load(Ordering::Relaxed),
             diagnostics: diagnostics.clone(),
             force_relay: preferences.force_relay,
             traffic_peers: preferences.traffic_peers.clone(),
@@ -1872,7 +1874,9 @@ fn supervisor(
             failures = 0;
         }
         failures = failures.saturating_add(1);
-        if !preferences.auto_reconnect || failures > preferences.reconnect_attempts {
+        // Linmin: never give up. A laptop that slept or a long outage
+        // would leave the VPN dead until someone turned it off and on.
+        if !preferences.auto_reconnect {
             shared.lock_state().phase = "error";
             while !shared.shutdown.load(Ordering::Relaxed) && !shared.lock_state().restart {
                 thread::sleep(Duration::from_millis(50));
@@ -1883,7 +1887,7 @@ fn supervisor(
             preferences
                 .reconnect_base_delay_seconds
                 .saturating_mul(1u64 << failures.saturating_sub(1).min(9))
-                .min(300),
+                .min(30),
         );
         let until = Instant::now() + delay;
         while !shared.shutdown.load(Ordering::Relaxed)

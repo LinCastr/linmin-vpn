@@ -98,8 +98,8 @@ fn network_commands_need_a_connection() {
 fn bad_clients_get_an_answer_and_do_no_harm() {
     let s = Supervisor::start("bad");
     assert_eq!(fault(s.raw(b"garbage\n")), FaultCode::BadRequest);
-    assert_eq!(fault(s.raw(b"{\"v\":2,\"method\":\"hel")), FaultCode::BadRequest);
-    assert_eq!(fault(s.raw(b"{\"v\":99,\"method\":\"hello\"}\n")), FaultCode::ProtocolMismatch);
+    assert_eq!(fault(s.raw(b"{\"v\":1,\"method\":\"hel")), FaultCode::BadRequest);
+    assert_eq!(fault(s.raw(b"{\"v\":2,\"method\":\"hello\"}\n")), FaultCode::ProtocolMismatch);
     drop(UnixStream::connect(s.socket()).unwrap());
     // A client that never speaks must not block the others.
     let _silent = UnixStream::connect(s.socket()).unwrap();

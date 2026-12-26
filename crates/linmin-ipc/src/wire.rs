@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn truncated_and_malformed_input_is_an_error() {
-        for bad in [&b""[..], b"{\"v\":2", b"nonsense\n", b"{\"v\":2,\"method\":\"nope\"}\n"] {
+        for bad in [&b""[..], b"{\"v\":1", b"nonsense\n", b"{\"v\":1,\"method\":\"nope\"}\n"] {
             assert_eq!(read_message::<Request>(bad).unwrap_err().code, FaultCode::BadRequest);
         }
     }

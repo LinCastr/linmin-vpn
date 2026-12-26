@@ -22,7 +22,7 @@ linmin-vpn [--tray]              open the window, or only the tray icon
   block PERSON | unblock PERSON  by name or address: nothing of theirs gets here
   check | tune                   check the connection | and fix what can be fixed
   report                         a report without personal data, for bug reports
-  reset-radmin [--new-identity]  start over | undo-reset goes back
+  reset-radmin --new-identity    new identity | undo-reset goes back
   install-service | remove-service
   --version | --help
 

@@ -727,7 +727,6 @@ export component AppWindow inherits Window {
     in property <bool> can-undo-reset;
     in-out property <bool> show-reset-dialog: false;
     in-out property <bool> show-undo-dialog: false;
-    in-out property <bool> reset-keep: true;
 
     // Update
     in-out property <bool> update-available: false;
@@ -764,7 +763,7 @@ export component AppWindow inherits Window {
     callback close-ping;
     callback save-report;
     // Whether to keep the identity.
-    callback reset-radmin(bool);
+    callback reset-radmin();
     callback undo-reset;
     callback set-blocked-ports(string) -> bool;
     // (network id, node id)
@@ -1785,7 +1784,7 @@ export component AppWindow inherits Window {
                     Button {
                         text: @tr("Reset…");
                         enabled: (root.phase == 0 || root.phase == 4) && !root.busy;
-                        clicked => { root.reset-keep = true; root.show-reset-dialog = true; }
+                        clicked => { root.show-reset-dialog = true; }
                     }
                 }
                 if root.can-undo-reset: Row {
@@ -2245,7 +2244,7 @@ export component AppWindow inherits Window {
         focus-self: true;
         cancelled => { root.close-dialogs(); }
         accepted => {
-            root.reset-radmin(root.reset-keep);
+            root.reset-radmin();
             root.close-dialogs();
         }
         Text {
@@ -2254,22 +2253,7 @@ export component AppWindow inherits Window {
             font-size: 12px;
             wrap: word-wrap;
         }
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: space-between;
-            Text {
-                text: @tr("Keep my name and networks");
-                color: Theme.text;
-                font-size: 12px;
-                vertical-alignment: center;
-            }
-            Switch {
-                name: @tr("Keep my name and networks");
-                checked: root.reset-keep;
-                toggled => { root.reset-keep = !root.reset-keep; }
-            }
-        }
-        if !root.reset-keep: Text {
+        Text {
             text: @tr("Radmin will see a new computer: another address, and you have to join your networks again.");
             color: Theme.warn;
             font-size: 11px;

@@ -1,5 +1,4 @@
 //! The native engine: openrad speaks Radmin's protocol, no Wine.
-//! Opt in with `LINMIN_NATIVE=1`.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -58,7 +57,7 @@ impl Chats {
         } else {
             live.and_then(|l| l.peers.get(&event.author)).map_or_else(String::new, |p| p.peer.name.clone())
         };
-        messages.push(ipc::Message { id: event.id, author, mine, time: 0, text: event.text });
+        messages.push(ipc::Message { id: event.id, author, mine, time: if event.history { 0 } else { now() }, text: event.text });
         messages.sort_by_key(|m| m.id);
         if !mine && !event.history {
             *self.unread.entry(event.chat).or_default() += 1;
@@ -93,12 +92,14 @@ struct Inner {
     blocked_peers: ipc::Extra,
     last_request: Instant,
     shutdown: bool,
+    /// Was on, lost the servers, and the engine is getting them back.
+    reconnecting: bool,
 }
 
 fn data_path() -> PathBuf {
     std::env::var_os("LINMIN_NATIVE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| crate::home().join(".local/share/linmin-vpn/native"))
+        .unwrap_or_else(|| crate::data_home().join("linmin-vpn/native"))
 }
 
 fn data_dir() -> Result<DataDir> {
@@ -145,6 +146,26 @@ fn open_tap() -> Result<File> {
         }
     }
     Ok(file)
+}
+
+/// It may not be listening yet, so this asks until it hears or ends.
+fn stop_service(service: JoinHandle<()>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !service.is_finished() && command(Rad::Stop).is_err() {
+        if Instant::now() > deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = service.join();
+}
+
+fn give_interface() -> Result<()> {
+    let reply = daemon::attach_interface(&data_dir()?, open_tap()?)?;
+    if !reply.ok {
+        bail!("the service refused the interface: {}", reply.message);
+    }
+    Ok(())
 }
 
 fn command(request: Rad) -> Result<serde_json::Value, Fault> {
@@ -203,6 +224,7 @@ impl Native {
                 blocked_peers: ipc::Extra::Off,
                 last_request: Instant::now(),
                 shutdown: false,
+                reconnecting: false,
             }),
         }
     }
@@ -219,12 +241,12 @@ impl Native {
             s.generation += 1;
             s.phase = Phase::Stopping;
             s.live = None;
+            s.reconnecting = false;
             (s.daemon.take(), s.service.take())
         };
-        if let Some(service) = service
-            && command(Rad::Stop).is_ok() {
-                let _ = service.join();
-            }
+        if let Some(service) = service {
+            stop_service(service);
+        }
         if let Some(daemon) = daemon {
             daemon.close();
         }
@@ -300,7 +322,16 @@ impl Native {
                 eprintln!("linmin-supervisor: openrad: {e:#}");
             }
         });
-        self.inner.lock().unwrap().service = Some(service);
+        {
+            let mut s = self.inner.lock().unwrap();
+            // Turned off in the meantime: nobody else would stop this one.
+            if s.generation != generation {
+                drop(s);
+                stop_service(service);
+                bail!("stopped");
+            }
+            s.service = Some(service);
+        }
         // It takes the interface only once it is connected.
         let deadline = Instant::now() + START_PATIENCE;
         loop {
@@ -325,6 +356,10 @@ impl Native {
             }
         }
         self.apply_options();
+        // Only now that this version works. Test instances leave it alone.
+        if !no_tap() {
+            std::thread::spawn(crate::remove_old_runtime);
+        }
         Ok(())
     }
 
@@ -379,7 +414,7 @@ impl Native {
         
         if snapshot.phase == Phase::On {
             let blocked = self.inner.lock().unwrap().options.blocked_ports.clone();
-            health::check_on(&snapshot, true, None, &blocked)
+            health::check_on(&snapshot, !snapshot.reconnecting, None, &blocked)
         } else {
             health::check_off()
         }
@@ -417,6 +452,7 @@ impl Native {
             let _ = std::fs::remove_dir_all(aside());
             std::fs::rename(data_path(), aside()).map_err(io)?;
         }
+        self.inner.lock().unwrap().chats = Chats::default();
         // A new identity, not the one an old installation still has.
         data_dir().map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))?;
         std::fs::write(data_path().join(NEW_IDENTITY), "").map_err(io)
@@ -431,6 +467,7 @@ impl Native {
         if data_path().exists() {
             std::fs::remove_dir_all(data_path()).map_err(io)?;
         }
+        self.inner.lock().unwrap().chats = Chats::default();
         std::fs::rename(aside(), data_path()).map_err(io)
     }
 
@@ -467,8 +504,14 @@ impl Native {
         // only one that outlasts the start is a failure.
         let error = live.as_ref().and_then(|l| l.interface_error.clone());
         if connected && ready {
+            // What was said during the gap is asked for again.
+            if std::mem::take(&mut s.reconnecting) {
+                s.chats.loaded.clear();
+            }
             s.phase = Phase::On;
-        } else if s.phase != Phase::On && s.started.elapsed() > START_PATIENCE {
+        } else if s.phase == Phase::On {
+            s.reconnecting = true;
+        } else if s.started.elapsed() > START_PATIENCE {
             let why = error.or_else(|| data["error"].as_str().map(Into::into));
             let why = why.unwrap_or_else(|| "timed out connecting to the Radmin servers".into());
             drop(s);
@@ -476,7 +519,13 @@ impl Native {
             self.inner.lock().unwrap().phase = Phase::Failed(Fault::new(FaultCode::Timeout, why));
             return;
         }
+        // A session that came back after a drop starts without the interface.
+        let lost = connected && !ready && s.phase == Phase::On && s.daemon.is_some();
         s.live = live;
+        drop(s);
+        if lost && let Err(e) = give_interface() {
+            eprintln!("linmin-supervisor: {e:#}");
+        }
     }
 
     pub fn follow_latencies(&self) {
@@ -506,7 +555,7 @@ impl Native {
             blocked: s.blocked.clone(),
             blocked_peers: s.blocked_peers.clone(),
             can_undo_reset: aside().exists(),
-            reconnecting: false,
+            reconnecting: on && s.reconnecting,
             ip: s.address.filter(|_| on),
             alias: s.alias.clone(),
             networks: s.live.as_ref().filter(|_| on).map(|l| networks(l, s.rid, &s.latencies, &s.chats)),
@@ -631,6 +680,11 @@ fn chat_of(s: &Inner, with: ChatWith) -> Option<u64> {
             s.live.as_ref()?.networks.iter().find(|n| n.network_id == id)?.chat
         }
     }
+}
+
+/// Seconds since 1970. The server does not say when an earlier message was sent.
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 /// A request number no earlier one of this process had.

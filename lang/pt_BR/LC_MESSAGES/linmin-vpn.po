@@ -315,9 +315,6 @@ msgstr "Redefinir"
 msgid "The current data is kept, so you can go back."
 msgstr "Os dados atuais ficam guardados, então dá para voltar."
 
-msgid "Keep my name and networks"
-msgstr "Manter meu nome e redes"
-
 msgid "Radmin will see a new computer: another address, and you have to join your networks again."
 msgstr "O Radmin verá um computador novo: outro endereço, e você terá que entrar nas redes de novo."
 

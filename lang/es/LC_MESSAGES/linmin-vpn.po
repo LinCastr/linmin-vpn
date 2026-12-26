@@ -315,9 +315,6 @@ msgstr "Restablecer"
 msgid "The current data is kept, so you can go back."
 msgstr "Los datos actuales se guardan, así puedes volver."
 
-msgid "Keep my name and networks"
-msgstr "Conservar mi nombre y mis redes"
-
 msgid "Radmin will see a new computer: another address, and you have to join your networks again."
 msgstr "Radmin verá un equipo nuevo: otra dirección, y tendrás que unirte de nuevo a tus redes."
 

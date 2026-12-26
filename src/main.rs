@@ -861,9 +861,9 @@ fn run_command(args: &[String]) -> Option<i32> {
         "tune" => cli_check(true),
         "report" => backend::ready().map_err(|f| f.to_string()).map(|()| print!("{}", report::text(None))),
         "reset-radmin" => match args.get(1).map(String::as_str) {
-            None => cli_reset(&Request::ResetRadmin { keep_identity: true }),
+            None => Err("reset-radmin makes a new identity: confirm with --new-identity".into()),
             Some("--new-identity") => cli_reset(&Request::ResetRadmin { keep_identity: false }),
-            Some(other) => Err(format!("reset-radmin takes --new-identity or nothing, not {other}")),
+            Some(other) => Err(format!("reset-radmin takes --new-identity, not {other}")),
         },
         "undo-reset" => cli_reset(&Request::UndoReset),
         "install-service" | "install-helper" => cli_service(true),
@@ -1385,9 +1385,9 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
-        ui.on_reset_radmin(move |keep_identity| {
+        ui.on_reset_radmin(move || {
             let done = tr!("Done. Radmin is installed again on the next start.", "Pronto. O Radmin será reinstalado ao ligar.", "Listo. Radmin se instalará de nuevo en el próximo arranque.", "Готово. При следующем включении Radmin установится заново.");
-            change_radmin(&weak.unwrap(), Request::ResetRadmin { keep_identity }, done);
+            change_radmin(&weak.unwrap(), Request::ResetRadmin { keep_identity: false }, done);
         });
     }
     {
