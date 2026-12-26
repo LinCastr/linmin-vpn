@@ -4,7 +4,7 @@
 
 # Linmin VPN
 
-**A lightweight, native Linux front end for [Radmin VPN](https://www.radmin-vpn.com/).**
+**A lightweight, native Linux client for [Radmin VPN](https://www.radmin-vpn.com/).**
 
 ![Linux](https://img.shields.io/badge/platform-Linux-35373b?style=flat-square&logo=linux&logoColor=white)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-35373b?style=flat-square&logo=rust&logoColor=white)
@@ -30,7 +30,7 @@ It is a clean desktop application in Rust:
 - **Works with Windows friends:** create, join and manage networks, approve and remove members, and chat, all from the native window.
 - **No password on every start:** a small network service does the few things that need root, and nothing else.
 - **Ready to host games:** opens the firewall for the VPN only, has a connection check that says what is wrong and fixes what it can, and closes the ports you choose to friends.
-- **Ways out of trouble:** a report for bug reports without names or addresses, and a reset of Radmin that can be undone.
+- **Ways out of trouble:** a report for bug reports without names or addresses, and a fresh identity for this machine, which can be undone.
 - **Nothing to download:** everything is in the package. A machine that already ran Radmin under Wine keeps its address and networks.
 - **Theming:** follows [wallust](https://github.com/huacnlee/wallust) colors when present.
 - **Stays connected:** after sleep, a change of network or a dropped connection, it connects again by itself.
@@ -44,7 +44,8 @@ It is a clean desktop application in Rust:
 
 ## Prerequisites
 
-- **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch)
+- **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). The 1.0 build
+  was checked to install and start on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and Arch
 - **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses.
 - **A graphical Polkit agent**, which most desktops have. On Hyprland, Sway and similar, start one yourself, such as `polkit-kde-authentication-agent-1`.
 - **Tray:** any StatusNotifierItem host (KDE, Waybar, Quickshell, most others). None is required: on a desktop without one, such as stock GNOME, closing the window leaves the VPN on, a notification says so, and opening the app again brings it back.
@@ -60,6 +61,13 @@ curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh
 Installs to `~/.local` without root, after checking the SHA-256 of the download. It
 reports missing dependencies and never installs packages for you. Read it first if
 you like: [`install.sh`](install.sh).
+
+The [releases](https://github.com/LinCastr/linmin-vpn/releases/latest) also have a
+`.deb` for Debian, Ubuntu and Mint, and an `.rpm` built on Fedora 43. On Arch, use the
+installer above or [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD).
+
+**Coming from 0.x:** your address and networks are kept. After updating, turn the VPN
+off and on again, so that the background service of the old version is replaced.
 
 The first time you turn the VPN on, it asks for your password once to install the
 network service. `linmin-vpn install-service` does the same from a terminal; the
@@ -81,7 +89,7 @@ linmin-vpn block PERSON   # Let nothing of theirs in, by name or address (unbloc
 linmin-vpn check          # Find out what keeps games from connecting
 linmin-vpn tune           # Fix what can be fixed, and check again
 linmin-vpn report         # Print a report for bug reports, without names or addresses
-linmin-vpn reset-radmin   # Start over, keeping the identity (undo-reset goes back)
+linmin-vpn reset-radmin --new-identity  # A new address and no networks (undo-reset goes back)
 linmin-vpn install-service  # Install the network service (remove-service undoes it)
 linmin-vpn --tray         # Start directly minimized in the tray
 linmin-vpn --help         # All commands
