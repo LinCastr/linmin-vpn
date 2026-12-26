@@ -6,6 +6,8 @@
 
 **A lightweight, native Linux client for [Radmin VPN](https://www.radmin-vpn.com/).**
 
+**English** · [Português](README.pt-BR.md)
+
 ![Linux](https://img.shields.io/badge/platform-Linux-35373b?style=flat-square&logo=linux&logoColor=white)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-35373b?style=flat-square&logo=rust&logoColor=white)
 ![Slint](https://img.shields.io/badge/UI-Slint-35373b?style=flat-square)

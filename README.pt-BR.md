@@ -1,0 +1,138 @@
+<div align="center">
+
+<img src="assets/linmin-vpn.svg" width="104" alt="Logo do Linmin VPN">
+
+# Linmin VPN
+
+**Um cliente Linux nativo e leve para o [Radmin VPN](https://www.radmin-vpn.com/).**
+
+[English](README.md) · **Português**
+
+![Linux](https://img.shields.io/badge/platform-Linux-35373b?style=flat-square&logo=linux&logoColor=white)
+![Rust](https://img.shields.io/badge/made%20with-Rust-35373b?style=flat-square&logo=rust&logoColor=white)
+![Slint](https://img.shields.io/badge/UI-Slint-35373b?style=flat-square)
+![License](https://img.shields.io/badge/license-GPL--3.0-4d8eff?style=flat-square)
+
+</div>
+
+
+<div align="center">
+
+<img src="assets/screenshots/networks.png" width="270" alt="A janela principal: nome e endereço deste computador e três redes com seus membros">
+<img src="assets/screenshots/members.png" width="270" alt="O menu de um membro: conversa, ping, administrador, remover da rede">
+<img src="assets/screenshots/chat.png" width="270" alt="A conversa de uma rede">
+
+</div>
+
+O Radmin VPN só existe oficialmente para Windows. O **Linmin VPN** fala o protocolo dele de forma nativa no Linux, com base no [openrad](https://github.com/gringoestrangeiro/openrad): sem Wine e sem programa do Windows.
+
+É um aplicativo de desktop feito em Rust:
+
+- **Janela e bandeja nativas:** uma janela pequena em Slint e um ícone na bandeja (StatusNotifierItem). Sem terminal.
+- **Funciona com amigos no Windows:** criar, entrar e gerenciar redes, aprovar e remover membros e conversar, tudo pela janela.
+- **Sem senha a cada início:** um pequeno serviço de rede faz as poucas coisas que exigem root, e nada mais.
+- **Pronto para hospedar jogos:** libera o firewall só para a VPN, tem um teste de conexão que diz o que está errado e corrige o que dá, e fecha para os amigos as portas que você escolher.
+- **Saídas para problemas:** um relatório para informar bugs, sem nomes nem endereços, e uma identidade nova para este computador, que pode ser desfeita.
+- **Nada para baixar:** vem tudo no pacote. Quem já rodava o Radmin pelo Wine mantém o endereço e as redes.
+- **Temas:** segue as cores do [wallust](https://github.com/huacnlee/wallust), quando houver.
+- **Continua conectado:** depois de suspender, trocar de rede ou cair a conexão, reconecta sozinho.
+- **Avisa quem está lá:** uma notificação quando um amigo fica online ou pede para entrar com a janela fechada, e uma marca nos amigos conectados pelos servidores do Radmin em vez de diretamente.
+- **Bloquear uma pessoa:** nada do que ela envia chega ao seu computador, em nenhuma rede.
+- **Inglês, português do Brasil, espanhol e russo**, e funciona só pelo teclado e com leitores de tela.
+
+O [SECURITY.md](SECURITY.md) (em inglês) diz o que cada parte pode fazer e o que sai do seu computador.
+
+---
+
+## Requisitos
+
+- **Linux x86_64** (Wayland ou X11, glibc 2.35+: Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). Na versão 1.0,
+  a instalação e a inicialização foram conferidas no Ubuntu 22.04 e 24.04, Debian 12, Fedora 43 e Arch.
+- **wl-clipboard** (Wayland) ou **xclip** (X11), para copiar endereços.
+- **Um agente Polkit gráfico**, que a maioria dos ambientes já tem. No Hyprland, Sway e parecidos, inicie um, como o `polkit-kde-authentication-agent-1`.
+- **Bandeja:** qualquer host StatusNotifierItem (KDE, Waybar, Quickshell e a maioria). Não é obrigatória: em um ambiente sem bandeja, como o GNOME puro, fechar a janela deixa a VPN ligada, uma notificação avisa, e abrir o app de novo traz a janela de volta.
+
+---
+
+## Instalação e uso
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh | bash
+```
+
+Instala em `~/.local` sem root, depois de conferir o SHA-256 do download. Ele avisa
+quais dependências faltam e nunca instala pacotes por você. Se quiser, leia antes:
+[`install.sh`](install.sh).
+
+As [releases](https://github.com/LinCastr/linmin-vpn/releases/latest) também têm um
+`.deb` para Debian, Ubuntu e Mint e um `.rpm` gerado no Fedora 43. No Arch, use o
+instalador acima ou o [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD).
+
+**Vindo da 0.x:** seu endereço e suas redes são mantidos. Depois de atualizar, desligue
+e ligue a VPN, para o serviço em segundo plano da versão antiga ser substituído.
+
+Na primeira vez que você liga a VPN, ele pede sua senha uma vez para instalar o
+serviço de rede. `linmin-vpn install-service` faz o mesmo pelo terminal; os pacotes
+de distribuição já o incluem.
+
+### Linha de comando
+
+O Linmin VPN também pode ser controlado sem janela ou por scripts:
+
+```bash
+linmin-vpn up             # Conecta / liga a VPN
+linmin-vpn down           # Desconecta / desliga a VPN
+linmin-vpn status         # Estado em JSON: IP, fase e peers
+linmin-vpn networks       # Lista as redes e quem está nelas
+linmin-vpn create NAME    # Cria uma rede; pede a senha
+linmin-vpn join NAME      # Entra em uma rede; pede a senha
+linmin-vpn leave NAME     # Sai de uma rede
+linmin-vpn block PERSON   # Bloqueia tudo que vem dela, por nome ou endereço (unblock desfaz)
+linmin-vpn check          # Descobre o que impede os jogos de conectar
+linmin-vpn tune           # Corrige o que dá e testa de novo
+linmin-vpn report         # Relatório para informar bugs, sem nomes nem endereços
+linmin-vpn reset-radmin --new-identity  # Endereço novo e sem redes (undo-reset volta)
+linmin-vpn install-service  # Instala o serviço de rede (remove-service desfaz)
+linmin-vpn --tray         # Inicia direto na bandeja
+linmin-vpn --help         # Todos os comandos
+```
+
+`create` e `join` também leem a senha pela entrada padrão, para scripts. Ela nunca é
+um argumento, porque qualquer usuário do computador consegue vê-los.
+
+---
+
+## Compilando do código-fonte
+
+Você precisa do **Rust** (a versão do `rust-toolchain.toml`, que o rustup pega sozinho) e dos cabeçalhos do fontconfig e do xkbcommon.
+
+```bash
+git clone https://github.com/LinCastr/linmin-vpn.git
+cd linmin-vpn
+packaging/build.sh       # target/release/linmin-vpn, linmin-supervisor, linmin-vpnd
+packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz
+```
+
+`cargo test --workspace` roda os testes.
+
+---
+
+## Agradecimentos e créditos
+
+- **[openrad](https://github.com/gringoestrangeiro/openrad):** a implementação do protocolo em Rust (MIT), incluída em `crates/openrad` com mudanças.
+- **[Baptiste Rajaut (radmin-vpn-linux)](https://github.com/baptisterajaut/radmin-vpn-linux):** rodava o Radmin no Linux pelo Wine, base das versões anteriores deste app.
+- **[Slint](https://slint.dev/):** o toolkit nativo e leve da interface.
+
+---
+
+## Aviso legal e marcas
+
+O Linmin VPN é um projeto de código aberto, independente e comunitário da organização [LinCastr](https://github.com/LinCastr), e **não** é afiliado, endossado nem patrocinado pela **Famatech Corp.**
+
+*Radmin* e *Radmin VPN* são marcas registradas da Famatech Corp. O Linmin VPN não inclui nem executa nenhum binário da Famatech.
+
+---
+
+## Licença
+
+GPL-3.0-or-later. Veja [LICENSE](LICENSE).
