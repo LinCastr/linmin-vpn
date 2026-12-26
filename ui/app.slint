@@ -273,10 +273,7 @@ component Button inherits Rectangle {
         : root.danger ? (ta.pressed ? Theme.error.darker(35%) : ta.has-hover ? Theme.error.darker(20%) : Theme.error)
         : root.primary ? (ta.pressed ? Theme.accent.darker(15%) : ta.has-hover ? Theme.accent.brighter(10%) : Theme.accent)
         : (ta.pressed ? Theme.line : ta.has-hover ? Theme.hover : Theme.raised);
-    border-width: root.primary || root.danger ? 0 : 1px;
-    border-color: ta.has-hover && root.enabled && !root.primary && !root.danger ? Theme.dim : Theme.line;
     animate background { duration: 100ms; easing: ease-out; }
-    animate border-color { duration: 100ms; easing: ease-out; }
     label := Text {
         accessible-role: none;
         text: root.text;
@@ -342,8 +339,6 @@ component Segmented inherits Rectangle {
     height: 28px;
     border-radius: 6px;
     background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.line;
     HorizontalLayout {
         padding: 2px;
         spacing: 2px;
@@ -373,10 +368,9 @@ component Segmented inherits Rectangle {
 }
 
 component SectionLabel inherits Text {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    color: Theme.faint;
-    letter-spacing: 0.5px;
+    color: Theme.dim;
 }
 
 component Row inherits Rectangle {
@@ -421,10 +415,8 @@ component Divider inherits Rectangle {
 component Menu inherits Rectangle {
     callback dismissed;
     height: vl.preferred-height;
-    background: Theme.surface;
+    background: Theme.raised;
     border-radius: 6px;
-    border-width: 1px;
-    border-color: Theme.line;
     // Takes the focus, so that Tab goes to the first item and Esc closes it.
     fs := FocusScope {
         init => { self.focus(); }
@@ -537,8 +529,6 @@ component Dialog inherits Rectangle {
             height: vl.preferred-height;
             background: Theme.surface;
             border-radius: 8px;
-            border-width: 1px;
-            border-color: Theme.line;
             vl := VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
@@ -597,6 +587,39 @@ export component AppWindow inherits Window {
     in property <string> self-alias;
     in property <string> toast;
     in property <bool> toast-error;
+    // A closing menu or dialog stays until it has faded.
+    property <float> fade-menu-system: root.show-menu-system ? 1 : 0;
+    animate fade-menu-system { duration: root.show-menu-system ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-menu-network: root.show-menu-network ? 1 : 0;
+    animate fade-menu-network { duration: root.show-menu-network ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-context-peer: root.show-context-peer ? 1 : 0;
+    animate fade-context-peer { duration: root.show-context-peer ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-context-net: root.show-context-net ? 1 : 0;
+    animate fade-context-net { duration: root.show-context-net ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-context-empty: root.show-context-empty ? 1 : 0;
+    animate fade-context-empty { duration: root.show-context-empty ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-create-dialog: root.show-create-dialog ? 1 : 0;
+    animate fade-create-dialog { duration: root.show-create-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-join-dialog: root.show-join-dialog ? 1 : 0;
+    animate fade-join-dialog { duration: root.show-join-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-public-dialog: root.show-public-dialog ? 1 : 0;
+    animate fade-public-dialog { duration: root.show-public-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-kick-dialog: root.show-kick-dialog ? 1 : 0;
+    animate fade-kick-dialog { duration: root.show-kick-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-leave-dialog: root.show-leave-dialog ? 1 : 0;
+    animate fade-leave-dialog { duration: root.show-leave-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-delete-dialog: root.show-delete-dialog ? 1 : 0;
+    animate fade-delete-dialog { duration: root.show-delete-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-reset-dialog: root.show-reset-dialog ? 1 : 0;
+    animate fade-reset-dialog { duration: root.show-reset-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-undo-dialog: root.show-undo-dialog ? 1 : 0;
+    animate fade-undo-dialog { duration: root.show-undo-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-rename-dialog: root.show-rename-dialog ? 1 : 0;
+    animate fade-rename-dialog { duration: root.show-rename-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-props-dialog: root.show-props-dialog ? 1 : 0;
+    animate fade-props-dialog { duration: root.show-props-dialog ? 180ms : 110ms; easing: ease-out; }
+    property <float> fade-update-dialog: root.show-update-dialog ? 1 : 0;
+    animate fade-update-dialog { duration: root.show-update-dialog ? 180ms : 110ms; easing: ease-out; }
 
     // Menus superiores
     in-out property <bool> show-menu-system: false;
@@ -932,8 +955,6 @@ export component AppWindow inherits Window {
                 height: 20px;
                 border-radius: 10px;
                 background: root.update-available ? Theme.ok.with-alpha(upd-ta.has-hover ? 0.2 : 0.1) : (upd-ta.has-hover ? Theme.raised : transparent);
-                border-width: 1px;
-                border-color: root.update-available ? Theme.ok.with-alpha(0.5) : (upd-ta.has-hover ? Theme.line : transparent);
                 HorizontalLayout {
                     padding-left: 7px;
                     padding-right: 7px;
@@ -998,13 +1019,10 @@ export component AppWindow inherits Window {
             // Identity Header Card (Power Button + Name + IP + Status Pill)
             Rectangle {
                 vertical-stretch: 0;
-                background: Theme.surface;
                 border-radius: 6px;
-                border-width: 1px;
-                border-color: Theme.line;
                 HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
+                    padding-left: 4px;
+                    padding-right: 4px;
                     padding-top: 10px;
                     padding-bottom: 10px;
                     spacing: 12px;
@@ -1074,13 +1092,12 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
 
                 SectionLabel {
-                    text: @tr("NETWORKS") + (root.networks.length > 0 ? "  (" + root.networks.length + ")" : "");
+                    text: @tr("Networks") + (root.networks.length > 0 ? "  (" + root.networks.length + ")" : "");
                 }
 
                 // Lista de Redes com fundo para clique direito vazio
                 Rectangle {
                     vertical-stretch: 1;
-                    background: Theme.sidebar;
                     border-radius: 6px;
 
                     // Clique direito na área vazia da lista abre menu de criar/entrar
@@ -1165,10 +1182,8 @@ export component AppWindow inherits Window {
                                 Rectangle {
                                     height: 26px;
                                     border-radius: 4px;
-                                    background: nta.has-hover ? Theme.hover : Theme.raised;
+                                    background: nta.has-hover ? Theme.raised : Theme.surface;
                                     animate background { duration: 100ms; easing: ease-out; }
-                                    border-width: 1px;
-                                    border-color: Theme.line;
 
                                     nta := Tap {
                                         name: net.name + ", " + (net.disabled ? @tr("disabled") : net.online + "/" + net.total);
@@ -1626,7 +1641,7 @@ export component AppWindow inherits Window {
                 padding-right: 12px;
                 spacing: 4px;
                 alignment: start;
-                SectionLabel { text: @tr("APPEARANCE"); }
+                SectionLabel { text: @tr("Appearance"); }
                 Row {
                     title: @tr("Colors");
                     hint: root.wallust-available ? "" : @tr("No wallust palette found");
@@ -1647,7 +1662,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 Divider { }
-                SectionLabel { text: @tr("STARTUP"); }
+                SectionLabel { text: @tr("Startup"); }
                 Row {
                     clickable: true;
                     clicked => { root.set-autostart(!root.autostart); }
@@ -1676,7 +1691,6 @@ export component AppWindow inherits Window {
                     clickable: true;
                     clicked => { root.set-notify-online(!root.notify-online); }
                     title: @tr("Tell me when a friend comes online");
-                    hint: @tr("While this window is closed.");
                     Switch {
                         name: @tr("Tell me when a friend comes online");
                         passive: true;
@@ -1685,7 +1699,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 Divider { }
-                SectionLabel { text: @tr("NETWORK"); }
+                SectionLabel { text: @tr("Network"); }
                 Row {
                     clickable: true;
                     clicked => { root.set-open-firewall(!root.open-firewall); }
@@ -1713,7 +1727,7 @@ export component AppWindow inherits Window {
                 Row {
                     title: @tr("Ports closed to friends");
                     hint: root.blocked-status != "" ? root.blocked-status
-                        : @tr("For servers that are not games, such as 8080. Works with any firewall.");
+                        : @tr("For servers that are not games, such as 8080.");
                 }
                 HorizontalLayout {
                     padding-left: 6px;
@@ -1767,8 +1781,7 @@ export component AppWindow inherits Window {
                 Divider { }
                 Row {
                     title: @tr("Reset the VPN");
-                    hint: root.phase == 0 || root.phase == 4 ? @tr("Starts it over, for when it stops working.")
-                        : @tr("Turn the VPN off first.");
+                    hint: root.phase == 0 || root.phase == 4 ? "" : @tr("Turn the VPN off first.");
                     Button {
                         text: @tr("Reset…");
                         enabled: (root.phase == 0 || root.phase == 4) && !root.busy;
@@ -1777,7 +1790,6 @@ export component AppWindow inherits Window {
                 }
                 if root.can-undo-reset: Row {
                     title: @tr("Previous data");
-                    hint: @tr("Kept from before the reset.");
                     Button {
                         text: @tr("Restore…");
                         enabled: (root.phase == 0 || root.phase == 4) && !root.busy;
@@ -1797,8 +1809,8 @@ export component AppWindow inherits Window {
         height: 28px;
         background: Theme.raised;
         border-radius: 5px;
-        border-width: 1px;
-        border-color: root.toast-error ? Theme.error : Theme.line;
+        border-width: root.toast-error ? 1px : 0px;
+        border-color: Theme.error;
         HorizontalLayout {
             padding-left: 10px;
             padding-right: 10px;
@@ -1825,7 +1837,8 @@ export component AppWindow inherits Window {
         }
 
         // Top Dropdown Menu: Sistema
-        if root.show-menu-system: Menu {
+        if root.show-menu-system || root.fade-menu-system > 0: Menu {
+            opacity: root.fade-menu-system;
             dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y, root.height - self.height - 4px));
@@ -1866,7 +1879,8 @@ export component AppWindow inherits Window {
         }
 
         // Top Dropdown Menu: Rede
-        if root.show-menu-network: Menu {
+        if root.show-menu-network || root.fade-menu-network > 0: Menu {
+            opacity: root.fade-menu-network;
             dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y, root.height - self.height - 4px));
@@ -1895,7 +1909,8 @@ export component AppWindow inherits Window {
         }
 
         // Context Menu: Peer (clique direito no nó)
-        if root.show-context-peer: Menu {
+        if root.show-context-peer || root.fade-context-peer > 0: Menu {
+            opacity: root.fade-context-peer;
             dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x + self.width > root.width - 4px ? root.context-x - self.width : root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y + self.height > root.height - 4px ? root.context-y - self.height : root.context-y, root.height - self.height - 4px));
@@ -1967,7 +1982,8 @@ export component AppWindow inherits Window {
         }
 
         // Context Menu: Rede (clique direito na faixa da sala)
-        if root.show-context-net: Menu {
+        if root.show-context-net || root.fade-context-net > 0: Menu {
+            opacity: root.fade-context-net;
             dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x + self.width > root.width - 4px ? root.context-x - self.width : root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y + self.height > root.height - 4px ? root.context-y - self.height : root.context-y, root.height - self.height - 4px));
@@ -2024,7 +2040,8 @@ export component AppWindow inherits Window {
         }
 
         // Context Menu: Área Vazia da Lista
-        if root.show-context-empty: Menu {
+        if root.show-context-empty || root.fade-context-empty > 0: Menu {
+            opacity: root.fade-context-empty;
             dismissed => { root.close-menus(); }
             x: max(4px, min(root.context-x + self.width > root.width - 4px ? root.context-x - self.width : root.context-x, root.width - self.width - 4px));
             y: max(4px, min(root.context-y + self.height > root.height - 4px ? root.context-y - self.height : root.context-y, root.height - self.height - 4px));
@@ -2055,7 +2072,8 @@ export component AppWindow inherits Window {
 
     // Modal dialogs. They close only when the action was accepted; on a
     // validation error the dialog stays open with the message inside it.
-    if root.show-create-dialog: Dialog {
+    if root.show-create-dialog || root.fade-create-dialog > 0: Dialog {
+        opacity: root.fade-create-dialog;
         title: @tr("Create network");
         error: root.dialog-error;
         accept-text: root.dialog-busy ? @tr("Creating...") : @tr("Create");
@@ -2115,7 +2133,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-join-dialog: Dialog {
+    if root.show-join-dialog || root.fade-join-dialog > 0: Dialog {
+        opacity: root.fade-join-dialog;
         title: @tr("Join network");
         error: root.dialog-error;
         accept-text: root.dialog-busy ? @tr("Joining...") : @tr("Join");
@@ -2145,7 +2164,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-public-dialog: Dialog {
+    if root.show-public-dialog || root.fade-public-dialog > 0: Dialog {
+        opacity: root.fade-public-dialog;
         title: @tr("Join “{}”?", root.pending-net-name);
         error: root.dialog-error;
         accept-text: root.dialog-busy ? @tr("Joining...") : @tr("Join");
@@ -2161,7 +2181,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-kick-dialog: Dialog {
+    if root.show-kick-dialog || root.fade-kick-dialog > 0: Dialog {
+        opacity: root.fade-kick-dialog;
         title: @tr("Remove “{}”?", root.pending-peer-name);
         accept-text: @tr("Remove");
         danger: true;
@@ -2179,7 +2200,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-leave-dialog: Dialog {
+    if root.show-leave-dialog || root.fade-leave-dialog > 0: Dialog {
+        opacity: root.fade-leave-dialog;
         title: @tr("Leave “{}”?", root.pending-net-name);
         accept-text: @tr("Leave");
         focus-self: true;
@@ -2196,7 +2218,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-delete-dialog: Dialog {
+    if root.show-delete-dialog || root.fade-delete-dialog > 0: Dialog {
+        opacity: root.fade-delete-dialog;
         title: @tr("Delete “{}”?", root.pending-net-name);
         accept-text: @tr("Delete");
         danger: true;
@@ -2214,7 +2237,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-reset-dialog: Dialog {
+    if root.show-reset-dialog || root.fade-reset-dialog > 0: Dialog {
+        opacity: root.fade-reset-dialog;
         title: @tr("Reset the VPN?");
         accept-text: @tr("Reset");
         danger: true;
@@ -2253,7 +2277,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-undo-dialog: Dialog {
+    if root.show-undo-dialog || root.fade-undo-dialog > 0: Dialog {
+        opacity: root.fade-undo-dialog;
         title: @tr("Go back to the previous data?");
         accept-text: @tr("Restore");
         danger: true;
@@ -2271,7 +2296,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-rename-dialog: Dialog {
+    if root.show-rename-dialog || root.fade-rename-dialog > 0: Dialog {
+        opacity: root.fade-rename-dialog;
         title: @tr("Change name");
         error: root.dialog-error;
         accept-text: @tr("Rename");
@@ -2290,7 +2316,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-props-dialog: Dialog {
+    if root.show-props-dialog || root.fade-props-dialog > 0: Dialog {
+        opacity: root.fade-props-dialog;
         title: @tr("Network properties");
         error: root.dialog-error;
         accept-text: @tr("Save");
@@ -2381,7 +2408,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.show-update-dialog: Dialog {
+    if root.show-update-dialog || root.fade-update-dialog > 0: Dialog {
+        opacity: root.fade-update-dialog;
         title: @tr("Update Available");
         accept-text: root.updating ? @tr("Updating…") : @tr("Update Now");
         accept-enabled: !root.updating;

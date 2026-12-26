@@ -33,7 +33,7 @@ It is a clean desktop application in Rust:
 - **Ways out of trouble:** a report for bug reports without names or addresses, and a reset of Radmin that can be undone.
 - **Nothing to download:** everything is in the package. A machine that already ran Radmin under Wine keeps its address and networks.
 - **Theming:** follows [wallust](https://github.com/huacnlee/wallust) colors when present.
-- **Stays connected:** after sleep, another network or a crash of Radmin's service, it connects again by itself.
+- **Stays connected:** after sleep, a change of network or a dropped connection, it connects again by itself.
 - **Tells you who is there:** a notification when a friend comes online or asks to join while the window is closed, and a mark on friends reached through Radmin's servers instead of directly.
 - **Block a person:** nothing they send reaches your machine, in any network.
 - **English, Brazilian Portuguese, Spanish and Russian**, and it works with the keyboard alone and with screen readers.

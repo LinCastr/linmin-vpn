@@ -6,8 +6,8 @@ msgstr ""
 msgid "Allow"
 msgstr "Permitir"
 
-msgid "APPEARANCE"
-msgstr "APARIENCIA"
+msgid "Appearance"
+msgstr "Apariencia"
 
 msgid "Asks for the admin password."
 msgstr "Pide la contraseña de administrador."
@@ -42,8 +42,8 @@ msgstr "Abrir"
 msgid "Settings"
 msgstr "Ajustes"
 
-msgid "STARTUP"
-msgstr "INICIO"
+msgid "Startup"
+msgstr "Inicio"
 
 msgid "Start with the session"
 msgstr "Iniciar con la sesión"
@@ -63,8 +63,8 @@ msgstr "Encender la VPN al iniciar"
 msgid "Update"
 msgstr "Actualizar"
 
-msgid "NETWORKS"
-msgstr "REDES"
+msgid "Networks"
+msgstr "Redes"
 
 msgid "Leave"
 msgstr "Salir"
@@ -240,9 +240,6 @@ msgstr "Desinstalar"
 msgid "Change name"
 msgstr "Cambiar nombre"
 
-msgid "NETWORK"
-msgstr "RED"
-
 msgid "Open the firewall for games"
 msgstr "Abrir el cortafuegos para juegos"
 
@@ -288,17 +285,14 @@ msgstr "Perdidos"
 msgid "Ports closed to friends"
 msgstr "Puertos cerrados para tus amigos"
 
-msgid "For servers that are not games, such as 8080. Works with any firewall."
-msgstr "Para servidores que no son juegos, como 8080. Funciona con cualquier cortafuegos."
+msgid "For servers that are not games, such as 8080."
+msgstr "Para servidores que no son juegos, como 8080."
 
 msgid "None"
 msgstr "Ninguno"
 
 msgid "Reset the VPN"
 msgstr "Restablecer la VPN"
-
-msgid "Starts it over, for when it stops working."
-msgstr "Empieza de cero, para cuando deje de funcionar."
 
 msgid "Turn the VPN off first."
 msgstr "Apaga antes la VPN."
@@ -308,9 +302,6 @@ msgstr "Restablecer…"
 
 msgid "Previous data"
 msgstr "Datos anteriores"
-
-msgid "Kept from before the reset."
-msgstr "Guardada antes de restablecer."
 
 msgid "Restore…"
 msgstr "Recuperar…"
@@ -416,6 +407,3 @@ msgstr "vía servidor"
 
 msgid "Tell me when a friend comes online"
 msgstr "Avisar cuando un amigo se conecte"
-
-msgid "While this window is closed."
-msgstr "Mientras esta ventana esté cerrada."

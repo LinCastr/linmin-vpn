@@ -19,7 +19,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
     curl \
-    gcc-mingw-w64-i686-win32 \
     libfontconfig1-dev \
     libxkbcommon-dev \
     pkg-config \
@@ -40,7 +39,7 @@ RUN rustup toolchain install
 
 COPY . .
 RUN test -n "$SOURCE_DATE_EPOCH" || { echo "pass --build-arg SOURCE_DATE_EPOCH=…" >&2; exit 1; }
-RUN LINMIN_RELAY_CC=i686-w64-mingw32-gcc-win32 packaging/build.sh
+RUN packaging/build.sh
 RUN packaging/check-glibc.sh "$MAX_GLIBC"
 RUN packaging/bundle.sh && packaging/deb/build.sh
 
