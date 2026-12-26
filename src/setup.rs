@@ -104,11 +104,10 @@ pub fn save_network_cache(id: &str, allow_without_password: bool, block_new_memb
         let _ = fs::create_dir_all(dir);
     }
     let tmp = p.with_extension("json.tmp");
-    if let Ok(data) = serde_json::to_string_pretty(&cache) {
-        if fs::write(&tmp, data).is_ok() {
+    if let Ok(data) = serde_json::to_string_pretty(&cache)
+        && fs::write(&tmp, data).is_ok() {
             let _ = fs::rename(tmp, p);
         }
-    }
 }
 
 // Network service ------------------------------------------------------------

@@ -1,7 +1,7 @@
 //! The one contract between the Linmin VPN front end and its supervisor.
 //!
 //! The front end links this crate and nothing else from the backend, so it has
-//! no way to reach Wine, the prefix, or the Radmin pipe: everything it can ask
+//! no way to reach the network engine or the system: everything it can ask
 //! for is a [`Request`], and everything it can learn is a [`Response`].
 //!
 //! Transport: a Unix stream socket in the user's runtime directory. A client
@@ -21,7 +21,7 @@ pub use wire::{MAX_LINE, read_message, same_user, write_message};
 use std::path::PathBuf;
 
 /// Bump on any incompatible change to [`Request`] or [`Response`].
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Private per-user directory for the sockets, `$XDG_RUNTIME_DIR/linmin-vpn`.
 /// Without a session runtime directory, a per-uid directory under `/tmp`.

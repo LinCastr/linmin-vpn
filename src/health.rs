@@ -122,21 +122,6 @@ fn finding(f: &Finding) -> (String, String) {
                 "Если вы создадите игру, друзья могут не войти."
             ),
         ),
-        Finding::PortMapping(Extra::Active(ports)) => {
-            (tr!("Router: port open ({ports})", "Roteador: porta aberta ({ports})", "Router: puerto abierto ({ports})", "Роутер: порт открыт ({ports})"), ok())
-        }
-        Finding::PortMapping(Extra::Failed(f)) => {
-            (tr!("Router: no port open", "Roteador: nenhuma porta aberta", "Router: ningún puerto abierto", "Роутер: открытых портов нет"), describe(f))
-        }
-        Finding::PortMapping(_) => (
-            tr!("Router: no port open", "Roteador: nenhuma porta aberta", "Router: ningún puerto abierto", "Роутер: открытых портов нет"),
-            tr!(
-                "Connections may go through Radmin's servers.",
-                "As conexões podem passar pelos servidores do Radmin.",
-                "Las conexiones pueden pasar por los servidores de Radmin.",
-                "Подключения могут идти через серверы Radmin."
-            ),
-        ),
         Finding::Nat(nat) => describe_nat(*nat),
         Finding::WithinReach(listeners) => {
             let programs = programs(listeners);
@@ -279,15 +264,6 @@ fn peer(p: &PeerHealth) -> Line {
         String::new()
     };
     Line { verdict: p.verdict(), title: format!("{name}: {}", facts.join(", ")), advice }
-}
-
-pub fn no_sandbox_advice() -> String {
-    tr!(
-        "Install bubblewrap. If it is installed, the system forbids user namespaces.",
-        "Instale o bubblewrap. Se já estiver instalado, o sistema proíbe user namespaces.",
-        "Instala bubblewrap. Si ya está instalado, el sistema prohíbe los espacios de nombres de usuario.",
-        "Установите bubblewrap. Если он установлен, система запрещает пользовательские пространства имён."
-    )
 }
 
 #[cfg(test)]

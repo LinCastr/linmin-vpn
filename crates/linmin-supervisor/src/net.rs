@@ -19,7 +19,7 @@ pub enum NetOp {
     AddV6(std::net::Ipv6Addr),
 }
 
-/// Fixed by the runtime's components.
+/// The name Radmin VPN gives its adapter.
 pub const DEV: &str = "radminvpn0";
 const SERVICE: &str = "io.github.lincastr.LinminVpn1";
 const PATH: &str = "/io/github/lincastr/LinminVpn1";

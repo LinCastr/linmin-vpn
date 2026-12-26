@@ -33,13 +33,12 @@ pub enum Finding {
     Interface { up: bool, mtu: u32 },
     /// This machine's address on the VPN interface.
     Address(Option<Ipv4Addr>),
-    /// Whether the Radmin service under Wine talks to us.
+    /// Whether the network engine talks to us.
     RadminService { answers: bool },
     /// Whether traffic to peers leaves through the VPN, and if not, what
     /// address it leaves from.
     Route { elsewhere: Option<Ipv4Addr> },
     Firewall(Extra),
-    PortMapping(Extra),
     Nat(Nat),
     /// Programs that wait for connections where peers cannot reach them. For
     /// most that is on purpose; for a game it is not.
@@ -125,8 +124,8 @@ impl Finding {
             Self::RadminService { answers } => if *answers { Good } else { Bad },
             Self::Route { elsewhere } => if elsewhere.is_none() { Good } else { Bad },
             Self::Firewall(Extra::Failed(_)) => Bad,
-            Self::Firewall(Extra::Active(_)) | Self::PortMapping(Extra::Active(_)) => Good,
-            Self::Firewall(_) | Self::PortMapping(_) => Warning,
+            Self::Firewall(Extra::Active(_)) => Good,
+            Self::Firewall(_) => Warning,
             Self::Nat(Nat::None | Nat::Friendly) => Good,
             Self::Nat(_) => Warning,
             Self::OutOfReach(_) | Self::WithinReach(_) => Note,
@@ -142,7 +141,7 @@ impl Finding {
             Self::Route { elsewhere } => elsewhere.is_some(),
             // Refused once is not refused for good.
             Self::Firewall(Extra::Failed(f)) => f.code == FaultCode::NotAuthorized,
-            Self::Firewall(e) | Self::PortMapping(e) => *e == Extra::Off,
+            Self::Firewall(e) => *e == Extra::Off,
             _ => false,
         }
     }

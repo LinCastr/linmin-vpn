@@ -172,16 +172,6 @@ pub enum FaultCode {
     /// The supervisor could not be found, started or reached.
     SupervisorUnavailable,
     BadRequest,
-    /// This Radmin installation has no window of its own (any more).
-    WindowMissing,
-    /// The runtime has not been downloaded yet.
-    RuntimeMissing,
-    /// A runtime file does not match its pinned checksum.
-    RuntimeCorrupt,
-    /// Download or installation of a component failed.
-    InstallFailed,
-    /// Wine could not create or update its prefix.
-    PrefixFailed,
     /// The network helper is missing or did not answer.
     NetworkHelperUnavailable,
     /// Polkit refused, or the user closed its dialog.
@@ -192,20 +182,8 @@ pub enum FaultCode {
     InterfaceBusy,
     /// The local firewall could not be opened.
     FirewallFailed,
-    /// Radmin has no port open for others yet, so there is nothing to forward.
-    NoOpenPort,
-    /// No router on this network answers UPnP.
-    NoGateway,
-    /// The router refused to forward the port.
-    PortMappingFailed,
     /// The Radmin service stopped.
     ServiceExited,
-    /// The Radmin servers never registered this machine.
-    HandshakeRejected,
-    /// Registered, but the adapter never became ready.
-    ServiceNotReady,
-    /// The Radmin service inside the prefix is too old.
-    UnsupportedVersion,
     /// The VPN is off, or the service pipe is not connected yet.
     NotConnected,
     /// The Radmin service refused a command; the number is its own code.
@@ -243,26 +221,10 @@ pub enum Phase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
-    CheckingRuntime,
-    /// First run only.
-    CreatingPrefix,
-    /// First run only.
-    InstallingRadmin,
-    PreparingPrefix,
     CreatingInterface,
-    ConfiguringAdapter,
     StartingService,
     /// The service is up and talks to the Radmin servers.
     Connecting,
-}
-
-/// Something that works, but not the way it should. Never silent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Notice {
-    /// bubblewrap is missing or may not create namespaces here, so Wine runs
-    /// without file system isolation.
-    NoSandbox,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -278,9 +240,7 @@ pub struct Snapshot {
     pub networks: Option<Vec<Network>>,
     /// Peers the kernel has seen, for when `networks` is not available yet.
     pub seen: Vec<Ipv4Addr>,
-    pub notices: Vec<Notice>,
     pub firewall: Extra,
-    pub port_mapping: Extra,
     /// Whether [`Options::blocked_ports`] are closed. A supervisor from before
     /// they existed says nothing, which reads as `Off`.
     #[serde(default)]

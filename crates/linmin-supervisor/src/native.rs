@@ -221,11 +221,10 @@ impl Native {
             s.live = None;
             (s.daemon.take(), s.service.take())
         };
-        if let Some(service) = service {
-            if command(Rad::Stop).is_ok() {
+        if let Some(service) = service
+            && command(Rad::Stop).is_ok() {
                 let _ = service.join();
             }
-        }
         if let Some(daemon) = daemon {
             daemon.close();
         }
@@ -246,13 +245,12 @@ impl Native {
         };
         let me = Arc::clone(self);
         std::thread::spawn(move || {
-            if let Err(e) = me.bring_up(generation) {
-                if me.inner.lock().unwrap().generation == generation {
+            if let Err(e) = me.bring_up(generation)
+                && me.inner.lock().unwrap().generation == generation {
                     me.close();
                     me.inner.lock().unwrap().phase =
                         Phase::Failed(Fault::new(FaultCode::NetworkFailed, format!("{e:#}")));
                 }
-            }
         });
     }
 
@@ -378,13 +376,13 @@ impl Native {
 
     fn check(&self) -> ipc::Health {
         let snapshot = self.snapshot();
-        let health = if snapshot.phase == Phase::On {
+        
+        if snapshot.phase == Phase::On {
             let blocked = self.inner.lock().unwrap().options.blocked_ports.clone();
             health::check_on(&snapshot, true, None, &blocked)
         } else {
             health::check_off()
-        };
-        health
+        }
     }
 
     /// Changes this session only.
@@ -505,7 +503,6 @@ impl Native {
         Snapshot {
             phase: s.phase.clone(),
             firewall: s.firewall.clone(),
-            port_mapping: ipc::Extra::Off,
             blocked: s.blocked.clone(),
             blocked_peers: s.blocked_peers.clone(),
             can_undo_reset: aside().exists(),
@@ -514,7 +511,6 @@ impl Native {
             alias: s.alias.clone(),
             networks: s.live.as_ref().filter(|_| on).map(|l| networks(l, s.rid, &s.latencies, &s.chats)),
             seen: vec![],
-            notices: vec![],
             log: data_path().join("service.log").to_string_lossy().into_owned(),
         }
     }

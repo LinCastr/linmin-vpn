@@ -207,22 +207,6 @@ pub fn describe(f: &Fault) -> String {
             "El servicio en segundo plano no arrancó: {m}",
             "Фоновая служба не запустилась: {m}"
         ),
-        FaultCode::RuntimeMissing => tr!(
-            "The Radmin runtime is not installed yet",
-            "O ambiente do Radmin ainda não foi instalado",
-            "El entorno de Radmin aún no está instalado",
-            "Среда Radmin ещё не установлена"
-        ),
-        FaultCode::RuntimeCorrupt => tr!(
-            "The Radmin runtime is damaged; download it again: {m}",
-            "O ambiente do Radmin está corrompido; baixe de novo: {m}",
-            "El entorno de Radmin está dañado; descárgalo de nuevo: {m}",
-            "Среда Radmin повреждена, скачайте её заново: {m}"
-        ),
-        FaultCode::InstallFailed => tr!("Installation failed: {m}", "A instalação falhou: {m}", "La instalación falló: {m}", "Установка не удалась: {m}"),
-        FaultCode::PrefixFailed => {
-            tr!("Wine could not prepare its prefix: {m}", "O Wine não preparou o prefixo: {m}", "Wine no pudo preparar su carpeta: {m}", "Wine не смог подготовить свою папку: {m}")
-        }
         FaultCode::NetworkHelperUnavailable => tr!(
             "The network helper is not available: {m}",
             "O serviço de rede não está disponível: {m}",
@@ -245,48 +229,9 @@ pub fn describe(f: &Fault) -> String {
         FaultCode::FirewallFailed => {
             tr!("Could not open the firewall: {m}", "Não foi possível abrir o firewall: {m}", "No se pudo abrir el cortafuegos: {m}", "Не удалось открыть межсетевой экран: {m}")
         }
-        FaultCode::NoOpenPort => tr!(
-            "Waiting for Radmin to open its port.",
-            "Esperando o Radmin abrir a porta dele.",
-            "Esperando a que Radmin abra su puerto.",
-            "Ожидание, пока Radmin откроет свой порт."
-        ),
-        FaultCode::NoGateway => tr!(
-            "The router does not answer UPnP.",
-            "O roteador não responde a UPnP.",
-            "El router no responde a UPnP.",
-            "Роутер не отвечает по UPnP."
-        ),
-        FaultCode::PortMappingFailed => {
-            tr!("The router refused the port: {m}", "O roteador recusou a porta: {m}", "El router rechazó el puerto: {m}", "Роутер отказал в открытии порта: {m}")
-        }
         FaultCode::ServiceExited => {
             tr!("The Radmin service stopped: {m}", "O serviço do Radmin parou: {m}", "El servicio de Radmin se detuvo: {m}", "Служба Radmin остановилась: {m}")
         }
-        FaultCode::HandshakeRejected => tr!(
-            "The Radmin servers did not accept the connection: {m}",
-            "Os servidores do Radmin não aceitaram a conexão: {m}",
-            "Los servidores de Radmin no aceptaron la conexión: {m}",
-            "Серверы Radmin не приняли подключение: {m}"
-        ),
-        FaultCode::ServiceNotReady => tr!(
-            "The Radmin service did not become ready: {m}",
-            "O serviço do Radmin não ficou pronto: {m}",
-            "El servicio de Radmin no llegó a estar listo: {m}",
-            "Служба Radmin так и не стала готова: {m}"
-        ),
-        FaultCode::UnsupportedVersion => tr!(
-            "This Radmin version is not supported: {m}",
-            "Esta versão do Radmin não é compatível: {m}",
-            "Esta versión de Radmin no es compatible: {m}",
-            "Эта версия Radmin не поддерживается: {m}"
-        ),
-        FaultCode::WindowMissing => tr!(
-            "Radmin removed its own window when it updated itself. The VPN does not need it.",
-            "O Radmin apagou a própria janela ao se atualizar. A VPN não precisa dela.",
-            "Radmin eliminó su propia ventana al actualizarse. La VPN no la necesita.",
-            "Radmin удалил своё окно при самообновлении. Для работы VPN оно не нужно."
-        ),
         FaultCode::BadRequest | FaultCode::Internal => m.clone(),
     }
 }
@@ -304,21 +249,9 @@ pub fn describe_extra(e: &Extra) -> String {
 /// What the user reads while the VPN starts.
 pub fn describe_step(step: Step) -> String {
     match step {
-        Step::CheckingRuntime => tr!("Checking the Radmin files…", "Conferindo os arquivos do Radmin…", "Comprobando los archivos de Radmin…", "Проверка файлов Radmin…"),
-        Step::CreatingPrefix => tr!(
-            "First run: creating the Wine prefix…",
-            "Primeira vez: criando o prefixo do Wine…",
-            "Primer uso: creando la carpeta de Wine…",
-            "Первый запуск: создание папки Wine…"
-        ),
-        Step::InstallingRadmin => {
-            tr!("First run: installing Radmin VPN…", "Primeira vez: instalando o Radmin VPN…", "Primer uso: instalando Radmin VPN…", "Первый запуск: установка Radmin VPN…")
-        }
-        Step::PreparingPrefix => tr!("Preparing Wine…", "Preparando o Wine…", "Preparando Wine…", "Подготовка Wine…"),
         Step::CreatingInterface => {
             tr!("Creating the network interface…", "Criando a interface de rede…", "Creando la interfaz de red…", "Создание сетевого интерфейса…")
         }
-        Step::ConfiguringAdapter => tr!("Configuring the adapter…", "Configurando o adaptador…", "Configurando el adaptador…", "Настройка адаптера…"),
         Step::StartingService => tr!("Starting the Radmin service…", "Iniciando o serviço do Radmin…", "Iniciando el servicio de Radmin…", "Запуск службы Radmin…"),
         Step::Connecting => {
             tr!("Connecting to the Radmin servers…", "Conectando aos servidores do Radmin…", "Conectando con los servidores de Radmin…", "Подключение к серверам Radmin…")
