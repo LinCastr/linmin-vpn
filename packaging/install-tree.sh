@@ -26,3 +26,4 @@ file 644 data/linmin-vpn.desktop share/applications/linmin-vpn.desktop
 file 644 data/linmin-vpn.png     share/icons/hicolor/256x256/apps/linmin-vpn.png
 file 644 data/io.github.lincastr.linmin-vpn.metainfo.xml share/metainfo/io.github.lincastr.linmin-vpn.metainfo.xml
 file 644 LICENSE share/licenses/linmin-vpn/LICENSE
+file 644 crates/openrad/LICENSE share/licenses/linmin-vpn/LICENSE.openrad

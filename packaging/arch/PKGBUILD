@@ -1,6 +1,6 @@
 # Maintainer: LinCastr <https://github.com/LinCastr>
 pkgname=linmin-vpn
-pkgver=0.4.1
+pkgver=1.0.0
 pkgrel=1
 pkgdesc='Native window and tray icon for Radmin VPN'
 arch=('x86_64')
