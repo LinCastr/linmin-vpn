@@ -1111,7 +1111,7 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if root.networks.length == 0: VerticalLayout {
+                    if root.networks.length == 0 && root.phase != 1 && root.phase != 3: VerticalLayout {
                         alignment: center;
                         spacing: 8px;
                         Text {
