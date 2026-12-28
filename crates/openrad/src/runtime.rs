@@ -70,13 +70,13 @@ impl std::fmt::Debug for InterfaceDescriptor {
         f.write_str("InterfaceDescriptor")
     }
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn adopt_interface(file: std::fs::File, name: &str) -> Result<Tap> {
     Tap::from_descriptor_named(file, name)
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn adopt_interface(_: std::fs::File, _: &str) -> Result<Tap> {
-    bail!("frontend interface authorization is only supported on Linux")
+    bail!("frontend interface authorization is only supported on Linux and macOS")
 }
 
 /// Shown while a terminal frontend is asking for sudo on the service's behalf.
@@ -2264,10 +2264,10 @@ pub fn run(
                 }
                 let forwarding = (|| -> Result<()> {
                     for _ in 0..64 {
-                        // The Linux TAP descriptor is nonblocking and reports
+                        // The TAP descriptor is nonblocking and reports
                         // WouldBlock below, so a separate poll per frame would
                         // only add a system call.
-                        #[cfg(not(target_os = "linux"))]
+                        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                         if !t.ready(0)? {
                             break;
                         }

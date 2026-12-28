@@ -1031,7 +1031,7 @@ impl Enet {
         if wake.is_none() {
             remaining = remaining.min(Duration::from_millis(50));
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use std::os::fd::AsRawFd;
             if let Some(wake) = wake {
@@ -1057,7 +1057,7 @@ impl Enet {
                 std::thread::sleep(remaining.min(Duration::from_millis(2)));
             }
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         std::thread::sleep(remaining.min(Duration::from_millis(2)));
         Ok(())
     }

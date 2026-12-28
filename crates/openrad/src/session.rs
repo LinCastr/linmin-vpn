@@ -313,7 +313,7 @@ impl Framed {
             // Read-ahead bytes are invisible to the kernel's readiness state.
             return Ok(true);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use std::os::fd::AsRawFd;
             let until = Instant::now() + Duration::from_millis(timeout_ms.max(0) as u64);
@@ -333,7 +333,7 @@ impl Framed {
                 }
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         self.ready_peek(timeout_ms)
     }
     pub(crate) fn ready_or_wake(&self, timeout_ms: i32, wake: &crate::wake::Wake) -> Result<bool> {
@@ -341,7 +341,7 @@ impl Framed {
         if self.start != self.end {
             return Ok(true);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let ready = {
             use std::os::fd::AsRawFd;
             wake.wait(
@@ -356,7 +356,7 @@ impl Framed {
             }
             self.ready_windows_poll(timeout_ms.min(50))?
         };
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let ready = {
             if wake.is_pending() {
                 return Ok(false);
@@ -393,7 +393,7 @@ impl Framed {
         Ok(result > 0 && poll.revents & (POLLIN | POLLERR | POLLHUP) != 0)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn ready_peek(&self, timeout_ms: i32) -> Result<bool> {
         // peek preserves framing; this also reports EOF as readable.
         let until = Instant::now() + Duration::from_millis(timeout_ms.max(0) as u64);
@@ -903,7 +903,7 @@ mod checksum_tests {
         }
     }
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn readable(fd: i32, timeout_ms: i32) -> Result<bool> {
     let mut p = libc::pollfd {
         fd,
