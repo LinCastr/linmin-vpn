@@ -117,8 +117,8 @@ packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz
 
 ### macOS (experimental)
 
-There is code for macOS 11 and newer, but nobody has used it on a real Mac yet, and no
-release has it. `packaging/macos/build.sh` makes `dist/linmin-vpn-macos.zip` on a Mac.
+There is a [beta](https://github.com/LinCastr/linmin-vpn/releases/tag/macos-beta-1) for macOS 11 and newer. It has
+only run in automated tests so far. `packaging/macos/build.sh` makes `dist/linmin-vpn-macos.zip` on a Mac.
 Apple did not sign it, so macOS refuses a downloaded copy until you run
 `xattr -dr com.apple.quarantine "Linmin VPN.app"`.
 
