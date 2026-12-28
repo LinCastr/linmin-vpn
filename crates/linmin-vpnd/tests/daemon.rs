@@ -1,6 +1,7 @@
 //! The real daemon on a private bus, with a stand-in for polkit, in user and
 //! network namespaces of its own. Being root there is being root over nothing
 //! else, so this needs no privileges and cannot touch the machine's network.
+#![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

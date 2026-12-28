@@ -39,6 +39,7 @@ pub fn run(program: &str, args: &[&str]) -> Result<()> {
     output(program, args).map(|_| ())
 }
 
+#[cfg(target_os = "linux")]
 pub fn exists(program: &str) -> bool {
     PATH.split(':').any(|dir| std::path::Path::new(dir).join(program).is_file())
 }

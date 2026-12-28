@@ -9,8 +9,14 @@ description = "Privileged half of Linmin VPN: the radminvpn0 interface and its f
 [dependencies]
 anyhow.workspace = true
 libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 serde_json.workspace = true
 zbus.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+linmin-ipc.workspace = true
+
 [dev-dependencies]
+linmin-ipc.workspace = true
 serde.workspace = true

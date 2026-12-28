@@ -1,21 +1,20 @@
 //! The native engine: openrad speaks Radmin's protocol, no Wine.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Snapshot, Step};
 use openrad::daemon::{self, DataDir, MemberActionWire, Request as Rad};
 use openrad::runtime::{PeerState, Snapshot as RadSnapshot};
 
-use crate::net::NetOp;
+use crate::net::{NetOp, Tuning};
 use crate::{health, net};
 use crate::probe::{Latencies, Pinger};
 
@@ -122,30 +121,22 @@ fn register(dir: &DataDir) -> Result<()> {
         openrad::protocol::Identity::from_secret(record.as_bytes())?.save(&reports)?;
         return Ok(());
     }
-    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    let name = match name.trim() {
-        "" => "linux",
-        name => name,
-    };
-    openrad::session::Session::provision(&server.modulus, name, &server.host, &reports)?;
+    openrad::session::Session::provision(&server.modulus, &hostname(), &server.host, &reports)?;
     Ok(())
 }
 
-/// Attaches to the interface the privileged daemon made for this user.
-fn open_tap() -> Result<File> {
-    let file = OpenOptions::new().read(true).write(true).open("/dev/net/tun").context("open /dev/net/tun")?;
-    // SAFETY: an ifreq with a NUL-terminated name, for TUNSETIFF.
-    unsafe {
-        let mut request: libc::ifreq = std::mem::zeroed();
-        for (to, from) in request.ifr_name.iter_mut().zip(openrad::tap::DEFAULT_LINUX_INTERFACE_NAME.bytes()) {
-            *to = from as libc::c_char;
-        }
-        request.ifr_ifru.ifru_flags = (libc::IFF_TAP | libc::IFF_NO_PI) as libc::c_short;
-        if libc::ioctl(file.as_raw_fd(), libc::TUNSETIFF, &request) != 0 {
-            bail!("attach to the interface: {}", std::io::Error::last_os_error());
-        }
+/// The name of this computer, as friends will see it.
+fn hostname() -> String {
+    let mut name = [0u8; 256];
+    // SAFETY: the pointer and length are those of a live buffer. Its last byte
+    // stays 0 whatever happens.
+    unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) };
+    let name = std::ffi::CStr::from_bytes_until_nul(&name).unwrap_or_default().to_string_lossy();
+    // macOS adds the suffix it announces itself with.
+    match name.trim().trim_end_matches(".local") {
+        "" => std::env::consts::OS.into(),
+        name => name.into(),
     }
-    Ok(file)
 }
 
 /// It may not be listening yet, so this asks until it hears or ends.
@@ -160,8 +151,8 @@ fn stop_service(service: JoinHandle<()>) {
     let _ = service.join();
 }
 
-fn give_interface() -> Result<()> {
-    let reply = daemon::attach_interface(&data_dir()?, open_tap()?)?;
+fn give_interface(net: &net::Net) -> Result<()> {
+    let reply = daemon::attach_interface(&data_dir()?, net.open_tap()?)?;
     if !reply.ok {
         bail!("the service refused the interface: {}", reply.message);
     }
@@ -289,7 +280,7 @@ impl Native {
         let [a, b, c, d] = vip.octets();
         self.step(generation, Step::CreatingInterface)?;
         let daemon = Arc::new(net::Net::connect()?);
-        daemon.apply(&NetOp::Open { mac: format!("02:1a:{a:02x}:{b:02x}:{c:02x}:{d:02x}") })?;
+        daemon.apply(&NetOp::Open { mac: [0x02, 0x1a, a, b, c, d] })?;
         {
             let mut s = self.inner.lock().unwrap();
             if s.generation != generation {
@@ -301,7 +292,7 @@ impl Native {
         daemon.apply(&NetOp::AddV4(vip))?;
         let v6 = Ipv6Addr::new(0xfdfd, 0, 0, 0, 0, 0, u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
         daemon.apply(&NetOp::AddV6(v6))?;
-        open_tap()
+        daemon.open_tap()
     }
 
     fn bring_up(&self, generation: u64) -> Result<()> {
@@ -381,7 +372,7 @@ impl Native {
         };
         let blocked = list(options.blocked_ports.len(), daemon.block_ports(&options.blocked_ports));
         let blocked_peers = list(options.blocked_peers.len(), daemon.block_peers(&options.blocked_peers));
-        let _ = daemon.tune("lan_broadcast", options.lan_broadcast.into());
+        let _ = daemon.tune(Tuning::LanBroadcast(options.lan_broadcast));
         let mut s = self.inner.lock().unwrap();
         (s.firewall, s.blocked, s.blocked_peers) = (firewall, blocked, blocked_peers);
     }
@@ -426,10 +417,10 @@ impl Native {
         let daemon = daemon.ok_or_else(|| Fault::new(FaultCode::NotConnected, "the VPN is off"))?;
         let found = self.check();
         if found.findings.iter().any(|f| matches!(f, ipc::Finding::Route { elsewhere: Some(_) })) {
-            daemon.tune("route_priority", true.into())?;
+            daemon.tune(Tuning::RoutePriority(true))?;
         }
         if let Some(mtu) = found.better_mtu() {
-            daemon.tune("mtu", mtu.into())?;
+            daemon.tune(Tuning::Mtu(mtu))?;
         }
         self.apply_options();
         Ok(self.check())
@@ -520,10 +511,12 @@ impl Native {
             return;
         }
         // A session that came back after a drop starts without the interface.
-        let lost = connected && !ready && s.phase == Phase::On && s.daemon.is_some();
+        let lost = s.daemon.clone().filter(|_| connected && !ready && s.phase == Phase::On);
         s.live = live;
         drop(s);
-        if lost && let Err(e) = give_interface() {
+        if let Some(net) = lost
+            && let Err(e) = give_interface(&net)
+        {
             eprintln!("linmin-supervisor: {e:#}");
         }
     }

@@ -1,111 +1,55 @@
 //! The VPN interface, from the supervisor's side: asks `linmin-vpnd` to change
 //! it, and reads its state without any privilege.
 
-use std::collections::HashMap;
 use std::ffi::CStr;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::AsRawFd;
 
 use linmin_ipc::{Fault, FaultCode};
-use zbus::blocking::Connection;
-use zbus::zvariant::Value;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod macos;
+
+#[cfg(target_os = "linux")]
+pub use linux::Net;
+#[cfg(target_os = "macos")]
+pub use macos::Net;
 
 /// The only things that can happen to the interface.
 pub enum NetOp {
     /// Create the interface with this MAC and bring it up.
-    Open { mac: String },
-    AddV4(std::net::Ipv4Addr),
-    AddV6(std::net::Ipv6Addr),
+    Open { mac: [u8; 6] },
+    AddV4(Ipv4Addr),
+    AddV6(Ipv6Addr),
 }
 
-/// The name Radmin VPN gives its adapter.
-pub const DEV: &str = "radminvpn0";
-const SERVICE: &str = "io.github.lincastr.LinminVpn1";
-const PATH: &str = "/io/github/lincastr/LinminVpn1";
+/// What can be set for a session.
+pub enum Tuning {
+    Mtu(u32),
+    /// Ahead of another VPN that uses the same addresses.
+    RoutePriority(bool),
+    /// Copy game searches that programs send to the local network.
+    LanBroadcast(bool),
+}
+
+#[cfg(target_os = "linux")]
+const DEV: &str = openrad::tap::DEFAULT_LINUX_INTERFACE_NAME;
+#[cfg(target_os = "macos")]
+const DEV: &str = "feth2600";
+
+#[cfg(target_os = "linux")]
+const SIOCGIFMTU: libc::Ioctl = libc::SIOCGIFMTU as _;
+/// Not in the libc crate: `_IOWR('i', 51, struct ifreq)`.
+#[cfg(target_os = "macos")]
+const SIOCGIFMTU: libc::c_ulong = 0xc020_6933;
 
 type Result<T = ()> = std::result::Result<T, Fault>;
 
-/// A connection to the system bus. The interface belongs to it: when it goes,
-/// even because this process crashed, `linmin-vpnd` puts everything back.
-pub struct Net(Connection);
-
-impl Net {
-    pub fn connect() -> Result<Self> {
-        Connection::system().map(Self).map_err(|e| {
-            Fault::new(FaultCode::NetworkHelperUnavailable, format!("system bus: {e}"))
-        })
-    }
-
-    /// No timeout: the user may be typing a password.
-    fn call<A>(&self, method: &str, args: &A) -> Result<zbus::Message>
-    where
-        A: serde::Serialize + zbus::zvariant::DynamicType,
-    {
-        self.0
-            .call_method(Some(SERVICE), PATH, Some(SERVICE), method, args)
-            .map_err(|e| Fault::new(code(&e), e.to_string()))
-    }
-
-    pub fn apply(&self, op: &NetOp) -> Result {
-        match op {
-            NetOp::Open { mac } => self.call("OpenSession", &(mac,)),
-            NetOp::AddV4(ip) => self.call("AddAddress", &(ip.to_string(),)),
-            NetOp::AddV6(ip) => self.call("AddAddress", &(ip.to_string(),)),
-        }
-        .map(|_| ())
-    }
-
-    /// Opens or closes the firewall for peers, and returns which one it was.
-    pub fn set_firewall(&self, open: bool) -> Result<String> {
-        let reply = self.call("SetFirewall", &(open,)).map_err(firewall_fault)?;
-        reply.body().deserialize().map_err(|e| Fault::new(FaultCode::Internal, e.to_string()))
-    }
-
-    /// Keeps peers away from these ports, in place of earlier ones.
-    pub fn block_ports(&self, ports: &[u16]) -> Result {
-        self.call("BlockPorts", &(ports,)).map(|_| ()).map_err(firewall_fault)
-    }
-
-    /// Drops everything from these peers, in place of earlier ones.
-    pub fn block_peers(&self, peers: &[Ipv4Addr]) -> Result {
-        let peers: Vec<String> = peers.iter().map(Ipv4Addr::to_string).collect();
-        self.call("BlockPeers", &(peers,)).map(|_| ()).map_err(firewall_fault)
-    }
-
-    /// Sets one option of the interface.
-    pub fn tune(&self, option: &str, value: Value<'_>) -> Result {
-        self.call("SetTuning", &(HashMap::from([(option, value)]),)).map(|_| ())
-    }
-
-    /// Whether the service is there; starts it if needed.
-    pub fn probe(&self) -> Result {
-        self.call("Status", &()).map(|_| ())
-    }
-
-    /// Waits for the cleanup, so that "off" means off.
-    pub fn close(&self) {
-        // Refused when the session never opened.
-        let _ = self.call("CloseSession", &());
-    }
-}
-
 fn firewall_fault(f: Fault) -> Fault {
     if f.code == FaultCode::NetworkFailed { Fault::new(FaultCode::FirewallFailed, f.message) } else { f }
-}
-
-fn code(e: &zbus::Error) -> FaultCode {
-    let name = match e {
-        zbus::Error::MethodError(name, ..) => name.as_str().rsplit('.').next().unwrap_or_default().to_string(),
-        _ => return FaultCode::NetworkHelperUnavailable,
-    };
-    match name.as_str() {
-        "AccessDenied" => FaultCode::NotAuthorized,
-        "LimitsExceeded" => FaultCode::InterfaceBusy,
-        "Failed" | "InvalidArgs" => FaultCode::NetworkFailed,
-        // Not installed, not startable, or without polkit.
-        _ => FaultCode::NetworkHelperUnavailable,
-    }
 }
 
 /// Whether some process holds the interface, ours or another launcher's.
@@ -141,7 +85,7 @@ pub fn mtu() -> u32 {
             *to = from as libc::c_char;
         }
         let Ok(socket) = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else { return 0 };
-        match libc::ioctl(socket.as_raw_fd(), libc::SIOCGIFMTU, &mut request) {
+        match libc::ioctl(socket.as_raw_fd(), SIOCGIFMTU, &mut request) {
             0 => request.ifr_ifru.ifru_mtu as u32,
             _ => 0,
         }

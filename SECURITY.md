@@ -38,6 +38,11 @@ openings on that interface. It may also open up to eight ports from 1024 up on t
 interface that leads to the internet: the app does not ask for any, but
 the service cannot tell who does.
 
+**On macOS** (experimental) the service answers root and whoever is logged in at the
+Mac's own screen, over a socket. It gives the app the frames of its own interface,
+`feth2600`, and never the device it reads them with. It has no sandbox around it, and
+the packet filter blocks what you block; everything else is up to the macOS firewall.
+
 ## What leaves your machine
 
 | To | When | What |

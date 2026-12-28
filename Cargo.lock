@@ -2857,6 +2857,7 @@ version = "1.0.1"
 dependencies = [
  "anyhow",
  "libc",
+ "linmin-ipc",
  "serde",
  "serde_json",
  "zbus",
