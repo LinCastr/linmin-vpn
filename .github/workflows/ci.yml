@@ -76,14 +76,17 @@ jobs:
           CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
         run: |
           cargo build --locked -p linmin-vpnd
-          cargo test --locked -p linmin-vpnd -- --ignored --nocapture frames_cross
+          failed=0
+          # --bins: the example is for Linux.
+          cargo test --locked -p linmin-vpnd --bins -- --ignored --nocapture frames_cross || failed=1
           sudo target/debug/linmin-vpnd install
-          cargo test --locked -p linmin-vpnd -- --ignored --nocapture a_session_ends || {
-            sudo cat /var/log/linmin-vpnd.log
-            exit 1
+          cargo test --locked -p linmin-vpnd --bins -- --ignored --nocapture a_session_ends || {
+            sudo cat /var/log/linmin-vpnd.log || true
+            failed=1
           }
           sudo target/debug/linmin-vpnd uninstall
           test ! -e /Library/PrivilegedHelperTools/io.github.lincastr.linmin-vpnd
+          exit $failed
       - name: App
         if: ${{ !cancelled() }}
         run: |
