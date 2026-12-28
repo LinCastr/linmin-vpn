@@ -38,7 +38,15 @@ fn from_locale(locale: &str) -> Lang {
 
 fn system() -> Lang {
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.is_empty());
-    from_locale(&locale.unwrap_or_default())
+    let locale = locale.unwrap_or_else(|| {
+        if !cfg!(target_os = "macos") {
+            return String::new();
+        }
+        // Programs started from the Finder get no locale in their environment.
+        let asked = std::process::Command::new("defaults").args(["read", "-g", "AppleLocale"]).output();
+        asked.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string()).unwrap_or_default()
+    });
+    from_locale(&locale)
 }
 
 /// `choice` is one of [`CHOICES`]. For [`tr!`] only, so it works without a window.

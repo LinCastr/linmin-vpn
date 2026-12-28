@@ -115,6 +115,18 @@ packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz
 
 `cargo test --workspace` runs the tests.
 
+### macOS (experimental)
+
+There is code for macOS 11 and newer, but nobody has used it on a real Mac yet, and no
+release has it. `packaging/macos/build.sh` makes `dist/linmin-vpn-macos.zip` on a Mac.
+Apple did not sign it, so macOS refuses a downloaded copy until you run
+`xattr -dr com.apple.quarantine "Linmin VPN.app"`.
+
+Not there yet: a menu bar icon (closing the window leaves the VPN on), sending LAN
+searches to the VPN, the list of programs in the connection check, and updates from
+within the app. The macOS firewall decides by program, so allow each game when it asks.
+If you have a Mac and want to try it, write in [issue #20](https://github.com/LinCastr/linmin-vpn/issues/20).
+
 ---
 
 ## Acknowledgments & Credits

@@ -158,6 +158,10 @@ fn supported() -> bool {
 
 /// Whether this copy may replace its own files. One that a package installed may not.
 fn replaceable() -> bool {
+    // The releases have programs for Linux only.
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
     let Ok(exe) = crate::setup::exe_path() else { return false };
     let Some(dir) = exe.parent().and_then(|d| std::ffi::CString::new(d.as_os_str().as_encoded_bytes()).ok()) else {
         return false;

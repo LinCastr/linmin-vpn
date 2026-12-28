@@ -41,9 +41,47 @@ jobs:
           shellcheck install.sh packaging/*.sh packaging/*/*.sh
           desktop-file-validate data/linmin-vpn.desktop
           appstreamcli validate --no-net data/io.github.lincastr.linmin-vpn.metainfo.xml
-          xmllint --noout --nonet data/dbus/*.conf data/polkit/*.policy
+          xmllint --noout --nonet data/dbus/*.conf data/polkit/*.policy data/macos/*.plist packaging/macos/*.plist
           for po in lang/*/LC_MESSAGES/*.po; do msgfmt --check -o /dev/null "$po"; done
           packaging/check-versions.sh
+
+  # Experimental: this is the only Mac that anything here has run on.
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install the pinned Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Tests
+        env:
+          # Socket paths have to stay short.
+          TMPDIR: /tmp
+        run: |
+          cargo test --locked --workspace --bins --lib --tests
+          cargo test --locked -p openrad --lib -- tap:: wake::
+      # As root, on a real interface.
+      - name: Network service
+        env:
+          CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: sudo
+        run: |
+          cargo build --locked -p linmin-vpnd
+          cargo test --locked -p linmin-vpnd -- --ignored --nocapture frames_cross
+          sudo target/debug/linmin-vpnd install
+          cargo test --locked -p linmin-vpnd -- --ignored --nocapture a_session_ends || {
+            sudo cat /var/log/linmin-vpnd.log
+            exit 1
+          }
+          sudo target/debug/linmin-vpnd uninstall
+          test ! -e /Library/PrivilegedHelperTools/io.github.lincastr.linmin-vpnd
+      - name: App
+        run: |
+          packaging/macos/build.sh
+          "dist/Linmin VPN.app/Contents/MacOS/linmin-vpn" --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos
+          path: dist/linmin-vpn-macos.zip
 
   rpm:
     runs-on: ubuntu-24.04

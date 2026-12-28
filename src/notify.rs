@@ -11,7 +11,13 @@ pub fn send(text: &str) {
     }
 }
 
-fn try_send(text: &str) -> zbus::Result<()> {
+fn try_send(text: &str) -> anyhow::Result<()> {
+    if cfg!(target_os = "macos") {
+        // The text is an argument, so nothing in it can run.
+        let script = "on run argv\ndisplay notification (item 1 of argv) with title \"Linmin VPN\"\nend run";
+        std::process::Command::new("osascript").args(["-e", script, text]).output()?;
+        return Ok(());
+    }
     let hints = HashMap::from([("desktop-entry", Value::from("linmin-vpn"))]);
     let actions: &[&str] = &[];
     zbus::blocking::Connection::session()?.call_method(

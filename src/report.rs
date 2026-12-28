@@ -212,7 +212,24 @@ fn first_line(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_default().lines().next().unwrap_or_default().trim().to_string()
 }
 
+/// What a program says, or nothing.
+fn answer(program: &str, args: &[&str]) -> String {
+    let out = Command::new(program).args(args).output();
+    out.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string()).unwrap_or_default()
+}
+
+fn hostname() -> String {
+    if cfg!(target_os = "macos") {
+        // Without the ".local", which then stays behind on its own.
+        return answer("hostname", &["-s"]);
+    }
+    first_line("/proc/sys/kernel/hostname")
+}
+
 fn system() -> String {
+    if cfg!(target_os = "macos") {
+        return format!("macOS {}, {}", answer("sw_vers", &["-productVersion"]), std::env::consts::ARCH);
+    }
     let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("unknown").trim_matches('"');
     format!("{name}, Linux {}, {}", first_line("/proc/sys/kernel/osrelease"), std::env::consts::ARCH)
@@ -244,7 +261,7 @@ pub fn text(found: Option<Health>) -> String {
     let config = setup::load();
 
     let known = snapshot.clone().unwrap_or_default();
-    let mut labels = Labels::new(&known, &env("USER"), &first_line("/proc/sys/kernel/hostname"));
+    let mut labels = Labels::new(&known, &env("USER"), &hostname());
 
     let mut head = String::new();
     let _ = writeln!(head, "Version: {}", env!("CARGO_PKG_VERSION"));
@@ -324,6 +341,10 @@ fn in_home(text: &str) -> String {
 
 /// Where downloads go, or the home folder.
 fn folder() -> PathBuf {
+    let downloads = crate::home().join("Downloads");
+    if cfg!(target_os = "macos") && downloads.is_dir() {
+        return downloads;
+    }
     let asked = Command::new("xdg-user-dir").arg("DOWNLOAD").output().ok();
     asked
         .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
