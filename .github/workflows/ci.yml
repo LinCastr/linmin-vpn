@@ -48,11 +48,11 @@ jobs:
   # Experimental: these are the only Macs that anything here has run on.
   macos:
     # GitHub is short of Macs and cancels a job that waits 15 minutes for one
-    # (actions/runner-images#15291), so ask for several kinds.
+    # (actions/runner-images#15291), so ask for two kinds.
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-26-intel, macos-26]
+        os: [macos-26-intel, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -60,6 +60,8 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Tests
+        # A stuck test must not keep the steps below from running.
+        timeout-minutes: 25
         env:
           # Socket paths have to stay short.
           TMPDIR: /tmp
@@ -68,6 +70,7 @@ jobs:
       - name: Network service
         # Learn as much as possible from each run.
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
         env:
           CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: sudo
           CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo

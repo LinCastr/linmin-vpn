@@ -2396,10 +2396,11 @@ mod tests {
     fn a_reply_is_read_whole_after_the_service_closed() {
         let (mut client, mut server) = UnixStream::pair().unwrap();
         client.shutdown(std::net::Shutdown::Write).unwrap();
-        server.write_all(&[7; 9000]).unwrap();
+        // Has to fit in the socket: macOS holds 8192 bytes and nobody reads yet.
+        server.write_all(&[7; 8000]).unwrap();
         drop(server);
         let reply = read_bounded(&mut client, REPLY_LIMIT, Duration::from_secs(5)).unwrap();
-        assert_eq!(reply.len(), 9000);
+        assert_eq!(reply.len(), 8000);
     }
     #[cfg(unix)]
     #[test]

@@ -2084,6 +2084,13 @@ mod tests {
         remote
             .send(&packet(&[1, 0, 0, 0, 0, 1, 0, 42]))
             .unwrap();
+        // Not every system delivers on loopback at once.
+        e.socket.set_nonblocking(false).unwrap();
+        e.socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        e.socket.peek(&mut [0; 64]).unwrap();
+        e.socket.set_nonblocking(true).unwrap();
         e.pump().unwrap();
         assert!(e.pending.is_empty());
         assert!(e.last_receive.elapsed() < Duration::from_secs(1));
