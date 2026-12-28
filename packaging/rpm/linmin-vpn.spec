@@ -53,6 +53,12 @@ packaging/build.sh --offline
 packaging/install-tree.sh %{buildroot}
 rm -r %{buildroot}%{_datadir}/licenses
 cp crates/openrad/LICENSE LICENSE.openrad
+# SELinux only lets a system service run ip and nft from a directory labelled
+# for programs. /usr/lib is not one: the service goes to libexec, and the path
+# every package shares stays as a link.
+mkdir -p %{buildroot}%{_libexecdir}/linmin-vpn
+mv %{buildroot}%{_prefix}/lib/linmin-vpn/linmin-vpnd %{buildroot}%{_libexecdir}/linmin-vpn/
+ln -s ../../libexec/linmin-vpn/linmin-vpnd %{buildroot}%{_prefix}/lib/linmin-vpn/linmin-vpnd
 
 %post
 # A copy installed from inside the app would shadow this one.
@@ -70,6 +76,7 @@ cp crates/openrad/LICENSE LICENSE.openrad
 %doc README.md SECURITY.md
 %{_bindir}/linmin-vpn
 %{_prefix}/lib/linmin-vpn/
+%{_libexecdir}/linmin-vpn/
 %{_unitdir}/linmin-vpnd.service
 %{_userunitdir}/linmin-vpn-supervisor.service
 %{_datadir}/dbus-1/system-services/io.github.lincastr.LinminVpn1.service
