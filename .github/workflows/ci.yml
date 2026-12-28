@@ -47,7 +47,8 @@ jobs:
 
   # Experimental: this is the only Mac that anything here has run on.
   macos:
-    runs-on: macos-15
+    # Intel: GitHub often has no Apple silicon to spare.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the pinned Rust
@@ -64,6 +65,7 @@ jobs:
       - name: Network service
         env:
           CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: sudo
+          CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
         run: |
           cargo build --locked -p linmin-vpnd
           cargo test --locked -p linmin-vpnd -- --ignored --nocapture frames_cross
