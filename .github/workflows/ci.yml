@@ -45,10 +45,15 @@ jobs:
           for po in lang/*/LC_MESSAGES/*.po; do msgfmt --check -o /dev/null "$po"; done
           packaging/check-versions.sh
 
-  # Experimental: this is the only Mac that anything here has run on.
+  # Experimental: these are the only Macs that anything here has run on.
   macos:
-    # Intel: GitHub often has no Apple silicon to spare.
-    runs-on: macos-15-intel
+    # GitHub is short of Macs and cancels a job that waits 15 minutes for one
+    # (actions/runner-images#15291), so ask for several kinds.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the pinned Rust
@@ -84,7 +89,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:
-          name: macos
+          name: ${{ matrix.os }}
           path: dist/linmin-vpn-macos.zip
 
   rpm:
