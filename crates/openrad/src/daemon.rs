@@ -890,6 +890,16 @@ pub fn stealth_block(dir: &DataDir, change: Option<BlockChange>) -> Result<Reply
 }
 
 #[cfg(unix)]
+fn limit_read(stream: &UnixStream, timeout: Duration) -> std::io::Result<()> {
+    match stream.set_read_timeout(Some(timeout)) {
+        // macOS refuses this once both directions are closed. What the other end
+        // sent is still there, and reading it cannot block any more.
+        Err(e) if cfg!(target_os = "macos") && e.raw_os_error() == Some(libc::EINVAL) => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(unix)]
 fn read_bounded(
     stream: &mut UnixStream,
     limit: u64,
@@ -901,7 +911,7 @@ fn read_bounded(
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "service request timed out");
-        stream.set_read_timeout(Some(remaining))?;
+        limit_read(stream, remaining)?;
         let length = match stream.read(buffer.as_mut_slice()) {
             Ok(length) => length,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -956,7 +966,7 @@ fn read_bounded_with_descriptor(
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "service request timed out");
-        stream.set_read_timeout(Some(remaining))?;
+        limit_read(stream, remaining)?;
         let mut iov = libc::iovec {
             iov_base: buffer.as_mut_ptr().cast(),
             iov_len: buffer.len(),
@@ -1186,7 +1196,7 @@ pub fn request_with_timeout(dir: &DataDir, command: &Request, timeout: Duration)
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "service request timed out");
-        stream.set_read_timeout(Some(remaining))?;
+        limit_read(&stream, remaining)?;
         let length = stream.read(&mut buffer)?;
         if length == 0 {
             break;
@@ -2380,6 +2390,16 @@ mod tests {
             .is_some());
         shared.stop();
         assert!(stop.load(Ordering::Relaxed));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_is_read_whole_after_the_service_closed() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        server.write_all(&[7; 9000]).unwrap();
+        drop(server);
+        let reply = read_bounded(&mut client, REPLY_LIMIT, Duration::from_secs(5)).unwrap();
+        assert_eq!(reply.len(), 9000);
     }
     #[cfg(unix)]
     #[test]

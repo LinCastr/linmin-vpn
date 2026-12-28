@@ -58,11 +58,11 @@ jobs:
         env:
           # Socket paths have to stay short.
           TMPDIR: /tmp
-        run: |
-          cargo test --locked --workspace --bins --lib --tests
-          cargo test --locked -p openrad --lib -- tap:: wake::
+        run: cargo test --locked --workspace --bins --lib --tests
       # As root, on a real interface.
       - name: Network service
+        # Learn as much as possible from each run.
+        if: ${{ !cancelled() }}
         env:
           CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: sudo
           CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
@@ -77,10 +77,12 @@ jobs:
           sudo target/debug/linmin-vpnd uninstall
           test ! -e /Library/PrivilegedHelperTools/io.github.lincastr.linmin-vpnd
       - name: App
+        if: ${{ !cancelled() }}
         run: |
           packaging/macos/build.sh
           "dist/Linmin VPN.app/Contents/MacOS/linmin-vpn" --version
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
         with:
           name: macos
           path: dist/linmin-vpn-macos.zip

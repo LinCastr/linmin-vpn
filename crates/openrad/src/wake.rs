@@ -235,14 +235,17 @@ mod tests {
                 }
             }
         });
-        let until = Instant::now() + Duration::from_secs(3);
+        // Far longer than a busy machine keeps the producer waiting, so only a
+        // lost notification makes a wait last this long.
+        let patience = Duration::from_secs(10);
         loop {
             wake.clear();
             if count.load(Ordering::Acquire) == 20_000 {
                 break;
             }
-            assert!(Instant::now() < until, "lost a producer notification");
-            wake.wait(None, Duration::from_millis(100)).unwrap();
+            let start = Instant::now();
+            wake.wait(None, patience).unwrap();
+            assert!(start.elapsed() < patience, "lost a producer notification");
         }
         worker.join().unwrap();
         wake.clear();

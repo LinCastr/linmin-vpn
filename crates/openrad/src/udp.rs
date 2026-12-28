@@ -2082,10 +2082,7 @@ mod tests {
         }
         refresh_retry_deadline(&mut e);
         remote
-            .send_to(
-                &packet(&[1, 0, 0, 0, 0, 1, 0, 42]),
-                e.socket.local_addr().unwrap(),
-            )
+            .send(&packet(&[1, 0, 0, 0, 0, 1, 0, 42]))
             .unwrap();
         e.pump().unwrap();
         assert!(e.pending.is_empty());
@@ -2269,6 +2266,11 @@ mod tests {
         );
         e.incoming = RECEIVE_WINDOW;
         e.ingest(&packet(&reliable(RECEIVE_WINDOW + 1, b"later")))
+            .unwrap();
+        // Not every system delivers on loopback at once.
+        remote.set_nonblocking(false).unwrap();
+        remote
+            .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         assert_eq!(remote.recv(&mut received).unwrap(), 16);
         assert_eq!(received[8], 1);
