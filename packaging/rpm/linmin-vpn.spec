@@ -1,7 +1,7 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        1.0.2
+Version:        1.0.3
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later AND MIT
@@ -89,6 +89,9 @@ ln -s ../../libexec/linmin-vpn/linmin-vpnd %{buildroot}%{_prefix}/lib/linmin-vpn
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Tue Dec 29 2026 LinCastr <lincastr@users.noreply.github.com> - 1.0.3-1
+- Bring an old installed icon up to date
+
 * Mon Dec 28 2026 LinCastr <lincastr@users.noreply.github.com> - 1.0.2-1
 - Let the network service run ip and nft under SELinux
 
