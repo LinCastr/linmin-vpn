@@ -94,9 +94,10 @@ impl Tray {
     }
 }
 
+pub const ICON_PNG: &[u8] = include_bytes!("../data/linmin-vpn.png");
+
 fn load_tray_icon() -> Option<ksni::Icon> {
-    let bytes = include_bytes!("../data/linmin-vpn.png");
-    let decoder = png::Decoder::new(&bytes[..]);
+    let decoder = png::Decoder::new(ICON_PNG);
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).ok()?;
@@ -1120,6 +1121,9 @@ fn main() {
     };
     let listener = if snapshot { None } else { let _ = std::fs::remove_file(&sock); UnixListener::bind(&sock).ok() };
 
+    if !snapshot {
+        update::refresh_icon();
+    }
     let ui = init_window();
     // Only works once the platform exists (AppWindow::new creates it).
     let _ = slint::set_xdg_app_id(std::env::var("LINMIN_APP_ID").unwrap_or_else(|_| "linmin-vpn".into()));

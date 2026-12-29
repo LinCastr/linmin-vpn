@@ -295,6 +295,45 @@ fn place(archive: &Path, work: &Path, exe: &Path, lib: &Path, with_app: bool) ->
     Ok(())
 }
 
+/// The icon that `install.sh` put into the user's theme. Updating replaces only
+/// the programs, and an update runs the code of the version it replaces, so each
+/// version brings the icon up to date itself when it starts. Launchers and the
+/// tray look the icon up by name and would show the old one otherwise.
+pub fn refresh_icon() {
+    if !replaceable() {
+        return;
+    }
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| crate::home().join(".local/share"));
+    let theme = data.join("icons/hicolor");
+    match replace_icon(&theme) {
+        // Not everyone has the tool, and the icon works without its cache.
+        Ok(true) => {
+            let _ = Command::new("gtk-update-icon-cache").arg("-q").arg(&theme)
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("linmin-vpn: could not update the icon: {e}"),
+    }
+}
+
+/// Whether the icon in `theme` was another one. Adds none where there is none.
+fn replace_icon(theme: &Path) -> std::io::Result<bool> {
+    let icon = theme.join("256x256/apps/linmin-vpn.png");
+    match fs::read(&icon) {
+        Ok(old) if old != crate::ICON_PNG => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    let near = icon.with_extension("new");
+    fs::write(&near, crate::ICON_PNG)?;
+    fs::rename(&near, &icon)?;
+    Ok(true)
+}
+
 /// A file of a release. No overall deadline, but a stalled connection fails
 /// instead of hanging.
 fn get(tag: &str, name: &str) -> Result<ureq::Response> {
@@ -430,5 +469,22 @@ mod tests {
             assert_eq!(fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_old_icon_is_replaced_and_a_missing_one_is_not_added() {
+        let theme = std::env::temp_dir().join(format!("linmin-icon-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&theme);
+        let apps = theme.join("256x256/apps");
+        let icon = apps.join("linmin-vpn.png");
+        fs::create_dir_all(&apps).unwrap();
+        assert!(!replace_icon(&theme).unwrap());
+        assert!(!icon.exists());
+        fs::write(&icon, "old").unwrap();
+        assert!(replace_icon(&theme).unwrap());
+        assert_eq!(fs::read(&icon).unwrap(), crate::ICON_PNG);
+        assert!(!replace_icon(&theme).unwrap());
+        assert_eq!(fs::read_dir(&apps).unwrap().count(), 1);
+        fs::remove_dir_all(&theme).unwrap();
     }
 }
