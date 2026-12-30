@@ -57,14 +57,14 @@ O [SECURITY.md](SECURITY.md) (em inglês) diz o que cada parte pode fazer e o qu
 ## Instalação e uso
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Vengirgirem/linmin-vpn/main/install.sh | bash
 ```
 
 Instala em `~/.local` sem root, depois de conferir o SHA-256 do download. Ele avisa
 quais dependências faltam e nunca instala pacotes por você. Se quiser, leia antes:
 [`install.sh`](install.sh).
 
-As [releases](https://github.com/LinCastr/linmin-vpn/releases/latest) também têm um
+As [releases do fork](https://github.com/Vengirgirem/linmin-vpn/releases/latest) também têm um
 `.deb` para Debian, Ubuntu e Mint e um `.rpm` gerado no Fedora 43. No Arch, use o
 instalador acima ou o [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD).
 
@@ -116,7 +116,7 @@ configuração existentes.
 Você precisa do **Rust** (a versão do `rust-toolchain.toml`, que o rustup pega sozinho) e dos cabeçalhos do fontconfig e do xkbcommon.
 
 ```bash
-git clone https://github.com/LinCastr/linmin-vpn.git
+git clone https://github.com/Vengirgirem/linmin-vpn.git
 cd linmin-vpn
 packaging/build.sh       # target/release/linmin-vpn, linmin-supervisor, linmin-vpnd
 packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz

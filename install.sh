@@ -2,14 +2,14 @@
 # Linmin VPN installer: downloads the latest release, verifies its
 # checksum and installs it for the current user (no root needed).
 #
-#   curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Vengirgirem/linmin-vpn/main/install.sh | bash
 #
 # Environment:
-#   LINMIN_VERSION  release tag to install (default: latest), v0.2.0 or later
+#   LINMIN_VERSION  fork release tag to install (default: latest)
 #   PREFIX          install prefix for the programs (default: ~/.local)
 set -euo pipefail
 
-REPO="LinCastr/linmin-vpn"
+REPO="Vengirgirem/linmin-vpn"
 PREFIX="${PREFIX:-$HOME/.local}"
 VERSION="${LINMIN_VERSION:-latest}"
 ASSET="linmin-vpn-x86_64.tar.gz"

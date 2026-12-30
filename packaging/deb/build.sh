@@ -19,7 +19,7 @@ rm -r "$root/usr/share/licenses"
 cat > "$root/usr/share/doc/linmin-vpn/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Linmin VPN
-Source: https://github.com/LinCastr/linmin-vpn
+Source: https://github.com/Vengirgirem/linmin-vpn
 
 Files: *
 Copyright: The Linmin VPN contributors
@@ -64,7 +64,7 @@ Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxkbcommon0, libxkbcommon
 Recommends: iptables | nftables, wl-clipboard | xclip
 Section: net
 Priority: optional
-Homepage: https://github.com/LinCastr/linmin-vpn
+Homepage: https://github.com/Vengirgirem/linmin-vpn
 Description: Native window and tray icon for Radmin VPN
  Create and join Radmin VPN networks to play LAN games with friends on Windows.
   It speaks the Radmin VPN protocol itself; no Windows program is needed.

@@ -57,14 +57,14 @@ It is a clean desktop application in Rust:
 ## Installation & Usage
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Vengirgirem/linmin-vpn/main/install.sh | bash
 ```
 
 Installs to `~/.local` without root, after checking the SHA-256 of the download. It
 reports missing dependencies and never installs packages for you. Read it first if
 you like: [`install.sh`](install.sh).
 
-The [releases](https://github.com/LinCastr/linmin-vpn/releases/latest) also have a
+The [fork releases](https://github.com/Vengirgirem/linmin-vpn/releases/latest) also have a
 `.deb` for Debian, Ubuntu and Mint, and an `.rpm` built on Fedora 43. On Arch, use the
 installer above or [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD).
 
@@ -116,7 +116,7 @@ configuration files.
 You need **Rust** (the version in `rust-toolchain.toml`, which rustup picks up by itself), and the headers of fontconfig and xkbcommon.
 
 ```bash
-git clone https://github.com/LinCastr/linmin-vpn.git
+git clone https://github.com/Vengirgirem/linmin-vpn.git
 cd linmin-vpn
 packaging/build.sh       # target/release/linmin-vpn, linmin-supervisor, linmin-vpnd
 packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz

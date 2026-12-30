@@ -30,7 +30,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "linmin-vpn";
-  version = "1.0.3";
+  version = "1.0.4";
   src = lib.cleanSource ../..;
   cargoLock.lockFile = ../../Cargo.lock;
 
@@ -67,7 +67,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Native window and tray icon for Radmin VPN";
-    homepage = "https://github.com/LinCastr/linmin-vpn";
+    homepage = "https://github.com/Vengirgirem/linmin-vpn";
     license = lib.licenses.gpl3Plus;
     platforms = [ "x86_64-linux" ];
     mainProgram = "linmin-vpn";

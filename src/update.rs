@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use serde::Deserialize;
 
 pub const CURRENT_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
-pub const GITHUB_REPO: &str = "LinCastr/linmin-vpn";
+pub const GITHUB_REPO: &str = "Vengirgirem/linmin-vpn";
 /// Unpacks to `linmin-vpn/bin/linmin-vpn` and `linmin-vpn/lib/linmin-vpn/…`.
 const ASSET_NAME: &str = "linmin-vpn-x86_64.tar.gz";
 const CHECKSUM_NAME: &str = "linmin-vpn-x86_64.tar.gz.sha256";

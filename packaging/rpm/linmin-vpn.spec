@@ -1,11 +1,11 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        1.0.3
+Version:        1.0.4
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later AND MIT
-URL:            https://github.com/LinCastr/linmin-vpn
+URL:            https://github.com/Vengirgirem/linmin-vpn
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.gz
 ExclusiveArch:  x86_64
@@ -89,6 +89,9 @@ ln -s ../../libexec/linmin-vpn/linmin-vpnd %{buildroot}%{_prefix}/lib/linmin-vpn
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Wed Dec 30 2026 Vengirgirem - 1.0.4-1
+- Fix supervisor liveness, profile recovery, network ownership, and desktop settings
+
 * Tue Dec 29 2026 LinCastr <lincastr@users.noreply.github.com> - 1.0.3-1
 - Bring an old installed icon up to date
 
