@@ -16,6 +16,7 @@ fn manages_networks_without_a_desktop_session() {
             .args(args)
             .env("XDG_RUNTIME_DIR", &runtime)
             .env("XDG_CONFIG_HOME", &runtime)
+            .env("LC_ALL", "C")
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
@@ -31,9 +32,11 @@ fn manages_networks_without_a_desktop_session() {
         assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
         output
     };
-    let status = || -> serde_json::Value { serde_json::from_slice(&cli(&["status"], None).stdout).unwrap() };
+    let status = || -> serde_json::Value { serde_json::from_slice(&cli(&["status", "--json"], None).stdout).unwrap() };
+    let status_text = || String::from_utf8(cli(&["status"], None).stdout).unwrap();
     assert_eq!(cli(&[], None).stdout, cli(&["--help"], None).stdout);
     assert_eq!(status()["phase"], "off");
+    assert_eq!(status_text(), "VPN             Off\n");
 
     let listener = UnixListener::bind(runtime.join("linmin-vpn/supervisor.sock")).unwrap();
     let created = NetworkId([1; 16]);
@@ -88,6 +91,10 @@ fn manages_networks_without_a_desktop_session() {
     assert_eq!(snap["phase"], "on");
     assert_eq!(snap["networks"][0]["disabled"], false);
     assert_eq!(snap["networks"][1]["disabled"], true);
+    let text = status_text();
+    assert!(text.contains("VPN             Connected\n"));
+    assert!(text.contains("  Server LAN  0/0\n"));
+    assert!(text.contains("  Friends LAN  0/0  disabled\n"));
     cli(&["connect", &joined.to_string()], None);
     assert_eq!(status()["networks"][1]["disabled"], false);
     cli(&["down"], None);

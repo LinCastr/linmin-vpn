@@ -1,10 +1,11 @@
 //! The networks from a terminal or a script, for machines without a window.
 
+use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Write};
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use linmin_ipc::{Channel, Fault, FaultCode, Network, Node, Phase, Request, Snapshot, Verdict};
+use linmin_ipc::{Channel, Extra, Fault, FaultCode, Network, Node, Phase, Request, Snapshot, Verdict};
 
 use crate::{backend, health, i18n, portcheck, report, setup, tr};
 
@@ -12,7 +13,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 const USAGE: &str = "
   up | down                      turn the VPN on or off, and wait for it
-  status                         what is going on, as JSON
+  status [--json]                show the VPN state, address and networks
   networks                       the networks and who is in them
   create NAME [--no-password]    create a network
   join NAME [--public]           join a network
@@ -27,8 +28,8 @@ const USAGE: &str = "
   install-service | remove-service
   --version | --help
 
-In status JSON, read networks[].nodes for native VPN membership. The legacy
-peers field is a kernel-observed fallback and is empty on the native backend.
+For scripts, use status --json and read networks[].nodes for native membership.
+The legacy peers field is a kernel-observed fallback and is empty on the native backend.
 
 create and join read the password from the terminal, or from standard input:
   printf '%s' \"$PASSWORD\" | linmin-vpn join \"Friday LAN\"";
@@ -48,7 +49,7 @@ pub fn run(args: &[String]) -> Option<i32> {
     let result = match command.as_str() {
         "up" => cli_up(),
         "down" => cli_down(),
-        "status" => cli_status(),
+        "status" => cli_status(&args[1..]),
         "networks" => networks(),
         "create" => create(&args[1..]),
         "join" => join(&args[1..]),
@@ -179,15 +180,118 @@ fn cli_down() -> Result {
     Err("the VPN did not stop in time".into())
 }
 
-fn cli_status() -> Result {
+fn cli_status(args: &[String]) -> Result {
+    let json = match args {
+        [] => false,
+        [arg] if arg == "--json" => true,
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("linmin-vpn status [--json]");
+            return Ok(());
+        }
+        _ => return Err("usage: linmin-vpn status [--json]".into()),
+    };
     // No supervisor means nothing is running: report that without starting one.
     let snap = if linmin_ipc::is_running() {
         backend::fetch().map_err(|f| f.to_string())?
     } else {
         Snapshot::default()
     };
-    println!("{}", status_json(&snap));
+    if json {
+        println!("{}", status_json(&snap));
+    } else {
+        print!("{}", status_text(&snap, &setup::load().network.blocked_peers));
+    }
     Ok(())
+}
+
+fn status_text(snap: &Snapshot, blocked: &[Ipv4Addr]) -> String {
+    let (state, detail) = match &snap.phase {
+        Phase::Off => (tr!("Off", "Desligada", "Apagada", "Выключена", "Désactivé", "Ausgeschaltet"), None),
+        Phase::Starting(step) => (
+            tr!("Connecting", "Conectando", "Conectando", "Подключение", "Connexion", "Verbindungsaufbau"),
+            Some(backend::describe_step(*step)),
+        ),
+        Phase::On if snap.reconnecting => (
+            tr!("Reconnecting", "Reconectando", "Reconectando", "Переподключение", "Reconnexion", "Erneuter Verbindungsaufbau"),
+            None,
+        ),
+        Phase::On => (tr!("Connected", "Conectada", "Conectada", "Подключена", "Connecté", "Verbunden"), None),
+        Phase::Stopping => (
+            tr!("Disconnecting", "Desconectando", "Desconectando", "Отключение", "Déconnexion", "Verbindung wird getrennt"),
+            None,
+        ),
+        Phase::Failed(fault) => (
+            tr!("Failed", "Falhou", "Error", "Ошибка", "Échec", "Fehlgeschlagen"),
+            Some(fault.to_string()),
+        ),
+    };
+
+    let mut out = String::new();
+    let mut field = |label: &str, value: &str| {
+        writeln!(out, "{label:<15} {}", terminal_text(value)).unwrap();
+    };
+    field("VPN", &state);
+    if let Some(detail) = detail.filter(|s| !s.is_empty()) {
+        field(&tr!("Details", "Detalhes", "Detalles", "Подробности", "Détails", "Details"), &detail);
+    }
+    if !snap.alias.is_empty() {
+        field(&tr!("Device", "Dispositivo", "Dispositivo", "Устройство", "Appareil", "Gerät"), &snap.alias);
+    }
+    if let Some(ip) = snap.ip {
+        field(&tr!("VPN address", "Endereço VPN", "Dirección VPN", "Адрес VPN", "Adresse VPN", "VPN-Adresse"), &ip.to_string());
+    }
+    if snap.phase == Phase::On || snap.firewall != Extra::Off {
+        let label = tr!("Firewall", "Firewall", "Cortafuegos", "Межсетевой экран", "Pare-feu", "Firewall");
+        let value = if snap.firewall == Extra::Off {
+            tr!("Off", "Desligado", "Apagado", "Выключен", "Désactivé", "Ausgeschaltet")
+        } else {
+            backend::describe_extra(&snap.firewall)
+        };
+        field(&label, &value);
+    }
+    if snap.blocked != Extra::Off {
+        let label = tr!("Blocked ports", "Portas fechadas", "Puertos cerrados", "Закрытые порты", "Ports fermés", "Gesperrte Ports");
+        let value = if snap.blocked == Extra::Working {
+            backend::describe_extra(&snap.blocked)
+        } else {
+            backend::describe_blocked(&snap.blocked, false, false)
+        };
+        field(&label, &value);
+    }
+
+    let networks = tr!("Networks", "Redes", "Redes", "Сети", "Réseaux", "Netzwerke");
+    match snap.networks.as_deref() {
+        Some([]) => field(&networks, &tr!("None", "Nenhuma", "Ninguna", "Нет", "Aucun", "Keine")),
+        None if snap.phase == Phase::On => field(&networks, &tr!(
+            "Membership unavailable", "Participação indisponível", "Membresía no disponible",
+            "Список недоступен", "Liste indisponible", "Mitgliedschaften nicht verfügbar"
+        )),
+        Some(joined) => {
+            let counts = tr!("online/total", "online/total", "en línea/total", "в сети/всего", "en ligne/total", "online/gesamt");
+            writeln!(out, "\n{networks} ({counts})").unwrap();
+            for network in joined {
+                writeln!(out, "  {}", terminal_text(&heading(network))).unwrap();
+                for node in &network.nodes {
+                    let is_blocked = node.ip.is_some_and(|ip| blocked.contains(&ip));
+                    writeln!(out, "    {}", terminal_text(&line(node, is_blocked))).unwrap();
+                }
+            }
+        }
+        None => {}
+    }
+    if !snap.seen.is_empty() {
+        let peers = tr!("Observed peers", "Pares observados", "Pares observados", "Обнаруженные узлы", "Pairs détectés", "Erkannte Peers");
+        writeln!(out, "\n{peers}").unwrap();
+        for ip in &snap.seen {
+            writeln!(out, "  {ip}").unwrap();
+        }
+    }
+    out
+}
+
+// Device and network names and error details can contain terminal control characters.
+fn terminal_text(text: &str) -> String {
+    text.chars().map(|ch| if ch.is_control() { '�' } else { ch }).collect()
 }
 
 fn status_json(snap: &Snapshot) -> serde_json::Value {
@@ -524,6 +628,30 @@ fn send(request: &Request) -> Result {
 mod tests {
     use super::*;
     use linmin_ipc::NetworkId;
+
+    #[test]
+    fn status_shows_reconnecting_and_sanitizes_peer_names() {
+        let snap = Snapshot {
+            phase: Phase::On,
+            reconnecting: true,
+            ip: Some([26, 0, 0, 1].into()),
+            firewall: Extra::Active("nftables".into()),
+            blocked: Extra::Active("22".into()),
+            networks: Some(vec![Network {
+                name: "Home LAN".into(),
+                nodes: vec![Node { alias: "\x1b[2JGuest".into(), online: true, ..Default::default() }],
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let text = status_text(&snap, &[]);
+        assert!(text.contains("VPN             Reconnecting\n"));
+        assert!(text.contains("VPN address     26.0.0.1\n"));
+        assert!(text.contains("Firewall        Open: nftables\n"));
+        assert!(text.contains("Blocked ports   Closed: 22\n"));
+        assert!(text.contains("  Home LAN  1/1\n    + �[2JGuest\n"));
+        assert!(!text.contains('\x1b'));
+    }
 
     #[test]
     fn status_keeps_native_membership_in_networks_and_preserves_legacy_peers() {

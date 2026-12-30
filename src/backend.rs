@@ -351,7 +351,6 @@ pub fn describe(f: &Fault) -> String {
 }
 
 /// The state of an extra, or nothing while it is off.
-#[cfg(feature = "desktop")]
 pub fn describe_extra(e: &Extra) -> String {
     match e {
         Extra::Off => String::new(),
