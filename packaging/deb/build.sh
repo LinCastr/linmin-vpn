@@ -1,16 +1,35 @@
 #!/usr/bin/env bash
-# Packs a finished build as a .deb: packaging/deb/build.sh  (needs dpkg-dev)
+# Packs a finished build as a .deb. Use --headless [TARGET_DIR] for a CLI build.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
+package=linmin-vpn
+target=target/release
+description="Native window and tray icon for Radmin VPN"
+# The desktop loads some of its X11 libraries at runtime.
+depends="libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, dbus, polkitd | policykit-1, pkexec | policykit-1, iproute2"
+recommends="iptables | nftables, wl-clipboard | xclip"
+if [[ ${1:-} == --headless ]]; then
+    package=linmin-vpn-headless
+    target="${2:-target/headless/release}"
+    description="Headless Linux client for Radmin VPN"
+    depends="libc6 (>= 2.35), libgcc-s1, dbus, systemd, polkitd | policykit-1, iproute2, passwd"
+    recommends="iptables | nftables"
+    bash packaging/check-glibc.sh 2.35 "$target"
+fi
+
 version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+version="$version${LINMIN_DEB_VERSION_SUFFIX:-}"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 umask 022
 
-packaging/install-tree.sh "$root"
+bash packaging/install-tree.sh "$root" "$target"
+if [[ $package == linmin-vpn-headless ]]; then
+    rm -r "$root/usr/share/"{applications,icons,metainfo}
+fi
 # polkit 0.105 (Debian 11, Ubuntu 22.04) does not read .rules files.
 install -D -m 644 data/polkit/linmin-vpn.pkla "$root/var/lib/polkit-1/localauthority/10-vendor.d/linmin-vpn.pkla"
 # Debian keeps licenses here.
@@ -52,27 +71,31 @@ License: Expat
 EOF
 
 mkdir "$root/DEBIAN"
-# The X11 libraries are loaded at run time, so no tool finds them. Without
-# libxkbcommon-x11 the window does not open on X11.
 cat > "$root/DEBIAN/control" <<EOF
-Package: linmin-vpn
+Package: $package
 Version: $version
 Architecture: amd64
 Maintainer: LinCastr <lincastr@users.noreply.github.com>
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
-Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, dbus, polkitd | policykit-1, pkexec | policykit-1, iproute2
-Recommends: iptables | nftables, wl-clipboard | xclip
+Depends: $depends
+Recommends: $recommends
 Section: net
 Priority: optional
 Homepage: https://github.com/LinCastr/linmin-vpn
-Description: Native window and tray icon for Radmin VPN
+Description: $description
  Create and join Radmin VPN networks to play LAN games with friends on Windows.
   It speaks the Radmin VPN protocol itself; no Windows program is needed.
 EOF
+if [[ $package == linmin-vpn-headless ]]; then
+    printf '%s\n' 'Conflicts: linmin-vpn' >> "$root/DEBIAN/control"
+fi
 cat > "$root/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
+    if [ "${DPKG_MAINTSCRIPT_PACKAGE:-}" = linmin-vpn-headless ]; then
+        groupadd --system --force linmin-vpn
+    fi
     # A copy installed from inside the app would shadow this one.
     /usr/lib/linmin-vpn/linmin-vpnd uninstall 2>/dev/null || true
     if [ -d /run/systemd/system ]; then
@@ -91,4 +114,4 @@ chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
 (cd "$root" && find usr var -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 
 mkdir -p dist
-dpkg-deb --root-owner-group -Zxz --build "$root" "dist/linmin-vpn_${version}_amd64.deb"
+dpkg-deb --root-owner-group -Zxz --build "$root" "dist/${package}_${version}_amd64.deb"

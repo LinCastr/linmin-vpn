@@ -43,7 +43,8 @@ RUN packaging/build.sh
 RUN packaging/check-glibc.sh "$MAX_GLIBC"
 RUN packaging/bundle.sh && packaging/deb/build.sh
 RUN packaging/build.sh --no-default-features --target-dir target/headless
-RUN packaging/check-glibc.sh "$MAX_GLIBC" target/headless/release && packaging/bundle-headless.sh
+RUN packaging/check-glibc.sh "$MAX_GLIBC" target/headless/release && packaging/bundle-headless.sh \
+    && packaging/deb/build.sh --headless
 
 FROM scratch
 COPY --from=builder /build/dist/ /

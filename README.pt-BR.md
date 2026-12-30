@@ -83,6 +83,10 @@ O pacote para servidores roda em Linux x86_64 com glibc 2.35+, systemd, D-Bus do
 sistema, Polkit, `iproute2` e `/dev/net/tun`. Ele dispensa servidor gráfico e
 agente gráfico de autenticação.
 
+Em sistemas baseados no Debian, instale o pacote da release com
+`sudo apt install ./linmin-vpn-headless_*_amd64.deb` e conceda acesso à conta da
+VPN conforme as instruções abaixo.
+
 Baixe `linmin-vpn-headless-x86_64.tar.gz` e seu arquivo `.sha256` de uma release
 que os inclua ou [compile o pacote](#compilando-do-código-fonte).
 Execute os comandos no diretório que contém os dois arquivos.
@@ -118,6 +122,7 @@ Outros dispositivos também podem entrar na rede pelo aplicativo Radmin VPN.
 Após reiniciar o servidor, rode `linmin-vpn up` para reconectar. Para ver os
 logs, use `journalctl --user -u linmin-vpn-headless-supervisor.service` e
 `sudo journalctl -u linmin-vpnd.service`.
+No pacote `.deb`, a unidade de usuário se chama `linmin-vpn-supervisor.service`.
 
 ### Linha de comando
 
