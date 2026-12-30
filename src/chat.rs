@@ -8,7 +8,8 @@ use std::time::Duration;
 use linmin_ipc::{ChatWith, Fault, Message, Request};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::{AppWindow, ChatLine, backend, tr};
+use crate::desktop::{AppWindow, ChatLine};
+use crate::{backend, tr};
 
 /// Whether the window is on screen. Asking for messages marks them as read, so
 /// nobody asks while it is in the tray.

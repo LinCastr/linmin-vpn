@@ -46,6 +46,8 @@ O [SECURITY.md](SECURITY.md) (em inglês) diz o que cada parte pode fazer e o qu
 
 ## Requisitos
 
+Para servidores, veja [Instalação em servidor sem interface gráfica](#instalação-em-servidor-sem-interface-gráfica).
+
 - **Linux x86_64** (Wayland ou X11, glibc 2.35+: Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). Na versão 1.0,
   a instalação e a inicialização foram conferidas no Ubuntu 22.04 e 24.04, Debian 12, Fedora 43 e Arch.
 - **wl-clipboard** (Wayland) ou **xclip** (X11), para copiar endereços.
@@ -75,6 +77,53 @@ Na primeira vez que você liga a VPN, ele pede sua senha uma vez para instalar o
 serviço de rede. `linmin-vpn install-service` faz o mesmo pelo terminal; os pacotes
 de distribuição já o incluem.
 
+### Instalação em servidor sem interface gráfica
+
+O pacote para servidores roda em Linux x86_64 com glibc 2.35+, systemd, D-Bus do
+sistema, Polkit, `iproute2` e `/dev/net/tun`. Ele dispensa servidor gráfico e
+agente gráfico de autenticação.
+
+Em sistemas baseados no Debian, instale o pacote da release com
+`sudo apt install ./linmin-vpn-headless_*_amd64.deb` e conceda acesso à conta da
+VPN conforme as instruções abaixo.
+
+Baixe `linmin-vpn-headless-x86_64.tar.gz` e seu arquivo `.sha256` de uma release
+que os inclua ou [compile o pacote](#compilando-do-código-fonte).
+Execute os comandos no diretório que contém os dois arquivos.
+
+```bash
+sha256sum -c linmin-vpn-headless-x86_64.tar.gz.sha256 &&
+tar -xzf linmin-vpn-headless-x86_64.tar.gz &&
+sudo ./linmin-vpn-headless/install.sh
+```
+
+Troque `SEU_USUARIO` pela conta Linux que vai usar a VPN. O comando `enable-linger`
+mantém a sessão da VPN ativa depois de sair do SSH.
+
+```bash
+sudo usermod -aG linmin-vpn SEU_USUARIO
+sudo loginctl enable-linger SEU_USUARIO
+```
+
+Abra outra sessão SSH com essa conta e use a mesma conta para todos os comandos.
+
+```bash
+systemctl --user daemon-reload
+linmin-vpn up
+linmin-vpn create "Minha VPN"       # No dispositivo que cria a rede
+linmin-vpn join "Minha VPN"         # Em outro dispositivo, com a mesma senha
+linmin-vpn status
+linmin-vpn disconnect "Minha VPN"  # Desconecta essa rede e mantém a inscrição
+linmin-vpn connect "Minha VPN"     # Reconecta essa rede
+linmin-vpn down                     # Desliga a VPN neste dispositivo
+```
+
+Outros dispositivos também podem entrar na rede pelo aplicativo Radmin VPN.
+Após reiniciar o servidor, rode `linmin-vpn up` para reconectar. Para ver os
+logs, use `journalctl --user -u linmin-vpn-headless-supervisor.service` e
+`sudo journalctl -u linmin-vpnd.service`.
+No pacote `.deb`, a unidade de usuário se chama `linmin-vpn-supervisor.service`.
+
 ### Linha de comando
 
 O Linmin VPN também pode ser controlado sem janela ou por scripts:
@@ -86,6 +135,8 @@ linmin-vpn status         # Estado em JSON com IP, fase e redes
 linmin-vpn networks       # Lista as redes e quem está nelas
 linmin-vpn create NAME    # Cria uma rede; pede a senha
 linmin-vpn join NAME      # Entra em uma rede; pede a senha
+linmin-vpn connect NAME   # Reconecta uma rede da qual você participa
+linmin-vpn disconnect NAME  # Desconecta uma rede sem sair dela
 linmin-vpn leave NAME     # Sai de uma rede
 linmin-vpn block PERSON   # Bloqueia tudo que vem dela, por nome ou endereço (unblock desfaz)
 linmin-vpn check          # Descobre o que impede os jogos de conectar
@@ -123,6 +174,15 @@ packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz
 ```
 
 `cargo test --workspace` roda os testes.
+
+Para compilar o pacote de servidor, use a mesma versão do Rust e um compilador C.
+Os cabeçalhos do fontconfig e do xkbcommon só são necessários para o pacote gráfico.
+O Dockerfile de release compila no Ubuntu 22.04 para manter o requisito mínimo de glibc 2.35.
+
+```bash
+packaging/build.sh --no-default-features --target-dir target/headless
+packaging/bundle-headless.sh  # dist/linmin-vpn-headless-x86_64.tar.gz
+```
 
 ---
 

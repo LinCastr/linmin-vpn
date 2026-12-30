@@ -46,6 +46,8 @@ It is a clean desktop application in Rust:
 
 ## Prerequisites
 
+For servers, see [Headless server installation](#headless-server-installation).
+
 - **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). The 1.0 build
   was checked to install and start on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and Arch.
 - **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses.
@@ -75,6 +77,54 @@ The first time you turn the VPN on, it asks for your password once to install th
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
 
+### Headless server installation
+
+The headless archive runs on x86_64 Linux with glibc 2.35+, systemd, the system
+D-Bus, Polkit, `iproute2`, and `/dev/net/tun`. It needs no display server or
+graphical authentication agent.
+
+On Debian-based systems, releases that include `linmin-vpn-headless_*_amd64.deb`
+can be installed with `sudo apt install ./linmin-vpn-headless_*_amd64.deb`.
+Then grant the VPN account access as shown below.
+
+Download `linmin-vpn-headless-x86_64.tar.gz` and its `.sha256` file from a release
+that provides them, or [build the archive from source](#building-from-source).
+Run these commands from the directory containing both files.
+
+```bash
+sha256sum -c linmin-vpn-headless-x86_64.tar.gz.sha256 &&
+tar -xzf linmin-vpn-headless-x86_64.tar.gz &&
+sudo ./linmin-vpn-headless/install.sh
+```
+
+Replace `YOUR_USER` with the Linux account that will own the VPN identity and
+run the CLI. Lingering keeps its VPN session running after SSH logout.
+
+```bash
+sudo usermod -aG linmin-vpn YOUR_USER
+sudo loginctl enable-linger YOUR_USER
+```
+
+Start a new SSH session as that account. Use the same account for all commands
+so they share the VPN identity and memberships.
+
+```bash
+systemctl --user daemon-reload
+linmin-vpn up
+linmin-vpn create "My VPN"       # On the device creating the network
+linmin-vpn join "My VPN"         # On another device, using the same password
+linmin-vpn status
+linmin-vpn disconnect "My VPN"  # Keep the membership and disconnect this network
+linmin-vpn connect "My VPN"      # Reconnect this network
+linmin-vpn down                  # Turn off the VPN on this device
+```
+
+Other devices can also join the network from the Radmin VPN desktop app. After
+reboot, run `linmin-vpn up` to reconnect. For service logs use
+`journalctl --user -u linmin-vpn-headless-supervisor.service` and
+`sudo journalctl -u linmin-vpnd.service`. The `.deb` calls the user unit
+`linmin-vpn-supervisor.service`.
+
 ### Command-Line Interface
 
 Linmin VPN can also be controlled headlessly or through scripts:
@@ -86,6 +136,8 @@ linmin-vpn status         # Output JSON status with IP, phase, and networks
 linmin-vpn networks       # List the networks and who is in them
 linmin-vpn create NAME    # Create a network; asks for the password
 linmin-vpn join NAME      # Join a network; asks for the password
+linmin-vpn connect NAME   # Reconnect a joined network
+linmin-vpn disconnect NAME  # Disconnect one network and keep its membership
 linmin-vpn leave NAME     # Leave a network
 linmin-vpn block PERSON   # Let nothing of theirs in, by name or address (unblock undoes it)
 linmin-vpn check          # Find out what keeps games from connecting
@@ -123,6 +175,16 @@ packaging/bundle.sh      # dist/linmin-vpn-x86_64.tar.gz
 ```
 
 `cargo test --workspace` runs the tests.
+
+To build the headless archive, use the same Rust toolchain and a C compiler.
+The fontconfig and xkbcommon development headers are only needed for the desktop build.
+The release Dockerfile builds on Ubuntu 22.04 for the glibc 2.35 minimum.
+
+```bash
+packaging/build.sh --no-default-features --target-dir target/headless
+packaging/bundle-headless.sh  # dist/linmin-vpn-headless-x86_64.tar.gz
+packaging/deb/build.sh --headless  # dist/linmin-vpn-headless_*_amd64.deb
+```
 
 ---
 

@@ -1,4 +1,4 @@
-# The release build: the archive, the single file older versions update to, and
+# The release build: the desktop and headless archives, the single file older versions update to, and
 # the .deb. Everything that decides the bytes is pinned here or in the source,
 # except the Ubuntu packages, which only follow 22.04's own updates.
 #
@@ -42,6 +42,9 @@ RUN test -n "$SOURCE_DATE_EPOCH" || { echo "pass --build-arg SOURCE_DATE_EPOCH=â
 RUN packaging/build.sh
 RUN packaging/check-glibc.sh "$MAX_GLIBC"
 RUN packaging/bundle.sh && packaging/deb/build.sh
+RUN packaging/build.sh --no-default-features --target-dir target/headless
+RUN packaging/check-glibc.sh "$MAX_GLIBC" target/headless/release && packaging/bundle-headless.sh \
+    && packaging/deb/build.sh --headless
 
 FROM scratch
 COPY --from=builder /build/dist/ /
