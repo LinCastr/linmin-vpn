@@ -4,6 +4,10 @@
 polkit.addRule(function (action, subject) {
     var ours = action.id === "io.github.lincastr.linmin-vpn.network" ||
         action.id === "io.github.lincastr.linmin-vpn.firewall";
+    // Server operators are granted access explicitly by the administrator.
+    if (ours && subject.isInGroup("linmin-vpn")) {
+        return polkit.Result.YES;
+    }
     var trusted = ["wheel", "sudo", "netdev"].some(function (group) {
         return subject.isInGroup(group);
     });
