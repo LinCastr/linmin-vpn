@@ -62,6 +62,7 @@ struct Chain {
 /// What `open` changed, for `close` and for the user.
 pub struct Opened {
     pub backends: Vec<&'static str>,
+    firewalld_zone: Option<String>,
     /// Zones and rules for Radmin's own ports in firewalld, which has no comments
     /// to find them by. After a crash they expire.
     leased: Vec<(String, String)>,
@@ -74,21 +75,24 @@ impl Opened {
 }
 
 pub fn open(bus: &zbus::blocking::Connection) -> Result<Opened> {
-    close(bus);
+    close(bus)?;
     let result = try_open(bus);
     if result.is_err() {
-        close(bus);
+        log_cleanup(close(bus));
     }
     result
 }
 
 fn try_open(bus: &zbus::blocking::Connection) -> Result<Opened> {
     let mut backends = Vec::new();
-    if firewalld::running(bus) {
+    let firewalld_zone = if firewalld::running(bus)? {
         // Its own chains must be changed through it.
-        firewalld::open(bus)?;
+        let zone = firewalld::open(bus)?;
         backends.push("firewalld");
-    }
+        Some(zone)
+    } else {
+        None
+    };
     if exists("iptables") && iptables::filters() {
         iptables::open()?;
         backends.push("iptables");
@@ -104,13 +108,13 @@ fn try_open(bus: &zbus::blocking::Connection) -> Result<Opened> {
     } else if backends.is_empty() && std::path::Path::new("/proc/net/nf_tables_names").exists() {
         bail!("this system filters with nftables, but the `nft` command is not installed");
     }
-    Ok(Opened { backends, leased: Vec::new() })
+    Ok(Opened { backends, firewalld_zone, leased: Vec::new() })
 }
 
 /// Opens Radmin's own ports, in place of the ones from an earlier call. `opened`
 /// says which firewalls that takes.
 pub fn open_ports(bus: &zbus::blocking::Connection, opened: &mut Opened, ports: &[Port]) -> Result<()> {
-    close_ports(bus, opened);
+    close_ports(bus, opened)?;
     if opened.backends.is_empty() || ports.is_empty() {
         return Ok(());
     }
@@ -127,11 +131,18 @@ pub fn open_ports(bus: &zbus::blocking::Connection, opened: &mut Opened, ports: 
     Ok(())
 }
 
-fn close_ports(bus: &zbus::blocking::Connection, opened: &mut Opened) {
-    remove(PORT_COMMENT);
-    for (zone, rule) in opened.leased.drain(..) {
-        firewalld::remove(bus, &zone, &rule);
-    }
+fn close_ports(bus: &zbus::blocking::Connection, opened: &mut Opened) -> Result<()> {
+    let mut result = remove(PORT_COMMENT);
+    opened.leased.retain(|(zone, rule)| match firewalld::remove(bus, zone, rule) {
+        Ok(()) => false,
+        Err(e) => {
+            if result.is_ok() {
+                result = Err(e);
+            }
+            true
+        }
+    });
+    result
 }
 
 /// Keeps every peer away from these ports and these peers away from everything,
@@ -160,9 +171,16 @@ fn list<T: ToString>(items: impl IntoIterator<Item = T>) -> String {
 }
 
 /// Undoes all that [`open`] and [`open_ports`] did for a session.
-pub fn end(bus: &zbus::blocking::Connection, mut opened: Opened) {
-    close_ports(bus, &mut opened);
-    close(bus);
+pub fn end(bus: &zbus::blocking::Connection, opened: &mut Opened) -> Result<()> {
+    let ports = close_ports(bus, opened);
+    let daemon = opened.firewalld_zone.as_deref().map_or(Ok(()), |zone| firewalld::close_zone(bus, zone));
+    ports.and(daemon).and(close_local())
+}
+
+pub fn log_cleanup(result: Result<()>) {
+    if let Err(e) = result {
+        eprintln!("linmin-vpnd: {e:#}");
+    }
 }
 
 /// The interface of the default route with the lowest metric.
@@ -180,17 +198,16 @@ fn uplink(routes: &str) -> Option<String> {
 }
 
 /// Removes our rules wherever they are, including those of a crashed session.
-pub fn close(bus: &zbus::blocking::Connection) {
-    if firewalld::running(bus) {
-        firewalld::close(bus);
-    }
-    close_local();
+pub fn close(bus: &zbus::blocking::Connection) -> Result<()> {
+    let daemon = firewalld::running(bus).and_then(|running| {
+        if running { firewalld::close(bus) } else { Ok(()) }
+    });
+    daemon.and(close_local())
 }
 
 /// The part of [`close`] that works without a bus.
-pub fn close_local() {
-    remove(COMMENT);
-    remove(PORT_COMMENT);
+pub fn close_local() -> Result<()> {
+    remove(COMMENT).and(remove(PORT_COMMENT))
 }
 
 /// Lets in what [`block`] kept out, also those of a crashed session.
@@ -200,15 +217,18 @@ pub fn unblock() {
     }
 }
 
-fn remove(comment: &str) {
+fn remove(comment: &str) -> Result<()> {
+    let mut result = Ok(());
     if exists("iptables") {
-        iptables::remove(comment);
+        result = iptables::remove(comment);
     }
     if exists("nft") {
-        for chain in nft::input_chains().unwrap_or_default() {
-            nft::remove(&chain, comment);
-        }
+        let nft = nft::input_chains().and_then(|chains| chains.iter().fold(Ok(()), |prior, chain| {
+            prior.and(nft::remove(chain, comment))
+        }));
+        result = result.and(nft);
     }
+    result
 }
 
 mod nft {
@@ -298,16 +318,14 @@ mod nft {
         run("nft", &[&place, words, &["accept", "comment", &comment]].concat())
     }
 
-    pub fn remove(c: &Chain, comment: &str) {
-        let listing = output("nft", &["-j", "list", "chain", &c.family, &c.table, &c.name]);
-        let Some(parsed) = listing.ok().and_then(|l| serde_json::from_str::<Value>(&l).ok()) else { return };
-        for handle in ours(&parsed, comment) {
+    pub fn remove(c: &Chain, comment: &str) -> Result<()> {
+        let listing = output("nft", &["-j", "list", "chain", &c.family, &c.table, &c.name])?;
+        let parsed = serde_json::from_str::<Value>(&listing)?;
+        ours(&parsed, comment).into_iter().fold(Ok(()), |prior, handle| {
             let handle = handle.to_string();
             let args = ["delete", "rule", &c.family, &c.table, &c.name, "handle", &handle];
-            if let Err(e) = run("nft", &args) {
-                eprintln!("linmin-vpnd: {e:#}");
-            }
-        }
+            prior.and(run("nft", &args))
+        })
     }
 
     pub fn ours(listing: &Value, comment: &str) -> Vec<u64> {
@@ -377,21 +395,19 @@ mod iptables {
         Ok(())
     }
 
-    pub fn remove(comment: &str) {
+    pub fn remove(comment: &str) -> Result<()> {
         // Rules come out in the form that puts them in.
-        let known = output("iptables", &["-w", "5", "-S", "INPUT"]).unwrap_or_default();
-        for rule in ours(&known, comment) {
-            if let Err(e) = run("iptables", &[&["-w", "5", "-D"], &rule[1..]].concat()) {
-                eprintln!("linmin-vpnd: {e:#}");
-            }
-        }
+        let known = output("iptables", &["-w", "5", "-S", "INPUT"])?;
+        ours(&known, comment).into_iter().fold(Ok(()), |prior, rule| {
+            prior.and(run("iptables", &[&["-w", "5", "-D"], &rule[1..]].concat()))
+        })
     }
 
     pub fn ours<'a>(rules: &'a str, comment: &str) -> Vec<Vec<&'a str>> {
         rules
             .lines()
             .map(|line| line.split_whitespace().collect::<Vec<_>>())
-            .filter(|words| words[0] == "-A" && words.windows(2).any(|w| w == ["--comment", comment]))
+            .filter(|words| words.first() == Some(&"-A") && words.windows(2).any(|w| w == ["--comment", comment]))
             .collect()
     }
 }
@@ -412,10 +428,8 @@ mod firewalld {
         ]
     }
 
-    pub fn running(bus: &zbus::blocking::Connection) -> bool {
-        zbus::blocking::fdo::DBusProxy::new(bus)
-            .and_then(|p| Ok(p.name_has_owner(NAME.try_into()?)?))
-            .unwrap_or(false)
+    pub fn running(bus: &zbus::blocking::Connection) -> Result<bool> {
+        Ok(zbus::blocking::fdo::DBusProxy::new(bus)?.name_has_owner(NAME.try_into()?)?)
     }
 
     /// The zone that applies to an interface: its own, or the default one.
@@ -430,13 +444,13 @@ mod firewalld {
 
     /// Runtime rules only: the last argument is the timeout, 0 for none, and
     /// nothing touches the permanent configuration.
-    pub fn open(bus: &zbus::blocking::Connection) -> Result<()> {
+    pub fn open(bus: &zbus::blocking::Connection) -> Result<String> {
         let zone = zone(bus, DEV).context("firewalld")?;
         for rule in rules() {
             bus.call_method(Some(NAME), PATH, Some(ZONE), "addRichRule", &(&zone, rule, 0i32))
                 .context("firewalld")?;
         }
-        Ok(())
+        Ok(zone)
     }
 
     /// Closes by itself after [`PORT_LEASE`], in case nobody is left to do it.
@@ -446,22 +460,28 @@ mod firewalld {
         let Port { protocol, number } = port;
         let rule = format!(r#"rule family="ipv4" port port="{number}" protocol="{protocol}" accept"#);
         // Left by a crashed session, it would keep its own, shorter time.
-        remove(bus, &zone, &rule);
+        remove(bus, &zone, &rule)?;
         bus.call_method(Some(NAME), PATH, Some(ZONE), "addRichRule", &(&zone, &rule, PORT_LEASE))
             .context("firewalld")?;
         Ok((zone, rule))
     }
 
-    /// Fails when the rule is not there, which is the goal.
-    pub fn remove(bus: &zbus::blocking::Connection, zone: &str, rule: &str) {
-        let _ = bus.call_method(Some(NAME), PATH, Some(ZONE), "removeRichRule", &(zone, rule));
+    pub fn remove(bus: &zbus::blocking::Connection, zone: &str, rule: &str) -> Result<()> {
+        let exists: bool = bus.call_method(Some(NAME), PATH, Some(ZONE), "queryRichRule", &(zone, rule))
+            .context("firewalld")?.body().deserialize()?;
+        if exists {
+            bus.call_method(Some(NAME), PATH, Some(ZONE), "removeRichRule", &(zone, rule)).context("firewalld")?;
+        }
+        Ok(())
     }
 
-    pub fn close(bus: &zbus::blocking::Connection) {
-        let Ok(zone) = zone(bus, DEV) else { return };
-        for rule in rules() {
-            remove(bus, &zone, &rule);
-        }
+    pub fn close(bus: &zbus::blocking::Connection) -> Result<()> {
+        let zone = zone(bus, DEV)?;
+        close_zone(bus, &zone)
+    }
+
+    pub fn close_zone(bus: &zbus::blocking::Connection, zone: &str) -> Result<()> {
+        rules().iter().fold(Ok(()), |prior, rule| prior.and(remove(bus, zone, rule)))
     }
 }
 

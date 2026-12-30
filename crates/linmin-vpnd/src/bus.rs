@@ -167,18 +167,22 @@ impl Daemon {
         }
         self.own(&header, |session| {
             if open {
-                // Opening starts by closing, so a failure leaves nothing open.
-                if let Some(old) = session.firewall.take() {
-                    firewall::end(&self.tools, old);
+                if let Some(old) = session.firewall.as_mut() {
+                    firewall::end(&self.tools, old)?;
+                    session.firewall = None;
                 }
                 let opened = firewall::open(&self.tools)?;
                 let text = opened.describe();
                 session.firewall = Some(opened);
                 return Ok(text);
             }
-            if let Some(opened) = session.firewall.take() {
-                firewall::end(&self.tools, opened);
+            if let Some(opened) = session.firewall.as_mut() {
+                firewall::end(&self.tools, opened)?;
+            } else {
+                // A failed open can leave rules even without an Opened value.
+                firewall::close(&self.tools)?;
             }
+            session.firewall = None;
             Ok(String::new())
         })
     }
@@ -290,9 +294,10 @@ impl Daemon {
 /// Puts everything back.
 fn end(s: &mut State, tools: &zbus::blocking::Connection) {
     if let Some(session) = s.session.take() {
-        if let Some(opened) = session.firewall {
-            firewall::end(tools, opened);
-        }
+        firewall::log_cleanup(match session.firewall {
+            Some(mut opened) => firewall::end(tools, &mut opened),
+            None => firewall::close(tools),
+        });
         firewall::unblock();
         link::close(session.link_index);
     }
@@ -316,7 +321,7 @@ pub fn serve() -> Result<()> {
     let tools = zbus::blocking::Connection::system().context("system bus")?;
     // A crash may have left rules and an interface behind.
     if !link::busy() {
-        firewall::close(&tools);
+        firewall::log_cleanup(firewall::close(&tools));
         firewall::unblock();
         if let Some(index) = link::owned_index() {
             link::close(index);
@@ -372,10 +377,10 @@ pub fn cleanup() {
     if std::env::var("SERVICE_RESULT").is_ok_and(|result| result == "success") {
         return;
     }
-    match zbus::blocking::Connection::system() {
+    firewall::log_cleanup(match zbus::blocking::Connection::system() {
         Ok(bus) => firewall::close(&bus),
         Err(_) => firewall::close_local(),
-    }
+    });
     firewall::unblock();
     if let Some(index) = link::owned_index() {
         link::close(index);

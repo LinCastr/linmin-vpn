@@ -885,6 +885,7 @@ fn run_check(ui: &AppWindow, fix: bool) {
         if let Ok(found) = &result {
             *FOUND.lock().unwrap() = Some(found.clone());
         }
+        let searches_off = matches!(backend::fetch().ok().and_then(|snap| snap.lan_broadcast), Some(Extra::Off));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_checking(false);
             match result {
@@ -896,8 +897,9 @@ fn run_check(ui: &AppWindow, fix: bool) {
                         offers_searches,
                     };
                     let mut lines: Vec<_> = health::lines(&found).into_iter().map(|l| line(l, false)).collect();
-                    let sent = setup::load().network.lan_broadcast;
-                    lines.extend(health::searches(&found, sent).map(|l| line(l, true)));
+                    if searches_off {
+                        lines.extend(health::searches(&found, false).map(|l| line(l, true)));
+                    }
                     ui.set_health_lines(ModelRc::new(VecModel::from(lines)));
                     ui.set_health_summary(health::summary(&found).into());
                     ui.set_health_fixable(backend::fixable(&found));
@@ -1575,7 +1577,7 @@ fn main() {
                 return false;
             }
             refresh_setup(&ui);
-            if let Err(f) = backend::send(&Request::Configure(c.network)) {
+            if linmin_ipc::is_running() && let Err(f) = backend::send(&Request::Configure(c.network)) {
                 toast_error(&ui, backend::describe(&f));
             }
             true
@@ -1714,9 +1716,11 @@ fn main() {
             change(&mut c.network, on);
             if let Err(e) = setup::save(&c) {
                 toast_error(&ui, e.to_string());
+                refresh_setup(&ui);
+                return;
             }
             refresh_setup(&ui);
-            if let Err(f) = backend::send(&Request::Configure(c.network)) {
+            if linmin_ipc::is_running() && let Err(f) = backend::send(&Request::Configure(c.network)) {
                 toast_error(&ui, backend::describe(&f));
             }
         }
@@ -1906,6 +1910,12 @@ fn main() {
             // Nothing known yet: the supervisor is still starting.
             let Some(snap) = snap else { return };
             ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());
+            let searches = match &snap.lan_broadcast {
+                Some(Extra::Active(_)) => tr!("Active", "Ativo", "Activo", "Активно", "Actif", "Aktiv"),
+                Some(extra) => backend::describe_extra(extra),
+                None => String::new(),
+            };
+            ui.set_lan_broadcast_status(searches.into());
             let wanted = !ui.get_blocked_ports().is_empty();
             let blocked = backend::describe_blocked(&snap.blocked, wanted, snap.phase == Phase::On);
             // The user counts on this one: say it wherever they are.

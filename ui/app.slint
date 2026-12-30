@@ -780,6 +780,7 @@ export component AppWindow inherits Window {
     in property <bool> open-firewall;
     in property <string> firewall-status;
     in property <bool> lan-broadcast;
+    in property <string> lan-broadcast-status;
     in property <string> blocked-ports;
     in property <string> blocked-status;
     /// Who is blocked, by name when it is known.
@@ -1780,7 +1781,7 @@ export component AppWindow inherits Window {
                     clickable: true;
                     clicked => { root.set-lan-broadcast(!root.lan-broadcast); }
                     title: @tr("Send LAN searches to the VPN");
-                    hint: @tr("For games that do not find each other.");
+                    hint: root.lan-broadcast-status != "" ? root.lan-broadcast-status : @tr("For games that do not find each other.");
                     Switch {
                         name: @tr("Send LAN searches to the VPN");
                         passive: true;
