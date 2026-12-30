@@ -82,7 +82,7 @@ Linmin VPN can also be controlled headlessly or through scripts:
 ```bash
 linmin-vpn up             # Connect / turn on the VPN
 linmin-vpn down           # Disconnect / turn off the VPN
-linmin-vpn status         # Output JSON status with IP, phase, and peers
+linmin-vpn status         # Output JSON status with IP, phase, and networks
 linmin-vpn networks       # List the networks and who is in them
 linmin-vpn create NAME    # Create a network; asks for the password
 linmin-vpn join NAME      # Join a network; asks for the password
@@ -96,6 +96,12 @@ linmin-vpn install-service  # Install the network service (remove-service undoes
 linmin-vpn --tray         # Start directly minimized in the tray
 linmin-vpn --help         # All commands
 ```
+
+For scripts, read `networks[].nodes` in the status JSON to list the members of
+each network. `networks` is `null` until membership data is available. Offline
+members still appear, and a member shared by multiple networks appears in each
+one. The legacy top-level `peers` field is a kernel-observed fallback and is
+empty on the native backend.
 
 `create` and `join` also read the password from standard input, for scripts. It is never
 an argument, since every user of the machine can see those.

@@ -26,6 +26,9 @@ linmin-vpn [--tray]              open the window, or only the tray icon
   install-service | remove-service
   --version | --help
 
+In status JSON, read networks[].nodes for native VPN membership. The legacy
+peers field is a kernel-observed fallback and is empty on the native backend.
+
 create and join read the password from the terminal, or from standard input:
   printf '%s' \"$PASSWORD\" | linmin-vpn join \"Friday LAN\"";
 
