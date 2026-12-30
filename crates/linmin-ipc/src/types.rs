@@ -104,7 +104,7 @@ pub struct PublicNetwork {
 pub struct Options {
     /// Let Radmin peers through the local firewall.
     pub firewall: bool,
-    /// Reserved for compatibility with existing configuration files and IPC clients.
+    /// Try to forward the local UDP candidate socket via NAT-PMP or UPnP IGD.
     pub port_mapping: bool,
     /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,

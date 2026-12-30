@@ -418,6 +418,7 @@ impl Native {
                 return Err(Fault::new(FaultCode::ServiceExited, "the previous protocol service is still stopping"));
             }
             s.service = None;
+            openrad::portmap::set_enabled(options.port_mapping);
             s.options = options;
             s.generation += 1;
             s.phase = Phase::Starting(Step::Connecting);
@@ -503,6 +504,7 @@ impl Native {
                 return Err(Fault::new(FaultCode::NotConnected, "the VPN session changed"));
             }
             if let Some(options) = desired {
+                openrad::portmap::set_enabled(options.port_mapping);
                 s.options = options;
             }
             let Some(daemon) = s.daemon.clone() else { return Ok(()) };

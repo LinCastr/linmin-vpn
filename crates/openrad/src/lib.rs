@@ -17,6 +17,7 @@ pub mod incoming;
 pub mod network;
 pub mod output;
 pub mod peer;
+pub mod portmap;
 pub mod protocol;
 pub mod releases;
 #[cfg(unix)]
