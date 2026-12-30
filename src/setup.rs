@@ -395,6 +395,19 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
+    #[test]
+    fn existing_port_mapping_preferences_still_round_trip() {
+        for enabled in [false, true] {
+            let config: Config = serde_json::from_value(serde_json::json!({
+                "network": { "port_mapping": enabled }
+            })).unwrap();
+            assert_eq!(config.network.port_mapping, enabled);
+            assert_eq!(serde_json::to_value(config).unwrap()["network"]["port_mapping"], enabled);
+        }
+        let config: Config = serde_json::from_value(serde_json::json!({"network": {}})).unwrap();
+        assert!(config.network.port_mapping);
+    }
+
     fn fixture(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("linmin-settings-{name}-{}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
