@@ -106,6 +106,9 @@ quando disponíveis e fica vazio no backend nativo.
 `create` e `join` também leem a senha pela entrada padrão, para scripts. Ela nunca é
 um argumento, porque qualquer usuário do computador consegue vê-los.
 
+A opção `network.port_mapping` é reservada para compatibilidade com arquivos de
+configuração existentes.
+
 ---
 
 ## Compilando do código-fonte

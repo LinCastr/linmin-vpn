@@ -106,6 +106,9 @@ empty on the native backend.
 `create` and `join` also read the password from standard input, for scripts. It is never
 an argument, since every user of the machine can see those.
 
+The `network.port_mapping` setting is reserved for compatibility with existing
+configuration files.
+
 ---
 
 ## Building from Source

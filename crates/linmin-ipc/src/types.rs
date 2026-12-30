@@ -104,7 +104,7 @@ pub struct PublicNetwork {
 pub struct Options {
     /// Let Radmin peers through the local firewall.
     pub firewall: bool,
-    /// Ask the router (UPnP) to forward Radmin's port, for direct connections.
+    /// Reserved for compatibility with existing configuration files and IPC clients.
     pub port_mapping: bool,
     /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,
