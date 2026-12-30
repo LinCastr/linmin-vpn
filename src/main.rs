@@ -25,7 +25,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, mpsc};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -338,24 +338,29 @@ fn names_of(people: &[Ipv4Addr], snap: &Snapshot) -> String {
 
 /// Saves who is blocked, and applies it when the VPN is on.
 fn set_blocked(change: impl FnOnce(&mut Vec<Ipv4Addr>)) -> Result<(), String> {
-    let mut c = setup::load();
-    change(&mut c.network.blocked_peers);
-    if c.network.blocked_peers.len() > 64 {
-        return Err(tr!(
-            "Up to 64 people can be blocked",
-            "Dá para bloquear até 64 pessoas",
-            "Se pueden bloquear hasta 64 personas",
-            "Можно заблокировать до 64 человек",
-            "Vous pouvez bloquer jusqu'à 64 personnes",
-            "Es lassen sich bis zu 64 Personen blockieren"
-        ));
-    }
-    setup::save(&c).map_err(|e| e.to_string())?;
-    *BLOCKED.lock().unwrap() = c.network.blocked_peers.clone();
-    if linmin_ipc::is_running() {
-        backend::send(&Request::Configure(c.network)).map_err(|f| backend::describe(&f))?;
-    }
-    Ok(())
+    set_network_options(|options| {
+        change(&mut options.blocked_peers);
+        if options.blocked_peers.len() > 64 {
+            anyhow::bail!(tr!(
+                "Up to 64 people can be blocked",
+                "Dá para bloquear até 64 pessoas",
+                "Se pueden bloquear hasta 64 personas",
+                "Можно заблокировать до 64 человек",
+                "Vous pouvez bloquer jusqu'à 64 personnes",
+                "Es lassen sich bis zu 64 Personen blockieren"
+            ));
+        }
+        Ok(())
+    })
+}
+
+fn set_network_options(change: impl FnOnce(&mut linmin_ipc::Options) -> anyhow::Result<()>) -> Result<(), String> {
+    setup::update_network(change, |options| {
+        if linmin_ipc::is_running() {
+            backend::send(&Request::Configure(options)).map_err(|f| anyhow::Error::msg(backend::describe(&f)))?;
+        }
+        Ok(())
+    }).map_err(|e| e.to_string())
 }
 
 fn block(ip: Ipv4Addr, on: bool) -> Result<(), String> {
@@ -626,14 +631,69 @@ fn refresh_setup(ui: &AppWindow) {
         setup::ServiceState::Installed => 2,
         setup::ServiceState::Packaged => 3,
     });
-    ui.set_open_firewall(cfg.network.firewall);
-    ui.set_lan_broadcast(cfg.network.lan_broadcast);
-    *BLOCKED.lock().unwrap() = cfg.network.blocked_peers;
-    ui.set_blocked_ports(port_list(&cfg.network.blocked_ports).into());
+    if !ui.get_network_settings_pending() {
+        ui.set_open_firewall(cfg.network.firewall);
+        ui.set_lan_broadcast(cfg.network.lan_broadcast);
+        *BLOCKED.lock().unwrap() = cfg.network.blocked_peers;
+        ui.set_blocked_ports(port_list(&cfg.network.blocked_ports).into());
+    }
     ui.set_autostart(cfg.autostart);
     ui.set_connect_on_login(cfg.connect_on_login);
     ui.set_notify_online(cfg.notify_online);
     ui.set_language(i18n::CHOICES.iter().position(|c| *c == cfg.language).unwrap_or(0) as i32);
+}
+
+type NetworkJob = (u64, Box<dyn FnOnce() -> Result<(), String> + Send>);
+
+fn network_worker(
+    mut completed: impl FnMut(u64, Result<(), String>) + Send + 'static,
+) -> mpsc::Sender<NetworkJob> {
+    let (send, receive) = mpsc::channel::<NetworkJob>();
+    std::thread::spawn(move || {
+        for (number, job) in receive {
+            completed(number, job());
+        }
+    });
+    send
+}
+
+#[derive(Clone)]
+struct NetworkQueue {
+    send: mpsc::Sender<NetworkJob>,
+    latest: Arc<AtomicU64>,
+}
+
+impl NetworkQueue {
+    fn new(ui: &AppWindow) -> Self {
+        let weak = ui.as_weak();
+        let latest = Arc::new(AtomicU64::new(0));
+        let completed = Arc::clone(&latest);
+        let send = network_worker(move |number, result| {
+            let latest = Arc::clone(&completed);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if number == latest.load(Ordering::Relaxed) {
+                    ui.set_network_settings_pending(false);
+                    refresh_setup(&ui);
+                }
+                if let Err(message) = result {
+                    toast_error(&ui, message);
+                }
+            });
+        });
+        Self { send, latest }
+    }
+
+    fn submit(&self, ui: &AppWindow, job: impl FnOnce() -> Result<(), String> + Send + 'static) -> bool {
+        let number = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
+        ui.set_network_settings_pending(true);
+        if self.send.send((number, Box::new(job))).is_err() {
+            ui.set_network_settings_pending(false);
+            refresh_setup(ui);
+            toast_error(ui, backend::describe(&Fault::new(FaultCode::Internal, "the settings worker stopped")));
+            return false;
+        }
+        true
+    }
 }
 
 fn toast(ui: &AppWindow, text: String) {
@@ -1134,6 +1194,7 @@ fn main() {
         update::refresh_icon();
     }
     let ui = init_window();
+    let network_queue = NetworkQueue::new(&ui);
     // Only works once the platform exists (AppWindow::new creates it).
     let _ = slint::set_xdg_app_id(std::env::var("LINMIN_APP_ID").unwrap_or_else(|_| "linmin-vpn".into()));
     i18n::apply(&setup::load().language);
@@ -1426,19 +1487,17 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
+        let queue = network_queue.clone();
         ui.on_block_peer(move |ip, on| {
             let Ok(ip) = ip.parse() else { return };
-            if let Err(e) = block(ip, on) {
-                toast_error(&weak.unwrap(), e);
-            }
+            queue.submit(&weak.unwrap(), move || block(ip, on));
         });
     }
     {
         let weak = ui.as_weak();
+        let queue = network_queue.clone();
         ui.on_unblock_everyone(move || {
-            if let Err(e) = set_blocked(Vec::clear) {
-                toast_error(&weak.unwrap(), e);
-            }
+            queue.submit(&weak.unwrap(), || set_blocked(Vec::clear));
         });
     }
     {
@@ -1557,6 +1616,7 @@ fn main() {
     }
     {
         let weak = ui.as_weak();
+        let queue = network_queue.clone();
         ui.on_set_blocked_ports(move |text| {
             let ui = weak.unwrap();
             let Some(ports) = parse_ports(&text) else {
@@ -1570,17 +1630,10 @@ fn main() {
                 ));
                 return false;
             };
-            let mut c = setup::load();
-            c.network.blocked_ports = ports;
-            if let Err(e) = setup::save(&c) {
-                toast_error(&ui, e.to_string());
-                return false;
-            }
-            refresh_setup(&ui);
-            if linmin_ipc::is_running() && let Err(f) = backend::send(&Request::Configure(c.network)) {
-                toast_error(&ui, backend::describe(&f));
-            }
-            true
+            queue.submit(&ui, move || set_network_options(|options| {
+                options.blocked_ports = ports;
+                Ok(())
+            }))
         });
     }
     {
@@ -1670,29 +1723,24 @@ fn main() {
     {
         let weak = ui.as_weak();
         ui.on_set_theme(move |i| {
-            let mut c = setup::load();
-            c.theme = if i == 1 { "wallust" } else { "default" }.into();
-            let _ = setup::save(&c);
+            let _ = setup::update(|c| c.theme = if i == 1 { "wallust" } else { "default" }.into());
             apply_theme(&weak.unwrap());
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_set_language(move |i| {
-            let mut c = setup::load();
-            c.language = i18n::CHOICES.get(i as usize).copied().unwrap_or("auto").into();
-            let _ = setup::save(&c);
-            i18n::apply(&c.language);
+            let language = i18n::CHOICES.get(i as usize).copied().unwrap_or("auto");
+            if setup::update(|c| c.language = language.into()).is_ok() {
+                i18n::apply(language);
+            }
             refresh_setup(&weak.unwrap());
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_set_autostart(move |on| {
-            let mut c = setup::load();
-            c.autostart = on;
-            let _ = setup::save(&c);
-            if let Err(e) = setup::set_autostart(on) {
+            if let Err(e) = setup::update(|c| c.autostart = on).and_then(|_| setup::set_autostart(on)) {
                 toast_error(&weak.unwrap(), e.to_string());
             }
             refresh_setup(&weak.unwrap());
@@ -1707,41 +1755,31 @@ fn main() {
             ui.on_check_health(cb);
         }
     }
-    // Saved, and applied at once when the VPN is on.
-    let set_network = |change: fn(&mut linmin_ipc::Options, bool)| {
+    let set_network = |show: fn(&AppWindow, bool), change: fn(&mut linmin_ipc::Options, bool)| {
         let weak = ui.as_weak();
+        let queue = network_queue.clone();
         move |on| {
             let ui = weak.unwrap();
-            let mut c = setup::load();
-            change(&mut c.network, on);
-            if let Err(e) = setup::save(&c) {
-                toast_error(&ui, e.to_string());
-                refresh_setup(&ui);
-                return;
-            }
-            refresh_setup(&ui);
-            if linmin_ipc::is_running() && let Err(f) = backend::send(&Request::Configure(c.network)) {
-                toast_error(&ui, backend::describe(&f));
-            }
+            show(&ui, on);
+            queue.submit(&ui, move || set_network_options(|options| {
+                change(options, on);
+                Ok(())
+            }));
         }
     };
-    ui.on_set_open_firewall(set_network(|o, on| o.firewall = on));
-    ui.on_set_lan_broadcast(set_network(|o, on| o.lan_broadcast = on));
+    ui.on_set_open_firewall(set_network(AppWindow::set_open_firewall, |o, on| o.firewall = on));
+    ui.on_set_lan_broadcast(set_network(AppWindow::set_lan_broadcast, |o, on| o.lan_broadcast = on));
     {
         let weak = ui.as_weak();
         ui.on_set_notify_online(move |on| {
-            let mut c = setup::load();
-            c.notify_online = on;
-            let _ = setup::save(&c);
+            let _ = setup::update(|c| c.notify_online = on);
             refresh_setup(&weak.unwrap());
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_set_connect_on_login(move |on| {
-            let mut c = setup::load();
-            c.connect_on_login = on;
-            let _ = setup::save(&c);
+            let _ = setup::update(|c| c.connect_on_login = on);
             refresh_setup(&weak.unwrap());
         });
     }
@@ -2085,6 +2123,41 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_worker_keeps_quick_changes_in_order_while_a_reply_waits() {
+        let (finished, results) = mpsc::channel();
+        let worker = network_worker(move |number, result| finished.send((number, result)).unwrap());
+        let (started, wait_for_start) = mpsc::channel();
+        let (resume, wait_for_resume) = mpsc::channel();
+        let (applied, changes) = mpsc::channel();
+        let first = applied.clone();
+        worker.send((1, Box::new(move || {
+            started.send(()).unwrap();
+            wait_for_resume.recv_timeout(Duration::from_secs(3)).unwrap();
+            first.send(true).unwrap();
+            Err("delayed reply".into())
+        }))).unwrap();
+        wait_for_start.recv_timeout(Duration::from_secs(3)).unwrap();
+        for (number, on) in [(2, false), (3, true)] {
+            let applied = applied.clone();
+            worker.send((number, Box::new(move || {
+                applied.send(on).unwrap();
+                Ok(())
+            }))).unwrap();
+        }
+        assert!(matches!(results.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        // The last UI sender can go away while the worker is still waiting.
+        drop(worker);
+        resume.send(()).unwrap();
+        for (number, on) in [(1, true), (2, false), (3, true)] {
+            let result = results.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(result.0, number);
+            assert_eq!(result.1.is_err(), number == 1);
+            assert_eq!(changes.recv_timeout(Duration::from_secs(3)).unwrap(), on);
+        }
+        assert!(matches!(results.recv_timeout(Duration::from_secs(3)), Err(mpsc::RecvTimeoutError::Disconnected)));
+    }
 
     #[test]
     fn ports_as_people_write_them() {
