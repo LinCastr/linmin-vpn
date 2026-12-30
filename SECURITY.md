@@ -38,6 +38,11 @@ openings on that interface. It may also open up to eight ports from 1024 up on t
 interface that leads to the internet: the app does not ask for any, but
 the service cannot tell who does.
 
+For headless servers, administrators can grant the same network and firewall
+permissions to selected accounts through the `linmin-vpn` group. This applies
+in SSH sessions and systemd user services. The supervisor still runs as the
+account that starts the VPN.
+
 ## What leaves your machine
 
 | To | When | What |

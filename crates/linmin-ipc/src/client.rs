@@ -9,8 +9,10 @@ use std::time::{Duration, Instant};
 
 use crate::{Fault, FaultCode, Request, Response, read_message, same_user, socket_path, write_message};
 
-/// The systemd user unit that runs the supervisor, when one is installed.
+/// The systemd user units installed by desktop packages and the headless bundle.
 const UNIT: &str = "linmin-vpn-supervisor.service";
+const HEADLESS_UNIT: &str = "linmin-vpn-headless-supervisor.service";
+const HEADLESS_BIN: &str = "/usr/local/lib/linmin-vpn/linmin-supervisor";
 const BINARY: &str = "linmin-supervisor";
 
 /// Commands the service answers can take 15 s; leave room for that.
@@ -89,17 +91,18 @@ fn start_unit() -> bool {
     if std::env::var_os("LINMIN_SUPERVISOR").is_some() {
         return false;
     }
-    // The unit runs the packaged supervisor. A copy in the user's home has its
-    // own, which may be of another version.
+    // A copy in the user's home has its own supervisor and may be another version.
     if !same_data_home() {
         return false;
     }
     let ours = find_component(BINARY).and_then(|p| p.canonicalize().ok());
-    if ours.is_some_and(|p| !["/usr/lib", "/usr/libexec"].iter().any(|dir| p.starts_with(dir))) {
-        return false;
-    }
+    let unit = match ours.as_deref() {
+        Some(bin) if bin == std::path::Path::new(HEADLESS_BIN) => HEADLESS_UNIT,
+        Some(bin) if !["/usr/lib", "/usr/libexec"].iter().any(|dir| bin.starts_with(dir)) => return false,
+        _ => UNIT,
+    };
     Command::new("systemctl")
-        .args(["--user", "--quiet", "start", UNIT])
+        .args(["--user", "--quiet", "start", unit])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -112,7 +115,7 @@ fn start_unit() -> bool {
 fn same_data_home() -> bool {
     let manager = Command::new("systemctl").args(["--user", "show-environment"]).stderr(Stdio::null()).output();
     let ours = std::env::var("XDG_DATA_HOME").ok();
-    manager.is_ok_and(|out| data_home_in(&String::from_utf8_lossy(&out.stdout)) == ours.as_deref())
+    manager.is_ok_and(|out| out.status.success() && data_home_in(&String::from_utf8_lossy(&out.stdout)) == ours.as_deref())
 }
 
 fn data_home_in(environment: &str) -> Option<&str> {
