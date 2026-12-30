@@ -82,7 +82,7 @@ O Linmin VPN também pode ser controlado sem janela ou por scripts:
 ```bash
 linmin-vpn up             # Conecta / liga a VPN
 linmin-vpn down           # Desconecta / desliga a VPN
-linmin-vpn status         # Estado em JSON: IP, fase e peers
+linmin-vpn status         # Estado em JSON com IP, fase e redes
 linmin-vpn networks       # Lista as redes e quem está nelas
 linmin-vpn create NAME    # Cria uma rede; pede a senha
 linmin-vpn join NAME      # Entra em uma rede; pede a senha
@@ -96,6 +96,12 @@ linmin-vpn install-service  # Instala o serviço de rede (remove-service desfaz)
 linmin-vpn --tray         # Inicia direto na bandeja
 linmin-vpn --help         # Todos os comandos
 ```
+
+Em scripts, leia `networks[].nodes` no JSON de status para listar os membros de
+cada rede. `networks` é `null` enquanto os dados das redes não estão disponíveis.
+Membros offline continuam na lista, e quem participa de várias redes aparece
+em cada uma delas. O campo legado `peers` lista pares observados pelo kernel
+quando disponíveis e fica vazio no backend nativo.
 
 `create` e `join` também leem a senha pela entrada padrão, para scripts. Ela nunca é
 um argumento, porque qualquer usuário do computador consegue vê-los.

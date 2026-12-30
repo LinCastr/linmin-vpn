@@ -1113,6 +1113,11 @@ fn cli_status() -> Result<(), String> {
     } else {
         Snapshot::default()
     };
+    println!("{}", status_json(&snap));
+    Ok(())
+}
+
+fn status_json(snap: &Snapshot) -> serde_json::Value {
     let (phase, detail) = match &snap.phase {
         Phase::Off => ("off", String::new()),
         Phase::Starting(step) => ("starting", backend::describe_step(*step)),
@@ -1120,14 +1125,10 @@ fn cli_status() -> Result<(), String> {
         Phase::Stopping => ("stopping", String::new()),
         Phase::Failed(f) => ("failed", f.to_string()),
     };
-    println!(
-        "{}",
-        serde_json::json!({
-            "phase": phase, "detail": detail, "reconnecting": snap.reconnecting, "ip": snap.ip,
-            "firewall": snap.firewall, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
-        })
-    );
-    Ok(())
+    serde_json::json!({
+        "phase": phase, "detail": detail, "reconnecting": snap.reconnecting, "ip": snap.ip,
+        "firewall": snap.firewall, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
+    })
 }
 
 fn init_window() -> AppWindow {
@@ -2123,6 +2124,27 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_keeps_native_membership_in_networks_and_preserves_legacy_peers() {
+        let mut snap = Snapshot::default();
+        let off = status_json(&snap);
+        assert_eq!(off["peers"], serde_json::json!([]));
+        assert!(off["networks"].is_null());
+
+        let offline = linmin_ipc::Node { id: 11, alias: "Offline member".into(), ..Default::default() };
+        let shared = linmin_ipc::Node { id: 12, online: true, ..Default::default() };
+        snap.networks = Some(vec![
+            linmin_ipc::Network { id: NetworkId([1; 16]), nodes: vec![offline, shared.clone()], ..Default::default() },
+            linmin_ipc::Network { id: NetworkId([2; 16]), nodes: vec![shared], ..Default::default() },
+        ]);
+        let status = status_json(&snap);
+        assert_eq!(status["peers"], serde_json::json!([]));
+        assert_eq!(status["networks"][0]["nodes"][0]["id"], 11);
+        assert_eq!(status["networks"][0]["nodes"][0]["online"], false);
+        assert_eq!(status["networks"][0]["nodes"][1]["id"], 12);
+        assert_eq!(status["networks"][1]["nodes"][0]["id"], 12);
+    }
 
     #[test]
     fn network_worker_keeps_quick_changes_in_order_while_a_reply_waits() {
