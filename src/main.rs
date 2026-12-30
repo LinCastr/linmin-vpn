@@ -982,6 +982,8 @@ fn run_command(args: &[String]) -> Option<i32> {
         "networks" => cli::networks(),
         "create" => cli::create(&args[1..]),
         "join" => cli::join(&args[1..]),
+        "connect" => cli::set_network_enabled(&args[1..], true),
+        "disconnect" => cli::set_network_enabled(&args[1..], false),
         "leave" => cli::leave(&args[1..]),
         "block" => cli::block_person(&args[1..], true),
         "unblock" => cli::block_person(&args[1..], false),
