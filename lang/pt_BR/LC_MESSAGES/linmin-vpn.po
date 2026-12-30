@@ -312,6 +312,9 @@ msgstr "Redefinir a VPN?"
 msgid "Reset"
 msgstr "Redefinir"
 
+msgid "Restore the previous data before resetting again."
+msgstr "Restaure os dados anteriores antes de redefinir a VPN novamente."
+
 msgid "The current data is kept, so you can go back."
 msgstr "Os dados atuais ficam guardados, então dá para voltar."
 

@@ -312,6 +312,9 @@ msgstr "Réinitialiser le VPN ?"
 msgid "Reset"
 msgstr "Réinitialiser"
 
+msgid "Restore the previous data before resetting again."
+msgstr "Restaurez les données précédentes avant de réinitialiser à nouveau le VPN."
+
 msgid "The current data is kept, so you can go back."
 msgstr "Les données actuelles sont conservées : vous pourrez revenir en arrière."
 

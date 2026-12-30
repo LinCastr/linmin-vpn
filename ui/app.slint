@@ -1845,10 +1845,11 @@ export component AppWindow inherits Window {
                 Divider { }
                 Row {
                     title: @tr("Reset the VPN");
-                    hint: root.phase == 0 || root.phase == 4 ? "" : @tr("Turn the VPN off first.");
+                    hint: root.can-undo-reset ? @tr("Restore the previous data before resetting again.")
+                        : root.phase == 0 || root.phase == 4 ? "" : @tr("Turn the VPN off first.");
                     Button {
                         text: @tr("Reset…");
-                        enabled: (root.phase == 0 || root.phase == 4) && !root.busy;
+                        enabled: (root.phase == 0 || root.phase == 4) && !root.busy && !root.can-undo-reset;
                         clicked => { root.show-reset-dialog = true; }
                     }
                 }
@@ -2322,6 +2323,7 @@ export component AppWindow inherits Window {
         opacity: root.fade-reset-dialog;
         title: @tr("Reset the VPN?");
         accept-text: @tr("Reset");
+        accept-enabled: !root.can-undo-reset;
         danger: true;
         focus-self: true;
         cancelled => { root.close-dialogs(); }
@@ -2330,7 +2332,8 @@ export component AppWindow inherits Window {
             root.close-dialogs();
         }
         Text {
-            text: @tr("The current data is kept, so you can go back.");
+            text: root.can-undo-reset ? @tr("Restore the previous data before resetting again.")
+                : @tr("The current data is kept, so you can go back.");
             color: Theme.dim;
             font-size: 12px;
             wrap: word-wrap;
