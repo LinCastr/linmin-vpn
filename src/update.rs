@@ -16,6 +16,8 @@ use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use serde::Deserialize;
 
+use crate::desktop::ICON_PNG;
+
 pub const CURRENT_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub const GITHUB_REPO: &str = "LinCastr/linmin-vpn";
 /// Unpacks to `linmin-vpn/bin/linmin-vpn` and `linmin-vpn/lib/linmin-vpn/…`.
@@ -323,13 +325,13 @@ pub fn refresh_icon() {
 fn replace_icon(theme: &Path) -> std::io::Result<bool> {
     let icon = theme.join("256x256/apps/linmin-vpn.png");
     match fs::read(&icon) {
-        Ok(old) if old != crate::ICON_PNG => {}
+        Ok(old) if old != ICON_PNG => {}
         Ok(_) => return Ok(false),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     }
     let near = icon.with_extension("new");
-    fs::write(&near, crate::ICON_PNG)?;
+    fs::write(&near, ICON_PNG)?;
     fs::rename(&near, &icon)?;
     Ok(true)
 }
@@ -482,7 +484,7 @@ mod tests {
         assert!(!icon.exists());
         fs::write(&icon, "old").unwrap();
         assert!(replace_icon(&theme).unwrap());
-        assert_eq!(fs::read(&icon).unwrap(), crate::ICON_PNG);
+        assert_eq!(fs::read(&icon).unwrap(), ICON_PNG);
         assert!(!replace_icon(&theme).unwrap());
         assert_eq!(fs::read_dir(&apps).unwrap().count(), 1);
         fs::remove_dir_all(&theme).unwrap();

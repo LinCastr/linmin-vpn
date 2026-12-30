@@ -95,6 +95,7 @@ fn update_at(path: &Path, change: impl FnOnce(&mut Config) -> Result<()>) -> Res
     Ok(config)
 }
 
+#[cfg(feature = "desktop")]
 pub fn update(change: impl FnOnce(&mut Config)) -> Result<Config> {
     update_at(&config_path(), |config| {
         change(config);
@@ -121,12 +122,14 @@ pub fn update_network(
     update_network_at(&config_path(), change, apply)
 }
 
+#[cfg(feature = "desktop")]
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct SavedNetProps {
     pub allow_without_password: bool,
     pub block_new_members: bool,
 }
 
+#[cfg(feature = "desktop")]
 fn networks_cache_path() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -135,6 +138,7 @@ fn networks_cache_path() -> PathBuf {
         .join("linmin-vpn/networks.json")
 }
 
+#[cfg(feature = "desktop")]
 pub fn load_networks_cache() -> std::collections::HashMap<String, SavedNetProps> {
     fs::read_to_string(networks_cache_path())
         .ok()
@@ -142,6 +146,7 @@ pub fn load_networks_cache() -> std::collections::HashMap<String, SavedNetProps>
         .unwrap_or_default()
 }
 
+#[cfg(feature = "desktop")]
 pub fn save_network_cache(id: &str, allow_without_password: bool, block_new_members: bool) {
     let mut cache = load_networks_cache();
     cache.insert(
@@ -175,6 +180,7 @@ pub enum ServiceState {
     Packaged,
 }
 
+#[cfg(feature = "desktop")]
 impl ServiceState {
     pub fn ready(self) -> bool {
         matches!(self, Self::Installed | Self::Packaged)
@@ -253,18 +259,22 @@ pub fn set_service(install: bool) -> Result<()> {
 
 // Autostart ------------------------------------------------------------------
 
+#[cfg(feature = "desktop")]
 fn autostart_path() -> PathBuf {
     config_path().parent().unwrap().with_file_name("autostart").join("linmin-vpn.desktop")
 }
 
+#[cfg(feature = "desktop")]
 fn user_binds_path() -> PathBuf {
     crate::home().join(".config/hypr/user-binds.lua")
 }
 
+#[cfg(feature = "desktop")]
 fn hyprland_conf_path() -> PathBuf {
     crate::home().join(".config/hypr/hyprland.conf")
 }
 
+#[cfg(feature = "desktop")]
 fn is_hyprland() -> bool {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
         || std::env::var("XDG_CURRENT_DESKTOP")
@@ -274,6 +284,7 @@ fn is_hyprland() -> bool {
 
 /// The running binary, also right after a self-update replaced it on disk
 /// (Linux then reports "<path> (deleted)").
+#[cfg(feature = "desktop")]
 pub fn exe_path() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let s = exe.to_string_lossy();
@@ -285,6 +296,7 @@ pub fn exe_path() -> Result<PathBuf> {
 
 /// Hyprland does not run XDG autostart entries by itself, so the entry also
 /// goes into its config. Only files that already exist are edited.
+#[cfg(feature = "desktop")]
 fn set_hyprland_autostart(on: bool) -> Result<()> {
     // Turning it off always cleans up, whatever session we are in now.
     if on && !is_hyprland() {
@@ -369,6 +381,7 @@ fn set_hyprland_autostart(on: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "desktop")]
 pub fn set_autostart(on: bool) -> Result<()> {
     let p = autostart_path();
     if !on {

@@ -61,6 +61,7 @@ pub fn summary(health: &Health) -> String {
 
 /// What only matters to games that look for each other on the LAN, and only while
 /// that is off and somebody is there to be found.
+#[cfg(any(feature = "desktop", test))]
 pub fn searches(health: &Health, sent: bool) -> Option<Line> {
     (!sent && !health.peers.is_empty()).then(|| Line {
         verdict: Verdict::Note,
