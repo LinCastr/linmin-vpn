@@ -1,6 +1,9 @@
 //! App settings, the network service and the login autostart entry.
 
 use std::fs;
+use std::io::{self, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -60,13 +63,62 @@ pub fn load() -> Config {
         .unwrap_or_default()
 }
 
-pub fn save(c: &Config) -> Result<()> {
-    let p = config_path();
+fn settings_lock(p: &Path) -> Result<fs::File> {
     fs::create_dir_all(p.parent().unwrap())?;
-    let tmp = p.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(c)?)?;
-    fs::rename(tmp, p)?;
-    Ok(())
+    let file = fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(p)?;
+    loop {
+        // SAFETY: the live file descriptor is held until the caller finishes.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(file);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error.into());
+        }
+    }
+}
+
+fn update_at(path: &Path, change: impl FnOnce(&mut Config) -> Result<()>) -> Result<Config> {
+    let _lock = settings_lock(&path.with_extension("lock"))?;
+    let mut config = match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).context("read saved settings")?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Config::default(),
+        Err(e) => return Err(e.into()),
+    };
+    change(&mut config)?;
+    let data = serde_json::to_vec_pretty(&config)?;
+    let tmp = path.with_extension("json.tmp");
+    let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
+    file.write_all(&data)?;
+    fs::rename(tmp, path)?;
+    Ok(config)
+}
+
+pub fn update(change: impl FnOnce(&mut Config)) -> Result<Config> {
+    update_at(&config_path(), |config| {
+        change(config);
+        Ok(())
+    })
+}
+
+fn update_network_at(
+    path: &Path,
+    change: impl FnOnce(&mut linmin_ipc::Options) -> Result<()>,
+    apply: impl FnOnce(linmin_ipc::Options) -> Result<()>,
+) -> Result<()> {
+    // Keep saves and apply calls ordered across GUI and CLI processes. Other
+    // settings only need the shorter read/modify/write lock in update_at.
+    let _network = settings_lock(&path.with_extension("network.lock"))?;
+    let config = update_at(path, |config| change(&mut config.network))?;
+    apply(config.network)
+}
+
+pub fn update_network(
+    change: impl FnOnce(&mut linmin_ipc::Options) -> Result<()>,
+    apply: impl FnOnce(linmin_ipc::Options) -> Result<()>,
+) -> Result<()> {
+    update_network_at(&config_path(), change, apply)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -334,4 +386,63 @@ pub fn set_autostart(on: bool) -> Result<()> {
     }
     let _ = set_hyprland_autostart(on);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn fixture(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("linmin-settings-{name}-{}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        dir.join("config.json")
+    }
+
+    #[test]
+    fn failed_save_does_not_apply_network_preferences() {
+        let path = fixture("failed-save");
+        update_at(&path, |_| Ok(())).unwrap();
+        fs::create_dir(path.with_extension("json.tmp")).unwrap();
+        let change = |options: &mut linmin_ipc::Options| {
+            options.lan_broadcast = true;
+            Ok(())
+        };
+        assert!(update_network_at(&path, change, |_| panic!("applied after failed save")).is_err());
+        let saved: Config = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(!saved.network.lan_broadcast);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn unrelated_preferences_can_be_saved_while_network_apply_waits() {
+        let path = fixture("parallel-save");
+        std::thread::scope(|scope| {
+            let (started, wait_for_start) = mpsc::channel();
+            let (complete, wait_for_completion) = mpsc::channel();
+            let p = &path;
+            let pending = scope.spawn(move || {
+                update_network_at(p, |options| {
+                    options.lan_broadcast = true;
+                    Ok(())
+                }, |options| {
+                    started.send(()).unwrap();
+                    wait_for_completion.recv_timeout(Duration::from_secs(3)).unwrap();
+                    assert!(options.lan_broadcast);
+                    Ok(())
+                }).unwrap();
+            });
+            wait_for_start.recv_timeout(Duration::from_secs(3)).unwrap();
+            let saved = update_at(&path, |config| {
+                config.notify_online = false;
+                Ok(())
+            }).unwrap();
+            assert!(!saved.notify_online && saved.network.lan_broadcast);
+            complete.send(()).unwrap();
+            pending.join().unwrap();
+        });
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
 }
