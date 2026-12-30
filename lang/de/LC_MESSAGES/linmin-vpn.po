@@ -312,6 +312,9 @@ msgstr "VPN zurücksetzen?"
 msgid "Reset"
 msgstr "Zurücksetzen"
 
+msgid "Restore the previous data before resetting again."
+msgstr "Stelle die vorherigen Daten wieder her, bevor du erneut zurücksetzt."
+
 msgid "The current data is kept, so you can go back."
 msgstr "Die aktuellen Daten bleiben erhalten, du kannst also zurückkehren."
 

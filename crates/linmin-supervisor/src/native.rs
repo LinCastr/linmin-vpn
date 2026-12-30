@@ -1,10 +1,14 @@
 //! The native engine: openrad speaks Radmin's protocol, no Wine.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{File, OpenOptions};
+use std::ffi::CString;
+use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -205,6 +209,45 @@ fn command(request: Rad) -> Result<serde_json::Value, Fault> {
 /// Where a reset puts what it replaces.
 fn aside() -> PathBuf {
     data_path().with_extension("before-reset")
+}
+
+fn profile_staging(path: &Path) -> PathBuf {
+    path.with_extension(format!("reset-{}-{}", std::process::id(), sequence()))
+}
+
+fn move_profile(from: &Path, to: &Path) -> io::Result<()> {
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // Both paths are NUL-terminated. A competing destination is left in place.
+    let result = unsafe {
+        libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+fn restore_profile(
+    active: &Path,
+    saved: &Path,
+    displaced: &Path,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<bool> {
+    let moved = match rename(active, displaced) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = rename(saved, active) {
+        if moved {
+            // If putting it back also fails, it remains recoverable at displaced.
+            if let Err(rollback) = rename(displaced, active) {
+                return Err(io::Error::other(format!(
+                    "{e}. Current data remains at {} ({rollback})", displaced.display()
+                )));
+            }
+        }
+        return Err(e);
+    }
+    Ok(moved)
 }
 
 /// The logs of this engine, each with its end if it is long.
@@ -473,8 +516,7 @@ impl Native {
         Ok(self.check())
     }
 
-    fn off(&self) -> Result<(), Fault> {
-        let s = self.inner.lock().unwrap();
+    fn off(s: &Inner) -> Result<(), Fault> {
         if matches!(s.phase, Phase::Off | Phase::Failed(_))
             && !s.cleaning_up
             && s.service.as_ref().is_none_or(JoinHandle::is_finished)
@@ -486,32 +528,60 @@ impl Native {
     }
 
     fn reset(&self, keep_identity: bool) -> Result<(), Fault> {
-        self.off()?;
+        let mut s = self.inner.lock().unwrap();
+        Self::off(&s)?;
         if keep_identity {
             return Ok(());
         }
-        let io = |e: std::io::Error| Fault::new(FaultCode::Internal, format!("reset: {e}"));
-        if data_path().exists() {
-            let _ = std::fs::remove_dir_all(aside());
-            std::fs::rename(data_path(), aside()).map_err(io)?;
+        let io = |e: io::Error| Fault::new(FaultCode::Internal, format!("reset: {e}"));
+        let (active, saved) = (data_path(), aside());
+        match fs::symlink_metadata(&saved) {
+            Ok(_) => return Err(Fault::new(FaultCode::BadRequest, "restore the previous data before resetting again")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(e)),
         }
-        self.inner.lock().unwrap().chats = Chats::default();
-        // A new identity, not the one an old installation still has.
-        data_dir().map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))?;
-        std::fs::write(data_path().join(NEW_IDENTITY), "").map_err(io)
+        let staged = profile_staging(&active);
+        if let Some(parent) = staged.parent().filter(|path| !path.as_os_str().is_empty()) {
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(io)?;
+        }
+        fs::DirBuilder::new().mode(0o700).create(&staged).map_err(io)?;
+        let reset = (|| {
+            // Prepare the new identity marker before touching the current profile.
+            fs::write(staged.join(NEW_IDENTITY), "")?;
+            match move_profile(&active, &saved) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+            move_profile(&staged, &active)
+        })();
+        if let Err(e) = reset {
+            let _ = fs::remove_dir_all(&staged);
+            return Err(io(e));
+        }
+        s.chats = Chats::default();
+        Ok(())
     }
 
     fn undo_reset(&self) -> Result<(), Fault> {
-        self.off()?;
-        let io = |e: std::io::Error| Fault::new(FaultCode::Internal, format!("undo reset: {e}"));
-        if !aside().exists() {
-            return Err(Fault::new(FaultCode::BadRequest, "there is nothing to bring back"));
+        let mut s = self.inner.lock().unwrap();
+        Self::off(&s)?;
+        let io = |e: io::Error| Fault::new(FaultCode::Internal, format!("undo reset: {e}"));
+        let (active, saved) = (data_path(), aside());
+        match fs::symlink_metadata(&saved) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound =>
+                return Err(Fault::new(FaultCode::BadRequest, "there is nothing to bring back")),
+            Err(e) => return Err(io(e)),
         }
-        if data_path().exists() {
-            std::fs::remove_dir_all(data_path()).map_err(io)?;
+        let displaced = profile_staging(&active);
+        let moved = restore_profile(&active, &saved, &displaced, move_profile).map_err(io)?;
+        s.chats = Chats::default();
+        drop(s);
+        if moved && let Err(e) = fs::remove_dir_all(&displaced) {
+            eprintln!("linmin-supervisor: restored the profile. Could not remove {}: {e}", displaced.display());
         }
-        self.inner.lock().unwrap().chats = Chats::default();
-        std::fs::rename(aside(), data_path()).map_err(io)
+        Ok(())
     }
 
     /// Follows the service.
@@ -869,7 +939,6 @@ fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>, ch
 #[cfg(test)]
 mod fork_regressions {
     use super::*;
-    use std::os::unix::fs::DirBuilderExt;
     use std::os::unix::net::UnixListener;
     use std::sync::mpsc;
 
@@ -951,6 +1020,45 @@ mod fork_regressions {
             let s = n.inner.lock().unwrap();
             assert!(s.service.is_none());
             assert_eq!(s.generation, generation);
+        });
+    }
+
+    #[test]
+    fn repeated_reset_preserves_first_backup() {
+        isolated("repeated_reset_preserves_first_backup", || {
+            let n = Native::new();
+            data_dir().unwrap();
+            let marker = data_path().join("original");
+            fs::write(&marker, b"test-only").unwrap();
+            n.reset(false).unwrap();
+            assert!(aside().join("original").is_file());
+            assert_eq!(n.reset(false).unwrap_err().code, FaultCode::BadRequest);
+            assert!(n.snapshot().can_undo_reset);
+            n.undo_reset().unwrap();
+            assert_eq!(fs::read(&marker).unwrap(), b"test-only");
+            assert!(!n.snapshot().can_undo_reset);
+        });
+    }
+
+    #[test]
+    fn failed_restore_preserves_both_profiles() {
+        isolated("failed_restore_preserves_both_profiles", || {
+            let n = Native::new();
+            data_dir().unwrap();
+            let active = data_path();
+            let saved = aside();
+            fs::write(active.join("original"), b"original").unwrap();
+            n.reset(false).unwrap();
+            let moved = profile_staging(&active);
+            let result = restore_profile(&active, &saved, &moved, |from, to| {
+                if from == saved {
+                    return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+                }
+                move_profile(from, to)
+            });
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert!(active.join(NEW_IDENTITY).is_file());
+            assert_eq!(fs::read(saved.join("original")).unwrap(), b"original");
         });
     }
 

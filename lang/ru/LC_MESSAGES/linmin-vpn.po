@@ -312,6 +312,9 @@ msgstr "Сбросить VPN?"
 msgid "Reset"
 msgstr "Сбросить"
 
+msgid "Restore the previous data before resetting again."
+msgstr "Восстановите предыдущие данные перед повторным сбросом."
+
 msgid "The current data is kept, so you can go back."
 msgstr "Текущие данные сохраняются, так что можно вернуться."
 
