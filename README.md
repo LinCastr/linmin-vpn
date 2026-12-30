@@ -83,6 +83,10 @@ The headless archive runs on x86_64 Linux with glibc 2.35+, systemd, the system
 D-Bus, Polkit, `iproute2`, and `/dev/net/tun`. It needs no display server or
 graphical authentication agent.
 
+On Debian-based systems, releases that include `linmin-vpn-headless_*_amd64.deb`
+can be installed with `sudo apt install ./linmin-vpn-headless_*_amd64.deb`.
+Then grant the VPN account access as shown below.
+
 Download `linmin-vpn-headless-x86_64.tar.gz` and its `.sha256` file from a release
 that provides them, or [build the archive from source](#building-from-source).
 Run these commands from the directory containing both files.
@@ -118,7 +122,8 @@ linmin-vpn down                  # Turn off the VPN on this device
 Other devices can also join the network from the Radmin VPN desktop app. After
 reboot, run `linmin-vpn up` to reconnect. For service logs use
 `journalctl --user -u linmin-vpn-headless-supervisor.service` and
-`sudo journalctl -u linmin-vpnd.service`.
+`sudo journalctl -u linmin-vpnd.service`. The `.deb` calls the user unit
+`linmin-vpn-supervisor.service`.
 
 ### Command-Line Interface
 
@@ -178,6 +183,7 @@ The release Dockerfile builds on Ubuntu 22.04 for the glibc 2.35 minimum.
 ```bash
 packaging/build.sh --no-default-features --target-dir target/headless
 packaging/bundle-headless.sh  # dist/linmin-vpn-headless-x86_64.tar.gz
+packaging/deb/build.sh --headless  # dist/linmin-vpn-headless_*_amd64.deb
 ```
 
 ---
