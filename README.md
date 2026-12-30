@@ -130,11 +130,12 @@ reboot, run `linmin-vpn up` to reconnect. For service logs use
 Linmin VPN can also be controlled headlessly or through scripts:
 
 ```bash
-linmin-vpn up             # Connect / turn on the VPN
+linmin-vpn up             # Connect and print this device's VPN address
 linmin-vpn down           # Disconnect / turn off the VPN
 linmin-vpn status         # Show connection state, VPN address, networks and members
 linmin-vpn status --json  # Output the same JSON fields used by earlier versions
 linmin-vpn networks       # List the networks and who is in them
+linmin-vpn networks --ids  # Include network IDs for connect and disconnect
 linmin-vpn create NAME    # Create a network; asks for the password
 linmin-vpn join NAME      # Join a network; asks for the password
 linmin-vpn connect NAME   # Reconnect a joined network
