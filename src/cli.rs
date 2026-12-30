@@ -18,6 +18,8 @@ linmin-vpn [--tray]              open the window, or only the tray icon
   networks                       the networks and who is in them
   create NAME [--no-password]    create a network
   join NAME [--public]           join a network
+  connect NAME                   reconnect a joined network
+  disconnect NAME                disconnect a network and keep its membership
   leave NAME                     leave a network
   block PERSON | unblock PERSON  by name or address: nothing of theirs gets here
   check | tune                   check the connection | and fix what can be fixed
@@ -121,8 +123,7 @@ pub fn join(args: &[String]) -> Result {
 pub fn leave(args: &[String]) -> Result {
     let (name, _) = name_and_flag(args, "")?;
     let snap = connected()?;
-    let networks: Vec<&Network> = snap.networks.iter().flatten().collect();
-    let network = pick(&name, networks, |n| (n.name.clone(), n.id.to_string()))?;
+    let network = find_network(&snap, &name)?;
     if network.last_admin {
         return Err(tr!(
             "you are its last administrator: make somebody else one first, or delete it in the window",
@@ -134,6 +135,17 @@ pub fn leave(args: &[String]) -> Result {
         ));
     }
     send(&Request::LeaveNetwork { id: network.id })
+}
+
+pub fn set_network_enabled(args: &[String], enabled: bool) -> Result {
+    let (name, _) = name_and_flag(args, "")?;
+    let snap = connected()?;
+    let id = find_network(&snap, &name)?.id;
+    backend::send(&Request::SetNetworkEnabled { id, enabled }).map_err(|f| backend::describe(&f))
+}
+
+fn find_network<'a>(snap: &'a Snapshot, name: &str) -> Result<&'a Network> {
+    pick(name, snap.networks.iter().flatten().collect(), |n| (n.name.clone(), n.id.to_string()))
 }
 
 /// Works with the VPN off too, when it gets an address.
