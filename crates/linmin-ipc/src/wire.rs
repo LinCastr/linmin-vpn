@@ -98,6 +98,19 @@ mod tests {
             phase: Phase::Failed(Fault::new(FaultCode::ServiceExited, "x")),
             ..Default::default()
         })));
+        round_trip(Response::Snapshot(Box::new(Snapshot {
+            lan_broadcast: Some(crate::Extra::Failed(Fault::new(FaultCode::NetworkFailed, "copy failed"))),
+            ..Default::default()
+        })));
+    }
+
+    #[test]
+    fn older_snapshots_have_unknown_lan_search_status() {
+        let old = serde_json::json!({
+            "phase": {"state": "off"}, "alias": "", "seen": [], "firewall": {"state": "off"}, "log": ""
+        });
+        let snapshot: Snapshot = serde_json::from_value(old).unwrap();
+        assert_eq!(snapshot.lan_broadcast, None);
     }
 
     #[test]

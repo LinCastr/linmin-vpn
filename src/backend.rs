@@ -280,12 +280,12 @@ pub fn describe(f: &Fault) -> String {
         ),
         FaultCode::FirewallFailed => {
             tr!(
-                "Could not open the firewall: {m}",
-                "Não foi possível abrir o firewall: {m}",
-                "No se pudo abrir el cortafuegos: {m}",
-                "Не удалось открыть межсетевой экран: {m}",
-                "Impossible d'ouvrir le pare-feu : {m}",
-                "Die Firewall konnte nicht geöffnet werden: {m}"
+                "Could not update the firewall: {m}",
+                "Não foi possível atualizar o firewall: {m}",
+                "No se pudo actualizar el cortafuegos: {m}",
+                "Не удалось изменить настройки межсетевого экрана: {m}",
+                "Impossible de modifier le pare-feu : {m}",
+                "Die Firewall-Einstellungen konnten nicht geändert werden: {m}"
             )
         }
         FaultCode::ServiceExited => {

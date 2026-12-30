@@ -81,6 +81,64 @@ pub struct Native {
     /// Serializes interface setup, attachment and teardown without locking snapshots.
     interface: Mutex<()>,
     poll: Mutex<()>,
+    configure: Mutex<()>,
+}
+
+#[derive(Default)]
+struct AppliedOptions {
+    firewall: ipc::Extra,
+    lan_broadcast: ipc::Extra,
+    blocked: ipc::Extra,
+    blocked_peers: ipc::Extra,
+}
+
+impl AppliedOptions {
+    fn pending() -> Self {
+        Self {
+            firewall: ipc::Extra::Working,
+            lan_broadcast: ipc::Extra::Working,
+            blocked: ipc::Extra::Working,
+            blocked_peers: ipc::Extra::Working,
+        }
+    }
+
+    fn apply(
+        options: &ipc::Options,
+        firewall: impl FnOnce(bool) -> Result<String, Fault>,
+        broadcast: impl FnOnce(bool) -> Result<(), Fault>,
+        ports: impl FnOnce(&[u16]) -> Result<(), Fault>,
+        peers: impl FnOnce(&[Ipv4Addr]) -> Result<(), Fault>,
+    ) -> Self {
+        let state = |enabled, result: Result<String, Fault>| match result {
+            Ok(text) if enabled => ipc::Extra::Active(text),
+            Ok(_) => ipc::Extra::Off,
+            Err(f) => ipc::Extra::Failed(f),
+        };
+        Self {
+            firewall: state(options.firewall, firewall(options.firewall)),
+            lan_broadcast: state(options.lan_broadcast, broadcast(options.lan_broadcast).map(|()| String::new())),
+            blocked: state(!options.blocked_ports.is_empty(), ports(&options.blocked_ports).map(|()| options.blocked_ports.len().to_string())),
+            blocked_peers: state(!options.blocked_peers.is_empty(), peers(&options.blocked_peers).map(|()| options.blocked_peers.len().to_string())),
+        }
+    }
+
+    fn result(&self) -> Result<(), Fault> {
+        let mut failures = [
+            ("Firewall", &self.firewall),
+            ("LAN searches", &self.lan_broadcast),
+            ("Blocked ports", &self.blocked),
+            ("Blocked peers", &self.blocked_peers),
+        ].into_iter().filter_map(|(name, state)| match state {
+            ipc::Extra::Failed(fault) => Some((fault.code, format!("{name}: {}", fault.message))),
+            _ => None,
+        });
+        if let Some((code, first)) = failures.next() {
+            let message = std::iter::once(first).chain(failures.map(|(_, message)| message)).collect::<Vec<_>>().join("\n");
+            Err(Fault::new(code, message))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 struct Inner {
@@ -100,9 +158,7 @@ struct Inner {
     latencies: HashMap<Ipv4Addr, u32>,
     chats: Chats,
     options: ipc::Options,
-    firewall: ipc::Extra,
-    blocked: ipc::Extra,
-    blocked_peers: ipc::Extra,
+    applied: AppliedOptions,
     last_request: Instant,
     shutdown: bool,
     /// Was on, lost the servers, and the engine is getting them back.
@@ -291,15 +347,14 @@ impl Native {
                 latencies: HashMap::new(),
                 chats: Chats::default(),
                 options: ipc::Options::default(),
-                firewall: ipc::Extra::Off,
-                blocked: ipc::Extra::Off,
-                blocked_peers: ipc::Extra::Off,
+                applied: AppliedOptions::default(),
                 last_request: Instant::now(),
                 shutdown: false,
                 reconnecting: false,
             }),
             interface: Mutex::new(()),
             poll: Mutex::new(()),
+            configure: Mutex::new(()),
         }
     }
 
@@ -331,6 +386,7 @@ impl Native {
             s.latencies.clear();
             s.reconnecting = false;
             s.status_failed_since = None;
+            s.applied = AppliedOptions::default();
             (s.generation, s.daemon.take(), s.service.take(), s.pending_tap.take())
         };
         let _interface = self.interface.lock().unwrap();
@@ -352,7 +408,6 @@ impl Native {
     fn start(self: &Arc<Self>, options: ipc::Options) -> Result<(), Fault> {
         let generation = {
             let mut s = self.inner.lock().unwrap();
-            s.options = options;
             if s.cleaning_up {
                 return Err(Fault::new(FaultCode::BadRequest, "the previous VPN session is still stopping"));
             }
@@ -363,6 +418,7 @@ impl Native {
                 return Err(Fault::new(FaultCode::ServiceExited, "the previous protocol service is still stopping"));
             }
             s.service = None;
+            s.options = options;
             s.generation += 1;
             s.phase = Phase::Starting(Step::Connecting);
             s.started = Instant::now();
@@ -439,32 +495,34 @@ impl Native {
         Ok(())
     }
 
-    fn apply_options(&self, expected: Option<u64>) {
+    fn apply_options(&self, expected: Option<u64>, desired: Option<ipc::Options>) -> Result<(), Fault> {
+        let _configure = self.configure.lock().unwrap();
         let (generation, daemon, options) = {
-            let s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap();
             if expected.is_some_and(|generation| generation != s.generation) {
-                return;
+                return Err(Fault::new(FaultCode::NotConnected, "the VPN session changed"));
             }
-            (s.generation, s.daemon.clone(), s.options.clone())
+            if let Some(options) = desired {
+                s.options = options;
+            }
+            let Some(daemon) = s.daemon.clone() else { return Ok(()) };
+            s.applied = AppliedOptions::pending();
+            (s.generation, daemon, s.options.clone())
         };
-        let Some(daemon) = daemon else { return };
-        let extra = |result: Result<String, Fault>| result.map_or_else(ipc::Extra::Failed, ipc::Extra::Active);
-        let firewall = if options.firewall { extra(daemon.set_firewall(true)) } else {
-            let _ = daemon.set_firewall(false);
-            ipc::Extra::Off
-        };
-        let list = |n: usize, result: Result<(), Fault>| match result {
-            Err(f) => ipc::Extra::Failed(f),
-            Ok(()) if n == 0 => ipc::Extra::Off,
-            Ok(()) => ipc::Extra::Active(n.to_string()),
-        };
-        let blocked = list(options.blocked_ports.len(), daemon.block_ports(&options.blocked_ports));
-        let blocked_peers = list(options.blocked_peers.len(), daemon.block_peers(&options.blocked_peers));
-        let _ = daemon.tune("lan_broadcast", options.lan_broadcast.into());
+        let applied = AppliedOptions::apply(
+            &options,
+            |on| daemon.set_firewall(on),
+            |on| daemon.tune("lan_broadcast", on.into()),
+            |ports| daemon.block_ports(ports),
+            |peers| daemon.block_peers(peers),
+        );
         let mut s = self.inner.lock().unwrap();
-        if s.generation == generation {
-            (s.firewall, s.blocked, s.blocked_peers) = (firewall, blocked, blocked_peers);
+        if s.generation != generation {
+            return Err(Fault::new(FaultCode::NotConnected, "the VPN session changed"));
         }
+        let result = applied.result();
+        s.applied = applied;
+        result
     }
 
     fn send_chat(self: &Arc<Self>, with: ChatWith, text: String) -> Result<(), Fault> {
@@ -512,7 +570,7 @@ impl Native {
         if let Some(mtu) = found.better_mtu() {
             daemon.tune("mtu", mtu.into())?;
         }
-        self.apply_options(None);
+        self.apply_options(None, None)?;
         Ok(self.check())
     }
 
@@ -692,7 +750,7 @@ impl Native {
             give_interface(tap)?;
             let me = Arc::clone(self);
             std::thread::spawn(move || {
-                me.apply_options(Some(generation));
+                let _ = me.apply_options(Some(generation), None);
                 // Only now that this version works.
                 crate::remove_old_runtime();
             });
@@ -731,9 +789,10 @@ impl Native {
         let status_available = on && s.status_failed_since.is_none();
         Snapshot {
             phase: s.phase.clone(),
-            firewall: s.firewall.clone(),
-            blocked: s.blocked.clone(),
-            blocked_peers: s.blocked_peers.clone(),
+            firewall: s.applied.firewall.clone(),
+            lan_broadcast: Some(s.applied.lan_broadcast.clone()),
+            blocked: s.applied.blocked.clone(),
+            blocked_peers: s.applied.blocked_peers.clone(),
             can_undo_reset: aside().exists(),
             reconnecting: on && s.reconnecting,
             ip: s.address.filter(|_| status_available),
@@ -752,10 +811,7 @@ impl Native {
             }
             Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
             Request::Start(options) => self.start(options)?,
-            Request::Configure(options) => {
-                self.inner.lock().unwrap().options = options;
-                self.apply_options(None);
-            }
+            Request::Configure(options) => self.apply_options(None, Some(options))?,
             Request::Stop => self.close(),
             Request::ClearFailure => {
                 let mut s = self.inner.lock().unwrap();
@@ -1060,6 +1116,47 @@ mod fork_regressions {
             assert!(active.join(NEW_IDENTITY).is_file());
             assert_eq!(fs::read(saved.join("original")).unwrap(), b"original");
         });
+    }
+
+    #[test]
+    fn option_failures_preserve_other_applied_results_and_can_be_retried() {
+        let wanted = ipc::Options {
+            firewall: false,
+            lan_broadcast: true,
+            blocked_ports: vec![8080],
+            ..Default::default()
+        };
+        let rejected = AppliedOptions::apply(
+            &wanted,
+            |on| {
+                assert!(!on);
+                Err(Fault::new(FaultCode::FirewallFailed, "disable rejected"))
+            },
+            |on| {
+                assert!(on);
+                Err(Fault::new(FaultCode::NetworkFailed, "broadcast rejected"))
+            },
+            |ports| { assert_eq!(ports, &[8080]); Ok(()) },
+            |_| Ok(()),
+        );
+        assert!(matches!(rejected.firewall, ipc::Extra::Failed(_)));
+        assert!(matches!(rejected.lan_broadcast, ipc::Extra::Failed(_)));
+        assert_eq!(rejected.blocked, ipc::Extra::Active("1".into()));
+        let fault = rejected.result().unwrap_err();
+        assert!(fault.message.contains("disable rejected") && fault.message.contains("broadcast rejected"));
+        let retried = AppliedOptions::apply(&wanted, |_| Ok(String::new()), |_| Ok(()), |_| Ok(()), |_| Ok(()));
+        retried.result().unwrap();
+        assert_eq!(retried.firewall, ipc::Extra::Off);
+        assert!(matches!(retried.lan_broadcast, ipc::Extra::Active(_)));
+    }
+
+    #[test]
+    fn configuring_offline_records_preferences_for_the_next_start() {
+        let n = Arc::new(Native::new());
+        let wanted = ipc::Options { lan_broadcast: true, ..Default::default() };
+        assert_eq!(n.handle(Request::Configure(wanted.clone())).unwrap(), Response::Done);
+        assert_eq!(n.inner.lock().unwrap().options, wanted);
+        assert_eq!(n.snapshot().lan_broadcast, Some(ipc::Extra::Off));
     }
 
     #[test]

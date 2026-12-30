@@ -241,6 +241,9 @@ pub struct Snapshot {
     /// Peers the kernel has seen, for when `networks` is not available yet.
     pub seen: Vec<Ipv4Addr>,
     pub firewall: Extra,
+    /// Applied LAN search forwarding. Older supervisors omit the state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_broadcast: Option<Extra>,
     /// Whether [`Options::blocked_ports`] are closed. A supervisor from before
     /// they existed says nothing, which reads as `Off`.
     #[serde(default)]
