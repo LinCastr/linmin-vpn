@@ -129,11 +129,12 @@ No pacote `.deb`, a unidade de usuário se chama `linmin-vpn-supervisor.service`
 O Linmin VPN também pode ser controlado sem janela ou por scripts:
 
 ```bash
-linmin-vpn up             # Conecta / liga a VPN
+linmin-vpn up             # Conecta e mostra o endereço VPN deste dispositivo
 linmin-vpn down           # Desconecta / desliga a VPN
 linmin-vpn status         # Mostra a conexão, o endereço VPN, as redes e os membros
 linmin-vpn status --json  # Exibe os mesmos campos JSON das versões anteriores
 linmin-vpn networks       # Lista as redes e quem está nelas
+linmin-vpn networks --ids  # Inclui os IDs das redes para connect e disconnect
 linmin-vpn create NAME    # Cria uma rede; pede a senha
 linmin-vpn join NAME      # Entra em uma rede; pede a senha
 linmin-vpn connect NAME   # Reconecta uma rede da qual você participa

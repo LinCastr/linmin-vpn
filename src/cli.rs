@@ -14,7 +14,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 const USAGE: &str = "
   up | down                      turn the VPN on or off, and wait for it
   status [--json]                show the VPN state, address and networks
-  networks                       the networks and who is in them
+  networks [--ids]               list networks and members, optionally with network IDs
   create NAME [--no-password]    create a network
   join NAME [--public]           join a network
   connect NAME                   reconnect a joined network
@@ -50,7 +50,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(&args[1..]),
-        "networks" => networks(),
+        "networks" => networks(&args[1..]),
         "create" => create(&args[1..]),
         "join" => join(&args[1..]),
         "connect" => set_network_enabled(&args[1..], true),
@@ -151,6 +151,9 @@ fn cli_up() -> Result {
                 }
             }
             Phase::On => {
+                if let Some(ip) = snap.ip {
+                    println!("{}", tr!("VPN address: {ip}", "Endereço VPN: {ip}", "Dirección VPN: {ip}", "Адрес VPN: {ip}", "Adresse VPN : {ip}", "VPN-Adresse: {ip}"));
+                }
                 return Ok(());
             }
             Phase::Failed(f) => return Err(f.to_string()),
@@ -308,11 +311,25 @@ fn status_json(snap: &Snapshot) -> serde_json::Value {
     })
 }
 
-pub fn networks() -> Result {
+pub fn networks(args: &[String]) -> Result {
+    let show_ids = match args {
+        [] => false,
+        [arg] if arg == "--ids" => true,
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("linmin-vpn networks [--ids]");
+            return Ok(());
+        }
+        _ => return Err("usage: linmin-vpn networks [--ids]".into()),
+    };
     let snap = connected()?;
     let blocked = setup::load().network.blocked_peers;
     for network in snap.networks.iter().flatten() {
-        println!("{}", heading(network));
+        let heading = heading(network);
+        if show_ids {
+            println!("{heading}  [{}]", network.id);
+        } else {
+            println!("{heading}");
+        }
         for node in &network.nodes {
             println!("  {}", line(node, node.ip.is_some_and(|ip| blocked.contains(&ip))));
         }
@@ -374,6 +391,7 @@ fn line(n: &Node, blocked: bool) -> String {
 
 pub fn create(args: &[String]) -> Result {
     let (name, open) = name_and_flag(args, "--no-password")?;
+    connected()?;
     let password = if open { String::new() } else { password()? };
     if !open && password.chars().count() < 6 {
         return Err(tr!(
@@ -390,6 +408,7 @@ pub fn create(args: &[String]) -> Result {
 
 pub fn join(args: &[String]) -> Result {
     let (name, public) = name_and_flag(args, "--public")?;
+    connected()?;
     let password = if public { String::new() } else { password()? };
     send(&Request::JoinNetwork { name, password, public })
 }
@@ -415,7 +434,7 @@ pub fn set_network_enabled(args: &[String], enabled: bool) -> Result {
     let (name, _) = name_and_flag(args, "")?;
     let snap = connected()?;
     let id = find_network(&snap, &name)?.id;
-    backend::send(&Request::SetNetworkEnabled { id, enabled }).map_err(|f| backend::describe(&f))
+    send(&Request::SetNetworkEnabled { id, enabled })
 }
 
 fn find_network<'a>(snap: &'a Snapshot, name: &str) -> Result<&'a Network> {
@@ -596,12 +615,12 @@ impl Drop for NoEcho {
 fn connected() -> Result<Snapshot> {
     let text = |f: Fault| backend::describe(&f);
     let off = || Err(tr!(
-        "The VPN is off",
-        "A VPN está desligada",
-        "La VPN está apagada",
-        "VPN выключена",
-        "Le VPN est désactivé",
-        "Das VPN ist ausgeschaltet"
+        "The VPN is off. Run `linmin-vpn up` first.",
+        "A VPN está desligada. Rode `linmin-vpn up` primeiro.",
+        "La VPN está apagada. Ejecuta `linmin-vpn up` primero.",
+        "VPN выключена. Сначала выполните `linmin-vpn up`.",
+        "Le VPN est désactivé. Exécutez d’abord `linmin-vpn up`.",
+        "Das VPN ist ausgeschaltet. Führe zuerst `linmin-vpn up` aus."
     ));
     if !linmin_ipc::is_running() {
         return off();
@@ -620,7 +639,6 @@ fn connected() -> Result<Snapshot> {
 }
 
 fn send(request: &Request) -> Result {
-    connected()?;
     backend::send(request).map_err(|f| backend::describe(&f))
 }
 
