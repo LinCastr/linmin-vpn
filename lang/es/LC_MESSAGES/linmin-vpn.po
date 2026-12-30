@@ -407,3 +407,27 @@ msgstr "vía servidor"
 
 msgid "Tell me when a friend comes online"
 msgstr "Avisar cuando un amigo se conecte"
+
+msgid "Check port"
+msgstr "Probar puerto"
+
+msgid "Check port…"
+msgstr "Probar puerto…"
+
+msgid "Port"
+msgstr "Puerto"
+
+msgid "Protocol"
+msgstr "Protocolo"
+
+msgid "Common games"
+msgstr "Juegos comunes"
+
+msgid "Test"
+msgstr "Probar"
+
+msgid "Testing…"
+msgstr "Probando…"
+
+msgid "Copy IP:port"
+msgstr "Copiar IP:puerto"
