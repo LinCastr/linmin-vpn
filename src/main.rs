@@ -1004,9 +1004,16 @@ fn cli_up() -> Result<(), String> {
     backend::ready().map_err(text)?;
     backend::send(&Request::Start(setup::load().network)).map_err(text)?;
     let mut last = None;
+    let mut reconnecting_since = None;
     loop {
         let snap = backend::fetch().map_err(text)?;
         match snap.phase {
+            Phase::On if snap.reconnecting => {
+                let since = reconnecting_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= Duration::from_secs(60) {
+                    return Err("timed out waiting for the VPN to reconnect".into());
+                }
+            }
             Phase::On => {
                 return Ok(());
             }
