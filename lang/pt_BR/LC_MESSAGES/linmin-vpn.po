@@ -216,6 +216,30 @@ msgstr "pendente"
 msgid "Approve joining"
 msgstr "Aprovar entrada"
 
+msgid "Check port"
+msgstr "Testar porta"
+
+msgid "Check port…"
+msgstr "Testar porta…"
+
+msgid "Port"
+msgstr "Porta"
+
+msgid "Protocol"
+msgstr "Protocolo"
+
+msgid "Common games"
+msgstr "Jogos comuns"
+
+msgid "Test"
+msgstr "Testar"
+
+msgid "Testing…"
+msgstr "Testando…"
+
+msgid "Copy IP:port"
+msgstr "Copiar IP:porta"
+
 msgid "Update Available"
 msgstr "Atualização disponível"
 

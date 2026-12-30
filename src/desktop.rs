@@ -1,6 +1,6 @@
 //! The Linmin VPN window and tray on Linux.
 
-use crate::{backend, chat, health, i18n, news, notify, ping, report, setup, theme, tr, update};
+use crate::{backend, chat, health, i18n, news, notify, ping, portcheck, report, setup, theme, tr, update};
 use crate::backend::{block, set_blocked, set_network_options};
 
 use std::cell::RefCell;
@@ -1326,6 +1326,61 @@ pub fn run(args: &[String]) {
         ui.on_close_ping(move || {
             PINGS.fetch_add(1, Ordering::Relaxed);
             weak.unwrap().set_show_ping(false);
+        });
+    }
+    {
+        static PORTCHECKS: AtomicU64 = AtomicU64::new(0);
+        let weak = ui.as_weak();
+        ui.on_open_portcheck(move |ip, name| {
+            PORTCHECKS.fetch_add(1, Ordering::Relaxed);
+            let ui = weak.unwrap();
+            ui.set_portcheck_ip(ip);
+            ui.set_portcheck_name(name);
+            ui.set_portcheck_busy(false);
+            ui.set_portcheck_result(SharedString::default());
+            ui.set_portcheck_verdict(0);
+            ui.set_show_portcheck(true);
+        });
+        let weak = ui.as_weak();
+        ui.on_run_portcheck(move |ip, port_text, udp| {
+            let ui = weak.unwrap();
+            let Ok(addr) = ip.parse::<Ipv4Addr>() else { return };
+            let port = match portcheck::parse_port(&port_text) {
+                Ok(port) => port,
+                Err(message) => {
+                    ui.set_portcheck_busy(false);
+                    ui.set_portcheck_result(message.into());
+                    ui.set_portcheck_verdict(2);
+                    return;
+                }
+            };
+            let turn = PORTCHECKS.fetch_add(1, Ordering::Relaxed) + 1;
+            ui.set_portcheck_busy(true);
+            ui.set_portcheck_result(SharedString::default());
+            ui.set_portcheck_verdict(0);
+            let weak = ui.as_weak();
+            std::thread::spawn(move || {
+                let res = portcheck::check(addr, port, udp, portcheck::DEFAULT_TIMEOUT);
+                let message = res.message();
+                let verdict = match res.state {
+                    portcheck::PortState::Open => 1,
+                    portcheck::PortState::Closed => 2,
+                    portcheck::PortState::Filtered | portcheck::PortState::OpenOrFiltered => 3,
+                };
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if PORTCHECKS.load(Ordering::Relaxed) != turn {
+                        return;
+                    }
+                    ui.set_portcheck_busy(false);
+                    ui.set_portcheck_result(message.into());
+                    ui.set_portcheck_verdict(verdict);
+                });
+            });
+        });
+        let weak = ui.as_weak();
+        ui.on_close_portcheck(move || {
+            PORTCHECKS.fetch_add(1, Ordering::Relaxed);
+            weak.unwrap().set_show_portcheck(false);
         });
     }
     {
