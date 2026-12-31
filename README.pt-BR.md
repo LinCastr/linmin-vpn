@@ -6,7 +6,7 @@
 
 **Um cliente Linux nativo e leve para o [Radmin VPN](https://www.radmin-vpn.com/).**
 
-[English](README.md) · **Português**
+[English](README.md) · **Português** · [Русский](README.ru.md)
 
 ![Linux](https://img.shields.io/badge/platform-Linux-35373b?style=flat-square&logo=linux&logoColor=white)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-35373b?style=flat-square&logo=rust&logoColor=white)
@@ -18,9 +18,9 @@
 
 <div align="center">
 
-<img src="assets/screenshots/networks.png" width="270" alt="A janela principal: nome e endereço deste computador e três redes com seus membros">
-<img src="assets/screenshots/members.png" width="270" alt="O menu de um membro: conversa, ping, administrador, remover da rede">
-<img src="assets/screenshots/chat.png" width="270" alt="A conversa de uma rede">
+<img src="assets/screenshots/pt-BR/networks.png" width="270" alt="A janela principal: nome e endereço deste computador e três redes com seus membros">
+<img src="assets/screenshots/pt-BR/members.png" width="270" alt="O menu de um membro: conversa, ping, testar porta, administrador, remover da rede">
+<img src="assets/screenshots/pt-BR/chat.png" width="270" alt="A conversa de uma rede">
 
 </div>
 
@@ -76,6 +76,27 @@ e ligue a VPN, para o serviço em segundo plano da versão antiga ser substituí
 Na primeira vez que você liga a VPN, ele pede sua senha uma vez para instalar o
 serviço de rede. `linmin-vpn install-service` faz o mesmo pelo terminal; os pacotes
 de distribuição já o incluem.
+
+### NixOS
+
+No Linux x86_64, rode `nix build` ou `nix run . -- --version` na raiz deste
+repositório. Para se conectar à VPN, adicione o Linmin VPN às entradas do
+flake do NixOS.
+
+```nix
+inputs.linmin-vpn.url = "github:LinCastr/linmin-vpn";
+```
+
+Com `outputs = inputs@{ nixpkgs, ... }: ...`, inclua estas duas entradas na
+lista `modules` passada para `nixpkgs.lib.nixosSystem`.
+
+```nix
+inputs.linmin-vpn.nixosModules.default
+{ programs.linmin-vpn.enable = true; }
+```
+
+Reconstrua o NixOS para registrar os serviços do sistema e do usuário, a
+ativação via D-Bus e as regras do Polkit. O módulo instala os serviços.
 
 ### Instalação em servidor sem interface gráfica
 

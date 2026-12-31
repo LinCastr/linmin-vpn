@@ -6,7 +6,7 @@
 
 **A lightweight, native Linux client for [Radmin VPN](https://www.radmin-vpn.com/).**
 
-**English** · [Português](README.pt-BR.md)
+**English** · [Português](README.pt-BR.md) · [Русский](README.ru.md)
 
 ![Linux](https://img.shields.io/badge/platform-Linux-35373b?style=flat-square&logo=linux&logoColor=white)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-35373b?style=flat-square&logo=rust&logoColor=white)
@@ -76,6 +76,26 @@ off and on again, so that the background service of the old version is replaced.
 The first time you turn the VPN on, it asks for your password once to install the
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
+
+### NixOS
+
+On x86_64 Linux, run `nix build` or `nix run . -- --version` from this checkout.
+For VPN connections, add Linmin VPN to your NixOS flake inputs.
+
+```nix
+inputs.linmin-vpn.url = "github:LinCastr/linmin-vpn";
+```
+
+With `outputs = inputs@{ nixpkgs, ... }: ...`, add these two entries to the
+`modules` list passed to `nixpkgs.lib.nixosSystem`.
+
+```nix
+inputs.linmin-vpn.nixosModules.default
+{ programs.linmin-vpn.enable = true; }
+```
+
+Rebuild NixOS to register the system and user services, D-Bus activation and
+Polkit rules. The module handles service installation.
 
 ### Headless server installation
 

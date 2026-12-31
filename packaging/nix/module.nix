@@ -1,23 +1,35 @@
-# Draft NixOS module; not evaluated yet. In configuration.nix:
-#   imports = [ ./linmin-vpn/packaging/nix/module.nix ];
-#   programs.linmin-vpn.enable = true;
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
-  package = pkgs.callPackage ./package.nix { };
+  cfg = config.programs.linmin-vpn;
 in
 {
-  options.programs.linmin-vpn.enable = lib.mkEnableOption "Linmin VPN";
+  options.programs.linmin-vpn = {
+    enable = lib.mkEnableOption "Linmin VPN";
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ./package.nix { };
+      defaultText = lib.literalExpression "pkgs.callPackage ./package.nix { }";
+      description = "Linmin VPN package to install.";
+    };
+  };
 
-  config = lib.mkIf config.programs.linmin-vpn.enable {
-    environment.systemPackages = [ package ];
-    services.dbus.packages = [ package ];
-    systemd.packages = [ package ];
-    # Carries the rule for wheel members; linmin-vpnd asks polkit.
+  config = lib.mkIf cfg.enable {
+    environment.systemPackages = [
+      cfg.package
+      pkgs.wl-clipboard
+      pkgs.xclip
+    ];
+    services.dbus.packages = [ cfg.package ];
+    systemd.packages = [ cfg.package ];
     security.polkit.enable = true;
-    # NetworkManager would undo the interface's configuration.
+
+    # The helper owns the TAP interface while the VPN is connected.
     networking.networkmanager.unmanaged = [ "interface-name:radminvpn0" ];
-    # The tools linmin-vpnd runs, which it looks for in the system profile.
-    systemd.services.linmin-vpnd.path = [ pkgs.iproute2 pkgs.iptables pkgs.nftables ];
   };
 }
