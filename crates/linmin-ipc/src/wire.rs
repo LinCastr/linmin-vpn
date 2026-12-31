@@ -56,9 +56,9 @@ pub fn read_message<T: DeserializeOwned>(r: impl Read) -> Result<T, Fault> {
     serde_json::from_str(&line).map_err(bad)
 }
 
-/// Whether the other end of a socket runs as this user. The socket lives in a 0700
-/// directory; this also holds if that ever fails.
-pub fn same_user(stream: &UnixStream) -> bool {
+/// Who runs the other end of a socket.
+#[cfg(target_os = "linux")]
+pub fn peer_uid(stream: &UnixStream) -> Option<u32> {
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
     let mut len = size_of::<libc::ucred>() as libc::socklen_t;
     let rc = unsafe {
@@ -70,7 +70,22 @@ pub fn same_user(stream: &UnixStream) -> bool {
             &mut len,
         )
     };
-    rc == 0 && cred.uid == unsafe { libc::getuid() }
+    (rc == 0).then_some(cred.uid)
+}
+
+/// Who runs the other end of a socket.
+#[cfg(not(target_os = "linux"))]
+pub fn peer_uid(stream: &UnixStream) -> Option<u32> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: both pointers are to live locals.
+    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
+    (rc == 0).then_some(uid)
+}
+
+/// Whether the other end of a socket runs as this user. The socket lives in a 0700
+/// directory; this also holds if that ever fails.
+pub fn same_user(stream: &UnixStream) -> bool {
+    peer_uid(stream) == Some(unsafe { libc::getuid() })
 }
 
 #[cfg(test)]

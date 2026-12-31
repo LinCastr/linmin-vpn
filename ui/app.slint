@@ -1849,7 +1849,7 @@ export component AppWindow inherits Window {
                     clickable: true;
                     clicked => { root.set-autostart(!root.autostart); }
                     title: @tr("Start with the session");
-                    hint: @tr("Stays in the tray, window closed.");
+                    hint: Platform.os == OperatingSystemType.macos ? "" : @tr("Stays in the tray, window closed.");
                     Switch {
                         name: @tr("Start with the session");
                         passive: true;
@@ -1894,7 +1894,7 @@ export component AppWindow inherits Window {
                         toggled => { root.set-open-firewall(!root.open-firewall); }
                     }
                 }
-                Row {
+                if Platform.os != OperatingSystemType.macos: Row {
                     clickable: true;
                     clicked => { root.set-lan-broadcast(!root.lan-broadcast); }
                     title: @tr("Send LAN searches to the VPN");

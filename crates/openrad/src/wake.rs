@@ -1,9 +1,14 @@
 //! Coalesced local notifications for socket/queue waits. No network bytes.
 #[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(target_os = "macos")]
+use std::{
+    io::{Read, Write},
+    os::{fd::AsRawFd, unix::net::UnixStream},
+};
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::{
     io,
@@ -20,9 +25,12 @@ pub(crate) struct Wake {
     pending: AtomicBool,
     #[cfg(target_os = "linux")]
     fd: OwnedFd,
+    /// macOS has no eventfd: a byte written to the second arrives at the first.
+    #[cfg(target_os = "macos")]
+    pair: (UnixStream, UnixStream),
     #[cfg(windows)]
     event: OwnedHandle,
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     parked: (Mutex<()>, Condvar),
 }
 impl Wake {
@@ -36,13 +44,22 @@ impl Wake {
             }
             unsafe { OwnedFd::from_raw_fd(raw) }
         };
+        #[cfg(target_os = "macos")]
+        let pair = {
+            let pair = UnixStream::pair()?;
+            pair.0.set_nonblocking(true)?;
+            pair.1.set_nonblocking(true)?;
+            pair
+        };
         Ok(Self {
             pending: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             fd,
+            #[cfg(target_os = "macos")]
+            pair,
             #[cfg(windows)]
             event: crate::windows_io::event()?,
-            #[cfg(not(any(target_os = "linux", windows)))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
             parked: (Mutex::new(()), Condvar::new()),
         })
     }
@@ -65,6 +82,10 @@ impl Wake {
                 }
             }
         }
+        // A full pipe is a notification too.
+        #[cfg(target_os = "macos")]
+        while matches!((&self.pair.1).write(&[1]), Err(e) if e.kind() == io::ErrorKind::Interrupted)
+        {}
         #[cfg(windows)]
         {
             // SAFETY: owned manual-reset event remains live for this call.
@@ -72,7 +93,7 @@ impl Wake {
                 windows_sys::Win32::System::Threading::SetEvent(self.event.as_raw_handle());
             }
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             let _guard = self.parked.0.lock().unwrap_or_else(PoisonError::into_inner);
             self.parked.1.notify_one();
@@ -94,6 +115,17 @@ impl Wake {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            let mut bytes = [0; 64];
+            loop {
+                match (&self.pair.0).read(&mut bytes) {
+                    Ok(n) if n > 0 => {}
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    _ => break,
+                }
+            }
+        }
         #[cfg(windows)]
         unsafe {
             windows_sys::Win32::System::Threading::ResetEvent(self.event.as_raw_handle());
@@ -108,11 +140,15 @@ impl Wake {
         if self.is_pending() {
             return Ok(false);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
+            #[cfg(target_os = "linux")]
+            let own = self.fd.as_raw_fd();
+            #[cfg(target_os = "macos")]
+            let own = self.pair.0.as_raw_fd();
             let mut fds = [
                 libc::pollfd {
-                    fd: self.fd.as_raw_fd(),
+                    fd: own,
                     events: libc::POLLIN,
                     revents: 0,
                 },
@@ -159,7 +195,7 @@ impl Wake {
                 Err(io::Error::last_os_error())
             }
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             let _ = network_fd;
             let guard = self.parked.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -199,14 +235,17 @@ mod tests {
                 }
             }
         });
-        let until = Instant::now() + Duration::from_secs(3);
+        // Far longer than a busy machine keeps the producer waiting, so only a
+        // lost notification makes a wait last this long.
+        let patience = Duration::from_secs(10);
         loop {
             wake.clear();
             if count.load(Ordering::Acquire) == 20_000 {
                 break;
             }
-            assert!(Instant::now() < until, "lost a producer notification");
-            wake.wait(None, Duration::from_millis(100)).unwrap();
+            let start = Instant::now();
+            wake.wait(None, patience).unwrap();
+            assert!(start.elapsed() < patience, "lost a producer notification");
         }
         worker.join().unwrap();
         wake.clear();
@@ -216,7 +255,7 @@ mod tests {
         assert!(start.elapsed() < Duration::from_millis(500));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn queue_notification_and_socket_readiness_wake_the_same_wait() {
         use std::net::UdpSocket;

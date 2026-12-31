@@ -208,6 +208,19 @@ packaging/bundle-headless.sh  # dist/linmin-vpn-headless-x86_64.tar.gz
 packaging/deb/build.sh --headless  # dist/linmin-vpn-headless_*_amd64.deb
 ```
 
+### macOS (experimental)
+
+There is a [beta](https://github.com/LinCastr/linmin-vpn/releases/tag/macos-beta-1) for macOS 11 and newer
+(confirmed working on a MacBook Air M5 in [issue #25](https://github.com/LinCastr/linmin-vpn/issues/25)).
+`packaging/macos/build.sh` makes `dist/linmin-vpn-macos.zip` on a Mac.
+Apple did not sign it, so macOS refuses a downloaded copy until you run
+`xattr -dr com.apple.quarantine "Linmin VPN.app"`.
+
+Not there yet: a menu bar icon (closing the window leaves the VPN on), sending LAN
+searches to the VPN, the list of programs in the connection check, and updates from
+within the app. The macOS firewall decides by program, so allow each game when it asks.
+If you have a Mac and want to try it, write in [issue #20](https://github.com/LinCastr/linmin-vpn/issues/20).
+
 ---
 
 ## Acknowledgments & Credits

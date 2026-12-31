@@ -45,9 +45,62 @@ jobs:
           shellcheck install.sh packaging/*.sh packaging/*/*.sh
           desktop-file-validate data/linmin-vpn.desktop
           appstreamcli validate --no-net data/io.github.lincastr.linmin-vpn.metainfo.xml
-          xmllint --noout --nonet data/dbus/*.conf data/polkit/*.policy
+          xmllint --noout --nonet data/dbus/*.conf data/polkit/*.policy data/macos/*.plist packaging/macos/*.plist
           for po in lang/*/LC_MESSAGES/*.po; do msgfmt --check -o /dev/null "$po"; done
           packaging/check-versions.sh
+
+  # Experimental: these are the only Macs that anything here has run on.
+  macos:
+    # GitHub is short of Macs and cancels a job that waits 15 minutes for one
+    # (actions/runner-images#15291), so ask for two kinds.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install the pinned Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Tests
+        # A stuck test must not keep the steps below from running.
+        timeout-minutes: 25
+        env:
+          # Socket paths have to stay short.
+          TMPDIR: /tmp
+        run: cargo test --locked --workspace --bins --lib --tests
+      # As root, on a real interface.
+      - name: Network service
+        # Learn as much as possible from each run.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: sudo
+          CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
+        run: |
+          cargo build --locked -p linmin-vpnd
+          failed=0
+          # --bins: the example is for Linux.
+          cargo test --locked -p linmin-vpnd --bins -- --ignored --nocapture frames_cross || failed=1
+          sudo target/debug/linmin-vpnd install
+          cargo test --locked -p linmin-vpnd --bins -- --ignored --nocapture a_session_ends || {
+            sudo cat /var/log/linmin-vpnd.log || true
+            failed=1
+          }
+          sudo target/debug/linmin-vpnd uninstall
+          test ! -e /Library/PrivilegedHelperTools/io.github.lincastr.linmin-vpnd
+          exit $failed
+      - name: App
+        if: ${{ !cancelled() }}
+        run: |
+          packaging/macos/build.sh
+          "dist/Linmin VPN.app/Contents/MacOS/linmin-vpn" --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.os }}
+          path: dist/linmin-vpn-macos.zip
 
   nix:
     runs-on: ubuntu-24.04

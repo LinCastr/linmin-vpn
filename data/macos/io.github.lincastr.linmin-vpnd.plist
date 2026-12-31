@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.lincastr.linmin-vpnd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/PrivilegedHelperTools/io.github.lincastr.linmin-vpnd</string>
+	</array>
+	<!-- Started when the app connects; exits when idle. Anyone may connect, and
+	     the service itself only answers whoever sits at the machine. -->
+	<key>Sockets</key>
+	<dict>
+		<key>Listener</key>
+		<dict>
+			<key>SockPathName</key>
+			<string>/var/run/io.github.lincastr.linmin-vpnd.sock</string>
+			<key>SockPathMode</key>
+			<integer>438</integer>
+		</dict>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/var/log/linmin-vpnd.log</string>
+</dict>
+</plist>

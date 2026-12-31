@@ -3,7 +3,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use linmin_ipc::{Nat, Ping, jitter};
@@ -17,36 +18,59 @@ const MIN_MTU: u32 = 576;
 /// address and nothing else.
 pub const STUN_SERVERS: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];
 
-fn icmp_socket() -> io::Result<UdpSocket> {
-    let kind = libc::SOCK_DGRAM | libc::SOCK_CLOEXEC;
-    let probe = libc::IP_PMTUDISC_PROBE;
+/// With an identifier for its packets.
+fn icmp_socket() -> io::Result<(UdpSocket, u16)> {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    #[cfg(target_os = "linux")]
+    let (option, value) = (libc::IP_MTU_DISCOVER, libc::IP_PMTUDISC_PROBE);
+    #[cfg(target_os = "macos")]
+    let (option, value) = (libc::IP_DONTFRAG, 1);
     // SAFETY: plain calls; the descriptor is owned right away. UdpSocket only
     // stands for "a datagram socket": connect, send and recv are the same.
-    unsafe {
-        let fd = libc::socket(libc::AF_INET, kind, libc::IPPROTO_ICMP);
+    let socket = unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, libc::IPPROTO_ICMP);
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
-        let socket = UdpSocket::from_raw_fd(fd);
-        let size = size_of_val(&probe) as libc::socklen_t;
-        if libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, (&raw const probe).cast(), size) != 0 {
+        UdpSocket::from_raw_fd(fd)
+    };
+    let size = size_of_val(&value) as libc::socklen_t;
+    // SAFETY: the pointer and length describe one live integer.
+    unsafe {
+        libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+        if libc::setsockopt(socket.as_raw_fd(), libc::IPPROTO_IP, option, (&raw const value).cast(), size) != 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(socket)
     }
+    let id = (std::process::id() as u16).wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
+    Ok((socket, id))
 }
 
-/// A packet of `size` bytes in total.
-fn echo_request(size: u32, sequence: u16) -> Vec<u8> {
+/// A packet of `size` bytes in total. Linux puts in an id of its own; macOS leaves
+/// both that and the checksum to us.
+fn echo_request(size: u32, id: u16, sequence: u16) -> Vec<u8> {
     let mut packet = vec![0u8; (size - OVERHEAD + 8) as usize];
-    // Type 8, echo request. The kernel fills in checksum and id.
+    // Type 8, echo request.
     packet[0] = 8;
+    packet[4..6].copy_from_slice(&id.to_be_bytes());
     packet[6..8].copy_from_slice(&sequence.to_be_bytes());
+    // The rest is zero, which changes no sum.
+    let sum = 0x0800 + u32::from(id) + u32::from(sequence);
+    let sum = (sum & 0xffff) + (sum >> 16);
+    let sum = !((sum & 0xffff) + (sum >> 16)) as u16;
+    packet[2..4].copy_from_slice(&sum.to_be_bytes());
     packet
 }
 
-fn is_answer(packet: &[u8], sequence: u16) -> bool {
-    packet.len() >= 8 && packet[0] == 0 && packet[6..8] == sequence.to_be_bytes()
+fn is_answer(packet: &[u8], id: u16, sequence: u16) -> bool {
+    // macOS leaves the IP header on. An answer starts with a 0, never with a 4.
+    let packet = match packet.first() {
+        Some(first) if first >> 4 == 4 => packet.get(usize::from(first & 15) * 4..).unwrap_or_default(),
+        _ => packet,
+    };
+    // Linux gives each socket its own answers, macOS gives every socket all of them.
+    let ours = cfg!(target_os = "linux") || packet.get(4..6) == Some(&id.to_be_bytes());
+    packet.len() >= 8 && packet[0] == 0 && ours && packet[6..8] == sequence.to_be_bytes()
 }
 
 /// The delay to many peers at once, for the list. Measured the same way as the
@@ -66,9 +90,9 @@ impl Latencies {
     /// One ping to each of `peers`. Takes as long as `patience`, unless all answer.
     pub fn measure(&mut self, peers: &[Ipv4Addr], patience: Duration) -> io::Result<()> {
         self.rounds.retain(|ip, _| peers.contains(ip));
-        let socket = icmp_socket()?;
+        let (socket, id) = icmp_socket()?;
         self.sequence = self.sequence.wrapping_add(1);
-        let packet = echo_request(OVERHEAD + 56, self.sequence);
+        let packet = echo_request(OVERHEAD + 56, id, self.sequence);
         let mut waiting = HashMap::new();
         for &ip in peers {
             waiting.insert(ip, Instant::now());
@@ -85,7 +109,7 @@ impl Latencies {
             // An error is about one peer, or the end of the wait.
             let Ok((n, from)) = socket.recv_from(&mut answer) else { continue };
             if let IpAddr::V4(ip) = from.ip()
-                && is_answer(&answer[..n], self.sequence)
+                && is_answer(&answer[..n], id, self.sequence)
                 && let Some(sent) = waiting.remove(&ip)
             {
                 answered.insert(ip, sent.elapsed().as_secs_f32() * 1000.0);
@@ -115,21 +139,22 @@ impl Latencies {
 /// Unprivileged ICMP echo. Packets never get fragmented on the way.
 pub struct Pinger {
     socket: UdpSocket,
+    id: u16,
     sequence: u16,
 }
 
 impl Pinger {
     pub fn new(to: Ipv4Addr) -> io::Result<Self> {
-        let socket = icmp_socket()?;
+        let (socket, id) = icmp_socket()?;
         socket.connect((to, 0))?;
-        Ok(Self { socket, sequence: 0 })
+        Ok(Self { socket, id, sequence: 0 })
     }
 
     /// Sends one packet of `size` bytes in total. `None` when it got lost, or
     /// was too big to leave.
     pub fn echo(&mut self, size: u32, timeout: Duration) -> Option<Duration> {
         self.sequence += 1;
-        let packet = echo_request(size, self.sequence);
+        let packet = echo_request(size, self.id, self.sequence);
         let sent = Instant::now();
         self.socket.send(&packet).ok()?;
         let mut answer = [0u8; 2048];
@@ -138,7 +163,7 @@ impl Pinger {
             self.socket.set_read_timeout(Some(left)).ok()?;
             let n = self.socket.recv(&mut answer).ok()?;
             // A late answer to an earlier packet does not count.
-            if is_answer(&answer[..n], self.sequence) {
+            if is_answer(&answer[..n], self.id, self.sequence) {
                 return Some(sent.elapsed());
             }
         }
@@ -226,7 +251,7 @@ fn stun(socket: &UdpSocket, server: SocketAddr) -> Option<SocketAddrV4> {
     request[1] = 1;
     request[4..8].copy_from_slice(&STUN_COOKIE);
     // SAFETY: fills the 12 bytes it is given.
-    if unsafe { libc::getrandom(request[8..].as_mut_ptr().cast(), 12, 0) } != 12 {
+    if unsafe { libc::getentropy(request[8..].as_mut_ptr().cast(), 12) } != 0 {
         return None;
     }
     for _ in 0..3 {
@@ -269,7 +294,6 @@ fn parse_stun(answer: &[u8], transaction: &[u8]) -> Option<SocketAddrV4> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     /// Answers one client, claiming to see it at `address`.
     fn stun_server(address: SocketAddrV4) -> String {
@@ -332,9 +356,37 @@ mod tests {
     }
 
     #[test]
+    fn echo_requests_add_up_and_answers_are_recognized() {
+        for (id, sequence) in [(0, 0), (0x1234, 7), (0xffff, 0xffff)] {
+            let mut packet = echo_request(OVERHEAD + 56, id, sequence);
+            assert_eq!(packet.len(), 64);
+            let sum: u32 = packet.chunks(2).map(|b| u32::from(u16::from_be_bytes([b[0], b[1]]))).sum();
+            assert_eq!((sum & 0xffff) + (sum >> 16), 0xffff);
+            assert!(!is_answer(&packet, id, sequence), "a question is no answer");
+            packet[0] = 0;
+            assert!(is_answer(&packet, id, sequence));
+            let mut with_header = vec![0x45; 20];
+            with_header.extend(&packet);
+            assert!(is_answer(&with_header, id, sequence));
+            assert!(!is_answer(&packet, id, sequence.wrapping_add(1)));
+        }
+        assert!(!is_answer(&[], 0, 0) && !is_answer(&[0x4f; 8], 0, 0));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn pings_this_very_machine() {
+        assert_eq!(Pinger::new(Ipv4Addr::LOCALHOST).unwrap().measure().unwrap().loss_percent, 0);
+        let mut all = Latencies::default();
+        all.measure(&[Ipv4Addr::LOCALHOST], Duration::from_secs(1)).unwrap();
+        assert_eq!(all.current().len(), 1);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn measures_loss_and_black_holes() {
         // In a network of its own, where it may set the MTU and drop packets.
-        let out = Command::new("unshare")
+        let out = std::process::Command::new("unshare")
             .args(["--user", "--map-root-user", "--net", "sh", "-c"])
             .arg(
                 "echo 0 0 >/proc/sys/net/ipv4/ping_group_range && ip link set lo mtu 1500 up && \

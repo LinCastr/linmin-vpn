@@ -12,7 +12,11 @@ use serde::{Deserialize, Serialize};
 
 /// Where a package puts the network service, and where [`set_service`] does.
 const PACKAGED: &str = "/usr/lib/linmin-vpn/linmin-vpnd";
-const INSTALLED: &str = "/usr/local/libexec/linmin-vpn/linmin-vpnd";
+const INSTALLED: &str = if cfg!(target_os = "macos") {
+    "/Library/PrivilegedHelperTools/io.github.lincastr.linmin-vpnd"
+} else {
+    "/usr/local/libexec/linmin-vpn/linmin-vpnd"
+};
 /// `set_service` error when the user closes the password dialog.
 pub const CANCELLED: &str = "cancelled";
 
@@ -211,8 +215,14 @@ pub fn service_state() -> ServiceState {
     if ours.is_none_or(|ours| ours == installed) { ServiceState::Installed } else { ServiceState::Outdated }
 }
 
+/// Runs the program as root after macOS asked for the password. The shell that
+/// AppleScript puts in between gets both words quoted.
+const AS_ADMINISTRATOR: &str = "on run argv
+do shell script quoted form of (item 1 of argv) & space & quoted form of (item 2 of argv) with administrator privileges
+end run";
+
 /// Installs or removes the service, with one administrator prompt. The program
-/// does that itself; no shell runs as root.
+/// does that itself; on Linux no shell runs as root.
 pub fn set_service(install: bool) -> Result<()> {
     if in_flatpak() {
         bail!(crate::tr!(
@@ -230,6 +240,24 @@ pub fn set_service(install: bool) -> Result<()> {
     let program = fs::canonicalize(program)?;
     let action = if install { "install" } else { "uninstall" };
     let is_root = unsafe { libc::geteuid() } == 0;
+    if cfg!(target_os = "macos") && !is_root {
+        let out = Command::new("osascript")
+            .args(["-e", AS_ADMINISTRATOR])
+            .arg(&program)
+            .arg(action)
+            .stdin(Stdio::null())
+            .output()
+            .context("osascript")?;
+        let error = String::from_utf8_lossy(&out.stderr);
+        // AppleScript's number for "the user cancelled".
+        if error.contains("(-128)") {
+            bail!(CANCELLED);
+        }
+        if !out.status.success() {
+            bail!("{}", error.trim());
+        }
+        return Ok(());
+    }
     let mut command = Command::new(if is_root { program.as_path() } else { Path::new("pkexec") });
     if !is_root {
         command.arg(&program);
@@ -259,8 +287,12 @@ pub fn set_service(install: bool) -> Result<()> {
 
 // Autostart ------------------------------------------------------------------
 
+/// The entry for the session's own way of starting programs.
 #[cfg(feature = "desktop")]
 fn autostart_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        return crate::home().join("Library/LaunchAgents/io.github.lincastr.linmin-vpn.plist");
+    }
     config_path().parent().unwrap().with_file_name("autostart").join("linmin-vpn.desktop")
 }
 
@@ -381,6 +413,30 @@ fn set_hyprland_autostart(on: bool) -> Result<()> {
     Ok(())
 }
 
+/// What launchd runs when the user logs in.
+#[cfg(feature = "desktop")]
+fn launch_agent(exe: &str) -> String {
+    let exe = exe.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.lincastr.linmin-vpn</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{exe}</string>
+		<string>--tray</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>
+"#
+    )
+}
+
 #[cfg(feature = "desktop")]
 pub fn set_autostart(on: bool) -> Result<()> {
     let p = autostart_path();
@@ -389,6 +445,10 @@ pub fn set_autostart(on: bool) -> Result<()> {
     } else {
         let exe = exe_path()?;
         fs::create_dir_all(p.parent().unwrap())?;
+        if cfg!(target_os = "macos") {
+            fs::write(p, launch_agent(&exe.to_string_lossy()))?;
+            return Ok(());
+        }
         fs::write(
             p,
             format!(
@@ -407,6 +467,14 @@ mod tests {
     use std::os::unix::fs::DirBuilderExt;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn a_launch_agent_survives_any_path() {
+        let text = launch_agent("/Users/a & b/<x>/linmin-vpn");
+        assert!(text.contains("<string>/Users/a &amp; b/&lt;x&gt;/linmin-vpn</string>"));
+        assert!(text.trim_end().ends_with("</plist>"));
+    }
 
     #[test]
     fn existing_port_mapping_preferences_still_round_trip() {

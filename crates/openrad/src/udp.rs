@@ -1031,7 +1031,7 @@ impl Enet {
         if wake.is_none() {
             remaining = remaining.min(Duration::from_millis(50));
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use std::os::fd::AsRawFd;
             if let Some(wake) = wake {
@@ -1057,7 +1057,7 @@ impl Enet {
                 std::thread::sleep(remaining.min(Duration::from_millis(2)));
             }
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         std::thread::sleep(remaining.min(Duration::from_millis(2)));
         Ok(())
     }
@@ -2082,11 +2082,15 @@ mod tests {
         }
         refresh_retry_deadline(&mut e);
         remote
-            .send_to(
-                &packet(&[1, 0, 0, 0, 0, 1, 0, 42]),
-                e.socket.local_addr().unwrap(),
-            )
+            .send(&packet(&[1, 0, 0, 0, 0, 1, 0, 42]))
             .unwrap();
+        // Not every system delivers on loopback at once.
+        e.socket.set_nonblocking(false).unwrap();
+        e.socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        e.socket.peek(&mut [0; 64]).unwrap();
+        e.socket.set_nonblocking(true).unwrap();
         e.pump().unwrap();
         assert!(e.pending.is_empty());
         assert!(e.last_receive.elapsed() < Duration::from_secs(1));
@@ -2269,6 +2273,11 @@ mod tests {
         );
         e.incoming = RECEIVE_WINDOW;
         e.ingest(&packet(&reliable(RECEIVE_WINDOW + 1, b"later")))
+            .unwrap();
+        // Not every system delivers on loopback at once.
+        remote.set_nonblocking(false).unwrap();
+        remote
+            .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         assert_eq!(remote.recv(&mut received).unwrap(), 16);
         assert_eq!(received[8], 1);

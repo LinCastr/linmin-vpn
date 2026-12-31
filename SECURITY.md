@@ -43,6 +43,11 @@ permissions to selected accounts through the `linmin-vpn` group. This applies
 in SSH sessions and systemd user services. The supervisor still runs as the
 account that starts the VPN.
 
+**On macOS** (experimental) the service answers root and whoever is logged in at the
+Mac's own screen, over a socket. It gives the app the frames of its own interface,
+`feth2600`, and never the device it reads them with. It has no sandbox around it, and
+the packet filter blocks what you block; everything else is up to the macOS firewall.
+
 ## What leaves your machine
 
 | To | When | What |

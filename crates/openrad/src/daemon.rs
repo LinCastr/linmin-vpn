@@ -890,6 +890,16 @@ pub fn stealth_block(dir: &DataDir, change: Option<BlockChange>) -> Result<Reply
 }
 
 #[cfg(unix)]
+fn limit_read(stream: &UnixStream, timeout: Duration) -> std::io::Result<()> {
+    match stream.set_read_timeout(Some(timeout)) {
+        // macOS refuses this once both directions are closed. What the other end
+        // sent is still there, and reading it cannot block any more.
+        Err(e) if cfg!(target_os = "macos") && e.raw_os_error() == Some(libc::EINVAL) => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(unix)]
 fn read_bounded(
     stream: &mut UnixStream,
     limit: u64,
@@ -901,7 +911,7 @@ fn read_bounded(
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "service request timed out");
-        stream.set_read_timeout(Some(remaining))?;
+        limit_read(stream, remaining)?;
         let length = match stream.read(buffer.as_mut_slice()) {
             Ok(length) => length,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -934,9 +944,15 @@ fn write_bounded(stream: &mut UnixStream, mut bytes: &[u8], timeout: Duration) -
     }
     Ok(())
 }
+/// macOS has no such flag: there each descriptor is marked right after arrival.
+#[cfg(target_os = "linux")]
+const RECEIVE_FLAGS: i32 = libc::MSG_CMSG_CLOEXEC;
+#[cfg(target_os = "macos")]
+const RECEIVE_FLAGS: i32 = 0;
+
 /// Like `read_bounded`, but keeps one SCM_RIGHTS descriptor sent with the
 /// request. Extra or truncated descriptor transfers are closed and rejected.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn read_bounded_with_descriptor(
     stream: &mut UnixStream,
     limit: u64,
@@ -950,7 +966,7 @@ fn read_bounded_with_descriptor(
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "service request timed out");
-        stream.set_read_timeout(Some(remaining))?;
+        limit_read(stream, remaining)?;
         let mut iov = libc::iovec {
             iov_base: buffer.as_mut_ptr().cast(),
             iov_len: buffer.len(),
@@ -960,9 +976,9 @@ fn read_bounded_with_descriptor(
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1;
         msg.msg_control = control.as_mut_ptr().cast();
-        msg.msg_controllen = std::mem::size_of_val(&control);
+        msg.msg_controllen = std::mem::size_of_val(&control) as _;
         // SAFETY: msg points at live iovec/control buffers for this call only.
-        let length = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC) };
+        let length = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut msg, RECEIVE_FLAGS) };
         if length < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() == std::io::ErrorKind::Interrupted {
@@ -976,10 +992,12 @@ fn read_bounded_with_descriptor(
             let mut c = libc::CMSG_FIRSTHDR(&msg);
             while !c.is_null() {
                 if (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
-                    let bytes = (*c).cmsg_len.saturating_sub(libc::CMSG_LEN(0) as usize);
+                    let bytes = ((*c).cmsg_len as usize).saturating_sub(libc::CMSG_LEN(0) as usize);
                     for index in 0..bytes / std::mem::size_of::<RawFd>() {
                         let fd =
                             std::ptr::read_unaligned(libc::CMSG_DATA(c).cast::<RawFd>().add(index));
+                        #[cfg(target_os = "macos")]
+                        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
                         descriptors.push(OwnedFd::from_raw_fd(fd));
                     }
                 }
@@ -1003,7 +1021,7 @@ fn read_bounded_with_descriptor(
 }
 
 /// Hand a terminal-authorized TAP descriptor to the running service.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn attach_interface(dir: &DataDir, file: File) -> Result<Reply> {
     let timeout = Duration::from_secs(10);
     let until = Instant::now() + timeout;
@@ -1021,7 +1039,7 @@ pub fn attach_interface(dir: &DataDir, file: File) -> Result<Reply> {
     ensure!(!bytes.is_empty(), "service closed the control connection");
     Ok(serde_json::from_slice(&bytes)?)
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn send_with_descriptor(
     stream: &mut UnixStream,
     payload: &[u8],
@@ -1044,11 +1062,11 @@ fn send_with_descriptor(
     // SAFETY: the control buffer is large enough for one descriptor record,
     // sendmsg only reads the payload, and every pointer refers to live buffers.
     let sent = unsafe {
-        msg.msg_controllen = libc::CMSG_SPACE(fd_size) as usize;
+        msg.msg_controllen = libc::CMSG_SPACE(fd_size) as _;
         let c = libc::CMSG_FIRSTHDR(&msg);
         (*c).cmsg_level = libc::SOL_SOCKET;
         (*c).cmsg_type = libc::SCM_RIGHTS;
-        (*c).cmsg_len = libc::CMSG_LEN(fd_size) as usize;
+        (*c).cmsg_len = libc::CMSG_LEN(fd_size) as _;
         std::ptr::write_unaligned(libc::CMSG_DATA(c).cast(), file.as_raw_fd());
         libc::sendmsg(stream.as_raw_fd(), &msg, libc::MSG_NOSIGNAL)
     };
@@ -1178,7 +1196,7 @@ pub fn request_with_timeout(dir: &DataDir, command: &Request, timeout: Duration)
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "service request timed out");
-        stream.set_read_timeout(Some(remaining))?;
+        limit_read(&stream, remaining)?;
         let length = stream.read(&mut buffer)?;
         if length == 0 {
             break;
@@ -1509,7 +1527,7 @@ impl Shared {
             _ => Reply::error("Service connection is unavailable"),
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn attach_interface(&self, file: File) -> Reply {
         if self.disable_interface {
             return Reply::error("Interface setup is disabled for this service");
@@ -1902,15 +1920,15 @@ fn supervisor(
 
 #[cfg(unix)]
 fn serve_connection(mut stream: UnixStream, shared: Arc<Shared>) -> Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let (bytes, descriptor) =
         read_bounded_with_descriptor(&mut stream, REQUEST_LIMIT, Duration::from_secs(5))?;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let bytes = read_bounded(&mut stream, REQUEST_LIMIT, Duration::from_secs(5))?;
     ensure!(!bytes.is_empty(), "empty control request");
     let command: Request = serde_json::from_slice(&bytes)?;
     let stopping = matches!(&command, Request::Stop);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let payload = match (&command, descriptor) {
         (Request::AttachInterface, Some(descriptor)) => {
             serde_json::to_vec(&shared.attach_interface(File::from(descriptor)))?
@@ -1918,7 +1936,7 @@ fn serve_connection(mut stream: UnixStream, shared: Arc<Shared>) -> Result<()> {
         // Any descriptor sent with another request is closed here.
         _ => shared.reply_payload(command)?,
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let payload = shared.reply_payload(command)?;
     ensure!(
         payload.len() as u64 <= REPLY_LIMIT,
@@ -2372,6 +2390,17 @@ mod tests {
             .is_some());
         shared.stop();
         assert!(stop.load(Ordering::Relaxed));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_is_read_whole_after_the_service_closed() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        // Has to fit in the socket: macOS holds 8192 bytes and nobody reads yet.
+        server.write_all(&[7; 8000]).unwrap();
+        drop(server);
+        let reply = read_bounded(&mut client, REPLY_LIMIT, Duration::from_secs(5)).unwrap();
+        assert_eq!(reply.len(), 8000);
     }
     #[cfg(unix)]
     #[test]

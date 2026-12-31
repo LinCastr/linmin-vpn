@@ -5,7 +5,15 @@ mod implementation;
 #[cfg(windows)]
 #[path = "platform/windows.rs"]
 mod implementation;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+#[path = "platform/macos.rs"]
+mod implementation;
+// Its socket works the same on Linux, so its tests run there too.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "platform/macos.rs"]
+#[allow(dead_code)]
+mod macos;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 #[path = "platform/unsupported.rs"]
 mod implementation;
 pub use implementation::*;

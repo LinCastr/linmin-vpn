@@ -1,4 +1,7 @@
 //! Who listens where: the programs that peers can and cannot reach.
+//!
+//! shortcut: Linux only. macOS has no `/proc`, so there the lists are empty; ask
+//! `libproc` once somebody misses them.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -226,6 +229,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn finds_this_very_program() {
         let random = random_ports();
         let Some(socket) = (20000..random.start().to_owned())

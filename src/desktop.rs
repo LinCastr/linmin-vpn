@@ -405,14 +405,20 @@ fn same_rows(a: &[NetInfo], b: &[NetInfo]) -> bool {
 
 // Helpers ----------------------------------------------------------------------
 
-/// False when neither clipboard tool is installed.
+/// False when no clipboard tool is installed.
 fn copy_text(text: &str) -> bool {
     let wayland = ("wl-copy", &[][..]);
     let x11 = ("xclip", &["-selection", "clipboard"][..]);
     // wl-copy spawns fine on X11 and then fails, so pick by session type.
-    let order = if std::env::var_os("WAYLAND_DISPLAY").is_some() { [wayland, x11] } else { [x11, wayland] };
+    let order = if cfg!(target_os = "macos") {
+        &[("pbcopy", &[][..])][..]
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        &[wayland, x11]
+    } else {
+        &[x11, wayland]
+    };
     for (cmd, args) in order {
-        if let Ok(mut child) = Command::new(cmd).args(args).stdin(Stdio::piped()).spawn() {
+        if let Ok(mut child) = Command::new(cmd).args(*args).stdin(Stdio::piped()).spawn() {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
             }
@@ -426,7 +432,8 @@ fn copy_text(text: &str) -> bool {
 }
 
 fn open_file(path: &std::path::Path) {
-    let _ = Command::new("xdg-open").arg(path).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let _ = Command::new(opener).arg(path).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 
 fn color(c: theme::Rgb) -> slint::Color {
@@ -904,7 +911,7 @@ fn run_check(ui: &AppWindow, fix: bool) {
                     };
                     let mut lines: Vec<_> = health::lines(&found).into_iter().map(|l| line(l, false)).collect();
                     if searches_off {
-                        lines.extend(health::searches(&found, false).map(|l| line(l, true)));
+                        lines.extend(health::searches(&found, false).filter(|_| cfg!(target_os = "linux")).map(|l| line(l, true)));
                     }
                     ui.set_health_lines(ModelRc::new(VecModel::from(lines)));
                     ui.set_health_summary(health::summary(&found).into());
@@ -1017,7 +1024,9 @@ pub fn run(args: &[String]) {
     // At login the bar that hosts the tray (StatusNotifierWatcher) may start
     // after us; without assume_sni_available the spawn fails and the app would
     // run trayless. With it, the icon shows up once the watcher appears.
-    let tray = (!snapshot)
+    // shortcut: no menu bar icon on macOS, so closing the window ends this program
+    // and leaves the VPN on; add one once somebody with a Mac can try it.
+    let tray = (!snapshot && !cfg!(target_os = "macos"))
         .then(|| {
             ksni::blocking::TrayMethods::assume_sni_available(
                 Tray { ui: ui.as_weak(), phase: Phase::Off, ip: String::new() },

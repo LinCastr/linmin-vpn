@@ -5,18 +5,34 @@
 //! names from its callers, runs no shell, and asks polkit about every session. It
 //! starts on demand over D-Bus and exits when idle.
 
+#[cfg(target_os = "linux")]
 mod bus;
+#[cfg(target_os = "linux")]
 mod firewall;
+#[cfg(target_os = "linux")]
 mod install;
+#[cfg(target_os = "linux")]
 mod link;
+#[cfg(target_os = "linux")]
 mod polkit;
+#[cfg(any(target_os = "macos", test))]
+mod macos;
 mod run;
+#[cfg(target_os = "linux")]
 mod searches;
 
 use std::process::ExitCode;
 
+#[cfg(target_os = "linux")]
+use {
+    bus::{cleanup, serve},
+    install::{install, uninstall},
+};
+#[cfg(target_os = "macos")]
+use macos::{cleanup, install, serve, uninstall};
+
 const USAGE: &str = "\
-usage: linmin-vpnd             serve io.github.lincastr.LinminVpn1 on the system bus
+usage: linmin-vpnd             serve the app (on the system bus; on macOS, launchd starts it)
        linmin-vpnd cleanup     remove what a crashed session left behind
        linmin-vpnd install     install this binary and its system files (as root)
        linmin-vpnd uninstall   undo that (as root)";
@@ -24,13 +40,13 @@ usage: linmin-vpnd             serve io.github.lincastr.LinminVpn1 on the system
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => bus::serve(),
+        [] => serve(),
         ["cleanup"] => {
-            bus::cleanup();
+            cleanup();
             Ok(())
         }
-        ["install"] => install::install(),
-        ["uninstall"] => install::uninstall(),
+        ["install"] => install(),
+        ["uninstall"] => uninstall(),
         _ => Err(anyhow::anyhow!("{USAGE}")),
     };
     match result {

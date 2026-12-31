@@ -10,13 +10,15 @@
 
 mod client;
 mod health;
+mod helper;
 mod types;
 mod wire;
 
 pub use client::{call, call_timeout, ensure_running, find_component, is_running};
 pub use health::*;
+pub use helper::*;
 pub use types::*;
-pub use wire::{MAX_LINE, read_message, same_user, write_message};
+pub use wire::{MAX_LINE, peer_uid, read_message, same_user, write_message};
 
 use std::path::PathBuf;
 
@@ -24,10 +26,13 @@ use std::path::PathBuf;
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Private per-user directory for the sockets, `$XDG_RUNTIME_DIR/linmin-vpn`.
-/// Without a session runtime directory, a per-uid directory under `/tmp`.
+/// Without a session runtime directory, a per-uid directory under `/tmp`, or in
+/// the folder macOS keeps for each user, since that is not cleaned meanwhile.
 pub fn runtime_dir() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
         Some(dir) => dir.join("linmin-vpn"),
+        #[cfg(target_os = "macos")]
+        None if std::env::var_os("TMPDIR").is_some() => std::env::temp_dir().join("linmin-vpn"),
         None => PathBuf::from(format!("/tmp/linmin-vpn-{}", unsafe { libc::getuid() })),
     }
 }

@@ -2,10 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -14,12 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Snapshot, Step};
 use openrad::daemon::{self, DataDir, MemberActionWire, Request as Rad};
 use openrad::runtime::{PeerState, Snapshot as RadSnapshot};
 
-use crate::net::NetOp;
+use crate::net::{NetOp, Tuning};
 use crate::{health, net};
 use crate::probe::{Latencies, Pinger};
 
@@ -191,30 +190,22 @@ fn register(dir: &DataDir) -> Result<()> {
         openrad::protocol::Identity::from_secret(record.as_bytes())?.save(&reports)?;
         return Ok(());
     }
-    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    let name = match name.trim() {
-        "" => "linux",
-        name => name,
-    };
-    openrad::session::Session::provision(&server.modulus, name, &server.host, &reports)?;
+    openrad::session::Session::provision(&server.modulus, &hostname(), &server.host, &reports)?;
     Ok(())
 }
 
-/// Attaches to the interface the privileged daemon made for this user.
-fn open_tap() -> Result<File> {
-    let file = OpenOptions::new().read(true).write(true).open("/dev/net/tun").context("open /dev/net/tun")?;
-    // SAFETY: an ifreq with a NUL-terminated name, for TUNSETIFF.
-    unsafe {
-        let mut request: libc::ifreq = std::mem::zeroed();
-        for (to, from) in request.ifr_name.iter_mut().zip(openrad::tap::DEFAULT_LINUX_INTERFACE_NAME.bytes()) {
-            *to = from as libc::c_char;
-        }
-        request.ifr_ifru.ifru_flags = (libc::IFF_TAP | libc::IFF_NO_PI) as libc::c_short;
-        if libc::ioctl(file.as_raw_fd(), libc::TUNSETIFF, &request) != 0 {
-            bail!("attach to the interface: {}", std::io::Error::last_os_error());
-        }
+/// The name of this computer, as friends will see it.
+fn hostname() -> String {
+    let mut name = [0u8; 256];
+    // SAFETY: the pointer and length are those of a live buffer. Its last byte
+    // stays 0 whatever happens.
+    unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) };
+    let name = std::ffi::CStr::from_bytes_until_nul(&name).unwrap_or_default().to_string_lossy();
+    // macOS adds the suffix it announces itself with.
+    match name.trim().trim_end_matches(".local") {
+        "" => std::env::consts::OS.into(),
+        name => name.into(),
     }
-    Ok(file)
 }
 
 /// Give the worker time to listen and exit. Keep the handle if it is still running.
@@ -275,9 +266,12 @@ fn move_profile(from: &Path, to: &Path) -> io::Result<()> {
     let from = CString::new(from.as_os_str().as_bytes())?;
     let to = CString::new(to.as_os_str().as_bytes())?;
     // Both paths are NUL-terminated. A competing destination is left in place.
+    #[cfg(target_os = "linux")]
     let result = unsafe {
         libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
     };
+    #[cfg(target_os = "macos")]
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
     if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
@@ -447,7 +441,7 @@ impl Native {
         let [a, b, c, d] = vip.octets();
         self.step(generation, Step::CreatingInterface)?;
         let daemon = Arc::new(net::Net::connect()?);
-        daemon.apply(&NetOp::Open { mac: format!("02:1a:{a:02x}:{b:02x}:{c:02x}:{d:02x}") })?;
+        daemon.apply(&NetOp::Open { mac: [0x02, 0x1a, a, b, c, d] })?;
         {
             let mut s = self.inner.lock().unwrap();
             if s.generation != generation {
@@ -460,7 +454,7 @@ impl Native {
         daemon.apply(&NetOp::AddV4(vip))?;
         let v6 = Ipv6Addr::new(0xfdfd, 0, 0, 0, 0, 0, u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
         daemon.apply(&NetOp::AddV6(v6))?;
-        open_tap()
+        daemon.open_tap()
     }
 
     fn bring_up(&self, generation: u64) -> Result<()> {
@@ -514,7 +508,7 @@ impl Native {
         let applied = AppliedOptions::apply(
             &options,
             |on| daemon.set_firewall(on),
-            |on| daemon.tune("lan_broadcast", on.into()),
+            |on| daemon.tune(Tuning::LanBroadcast(on)),
             |ports| daemon.block_ports(ports),
             |peers| daemon.block_peers(peers),
         );
@@ -567,10 +561,10 @@ impl Native {
         let daemon = daemon.ok_or_else(|| Fault::new(FaultCode::NotConnected, "the VPN is off"))?;
         let found = self.check();
         if found.findings.iter().any(|f| matches!(f, ipc::Finding::Route { elsewhere: Some(_) })) {
-            daemon.tune("route_priority", true.into())?;
+            daemon.tune(Tuning::RoutePriority(true))?;
         }
         if let Some(mtu) = found.better_mtu() {
-            daemon.tune("mtu", mtu.into())?;
+            daemon.tune(Tuning::Mtu(mtu))?;
         }
         self.apply_options(None, None)?;
         Ok(self.check())
@@ -741,12 +735,12 @@ impl Native {
 
     fn attach_session(self: &Arc<Self>, generation: u64) -> Result<()> {
         let _interface = self.interface.lock().unwrap();
-        let tap = {
+        let (tap, daemon) = {
             let mut s = self.inner.lock().unwrap();
             if s.generation != generation {
                 return Ok(());
             }
-            s.pending_tap.take()
+            (s.pending_tap.take(), s.daemon.clone())
         };
         if let Some(tap) = tap {
             give_interface(tap)?;
@@ -756,9 +750,9 @@ impl Native {
                 // Only now that this version works.
                 crate::remove_old_runtime();
             });
-        } else {
+        } else if let Some(daemon) = daemon {
             // A session that came back after a drop starts without the interface.
-            give_interface(open_tap()?)?;
+            give_interface(daemon.open_tap()?)?;
         }
         Ok(())
     }
