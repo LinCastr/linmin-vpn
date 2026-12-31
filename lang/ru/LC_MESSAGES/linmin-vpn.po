@@ -635,3 +635,21 @@ msgstr "Не удалось сменить сервер. Отключите VPN 
 
 msgid "Applies on next start. Each server keeps its own identity."
 msgstr "Со следующего запуска. Для каждого сервера свой профиль."
+
+msgid "Outgoing broadcasts"
+msgstr "Исходящие рассылки"
+
+msgid "All"
+msgstr "Все"
+
+msgid "Include selected"
+msgstr "Только выбранные"
+
+msgid "Exclude selected"
+msgstr "Кроме выбранных"
+
+msgid "Select peers…"
+msgstr "Выбрать узлы…"
+
+msgid "Connect to see peers."
+msgstr "Подключитесь для просмотра узлов."

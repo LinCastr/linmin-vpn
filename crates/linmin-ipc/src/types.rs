@@ -119,6 +119,34 @@ pub struct PublicNetwork {
     pub members: u32,
 }
 
+/// Outgoing VPN broadcasts, independently of LAN search forwarding.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", content = "peers", rename_all = "snake_case")]
+pub enum BroadcastPeers {
+    #[default]
+    All,
+    Include(std::collections::BTreeSet<u64>),
+    Exclude(std::collections::BTreeSet<u64>),
+}
+
+impl BroadcastPeers {
+    pub fn selected(&self) -> Option<&std::collections::BTreeSet<u64>> {
+        match self {
+            Self::All => None,
+            Self::Include(ids) | Self::Exclude(ids) => Some(ids),
+        }
+    }
+
+    pub fn validate(&self, own: Option<u64>) -> Result<(), Fault> {
+        if let Some(ids) = self.selected()
+            && (ids.is_empty() || ids.len() > 1024 || ids.contains(&0) || own.is_some_and(|id| ids.contains(&id)))
+        {
+            return Err(Fault::new(FaultCode::BadRequest, "select 1–1024 other devices by nonzero RID"));
+        }
+        Ok(())
+    }
+}
+
 /// What a session does besides connecting. All of it is undone at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -129,6 +157,8 @@ pub struct Options {
     pub port_mapping: bool,
     #[serde(default)]
     pub force_relay: bool,
+    #[serde(default)]
+    pub broadcast_peers: BroadcastPeers,
     /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,
     /// Ports of this machine that stay closed to peers, whatever the firewall says.
@@ -139,7 +169,10 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { firewall: true, port_mapping: true, force_relay: false, lan_broadcast: false, blocked_ports: Vec::new(), blocked_peers: Vec::new() }
+        Self {
+            firewall: true, port_mapping: true, force_relay: false, lan_broadcast: false,
+            broadcast_peers: BroadcastPeers::All, blocked_ports: Vec::new(), blocked_peers: Vec::new(),
+        }
     }
 }
 
@@ -268,6 +301,8 @@ pub struct Snapshot {
     /// Peers the kernel has seen, for when `networks` is not available yet.
     pub seen: Vec<Ipv4Addr>,
     pub firewall: Extra,
+    #[serde(default)]
+    pub broadcast_peers: BroadcastPeers,
     /// Applied LAN search forwarding. Older supervisors omit the state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_broadcast: Option<Extra>,
@@ -437,6 +472,18 @@ impl TryFrom<String> for NetworkId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broadcasts_default_to_all_but_never_widen_empty_selections() {
+        assert_eq!(serde_json::from_str::<Options>("{}").unwrap().broadcast_peers, BroadcastPeers::All);
+        for set in [Default::default(), [0].into(), [7].into(), (1..=1025).collect()] {
+            assert!(BroadcastPeers::Include(set).validate(Some(7)).is_err());
+        }
+        let peers = BroadcastPeers::Exclude([2, 3].into());
+        assert!(peers.validate(Some(7)).is_ok());
+        let value = serde_json::to_value(&peers).unwrap();
+        assert_eq!(serde_json::from_value::<BroadcastPeers>(value).unwrap(), peers);
+    }
 
     #[test]
     fn network_id_round_trips_and_rejects_junk() {

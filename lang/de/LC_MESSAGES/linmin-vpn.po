@@ -635,3 +635,21 @@ msgstr "Serverwechsel fehlgeschlagen. VPN ausschalten und Profil prüfen."
 
 msgid "Applies on next start. Each server keeps its own identity."
 msgstr "Ab dem nächsten Start. Jeder Server behält seine eigene Identität."
+
+msgid "Outgoing broadcasts"
+msgstr "Ausgehende Broadcasts"
+
+msgid "All"
+msgstr "Alle"
+
+msgid "Include selected"
+msgstr "Nur ausgewählte"
+
+msgid "Exclude selected"
+msgstr "Ausgewählte ausschließen"
+
+msgid "Select peers…"
+msgstr "Peers auswählen…"
+
+msgid "Connect to see peers."
+msgstr "Verbinden, um Peers zu sehen."

@@ -46,6 +46,13 @@ fn manages_networks_without_a_desktop_session() {
         assert_eq!(output.stderr, b"linmin-vpn: The VPN is off. Run `linmin-vpn up` first.\n");
     }
 
+    assert!(!run(&["broadcast", "include"], None).status.success());
+    assert!(!run(&["broadcast", "exclude", "0"], None).status.success());
+    cli(&["broadcast", "include", "8", "7", "7"], None);
+    let saved: serde_json::Value = serde_json::from_slice(&cli(&["broadcast"], None).stdout).unwrap();
+    assert_eq!(saved, serde_json::json!({"mode": "include", "peers": [7, 8]}));
+    cli(&["broadcast", "all"], None);
+
     let listener = UnixListener::bind(runtime.join("linmin-vpn/supervisor.sock")).unwrap();
     let created = NetworkId([1; 16]);
     let joined = NetworkId([2; 16]);

@@ -635,3 +635,21 @@ msgstr "Não foi possível trocar de servidor. Desligue a VPN e confira o perfil
 
 msgid "Applies on next start. Each server keeps its own identity."
 msgstr "Vale na próxima conexão. Cada servidor mantém sua própria identidade."
+
+msgid "Outgoing broadcasts"
+msgstr "Transmissões de saída"
+
+msgid "All"
+msgstr "Todos"
+
+msgid "Include selected"
+msgstr "Incluir selecionados"
+
+msgid "Exclude selected"
+msgstr "Excluir selecionados"
+
+msgid "Select peers…"
+msgstr "Selecionar colegas…"
+
+msgid "Connect to see peers."
+msgstr "Conecte-se para ver os colegas."

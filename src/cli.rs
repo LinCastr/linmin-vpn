@@ -14,6 +14,8 @@ type Result<T = ()> = std::result::Result<T, String>;
 const USAGE: &str = "
   up | down                      turn the VPN on or off, and wait for it
   status [--json]                show the VPN state, address and networks
+  broadcast [status|all]         inspect saved targets or broadcast to all peers
+  broadcast include|exclude RID… select outgoing broadcast peers
   server status | official       inspect or restore the official server
   server set IPV4 PORT MODULUS   use a custom server on next start (VPN off)
   networks [--ids]               list networks and members, optionally with network IDs
@@ -52,6 +54,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(&args[1..]),
+        "broadcast" => broadcast(&args[1..]),
         "server" => server(&args[1..]),
         "networks" => networks(&args[1..]),
         "create" => create(&args[1..]),
@@ -98,6 +101,31 @@ pub fn run(args: &[String]) -> Option<i32> {
             1
         }
     })
+}
+
+fn broadcast(args: &[String]) -> Result {
+    use linmin_ipc::BroadcastPeers;
+    let choice = match args {
+        [] => None,
+        [cmd] if cmd == "status" => None,
+        [cmd] if cmd == "all" => Some(BroadcastPeers::All),
+        [cmd, rest @ ..] if cmd == "include" || cmd == "exclude" => {
+            let ids = rest.iter().map(|s| s.parse::<u64>()).collect::<std::result::Result<_, _>>()
+                .map_err(|_| "expected numeric RIDs")?;
+            Some(if cmd == "include" { BroadcastPeers::Include(ids) } else { BroadcastPeers::Exclude(ids) })
+        }
+        _ => return Err("broadcast status | all | include RID… | exclude RID…".into()),
+    };
+    if let Some(choice) = choice {
+        choice.validate(if linmin_ipc::is_running() { backend::fetch().ok().and_then(|s| s.rid) } else { None })
+            .map_err(|e| e.to_string())?;
+        backend::set_network_options(|options| {
+            options.broadcast_peers = choice;
+            Ok(())
+        })?;
+    }
+    println!("{}", serde_json::to_string(&setup::load().network.broadcast_peers).map_err(|e| e.to_string())?);
+    Ok(())
 }
 
 fn server(args: &[String]) -> Result {
@@ -333,6 +361,7 @@ fn status_json(snap: &Snapshot) -> serde_json::Value {
         "firewall": snap.firewall, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
         "rid": snap.rid, "sent_bytes": snap.sent_bytes, "received_bytes": snap.received_bytes,
         "sent_frames": snap.sent_frames, "received_frames": snap.received_frames, "dropped": snap.dropped,
+        "broadcast_peers": snap.broadcast_peers,
         "elapsed_secs": snap.elapsed_secs, "latency_ms": snap.latency_ms, "restricted_traffic": snap.restricted_traffic,
         "retry_queued": snap.retry_queued, "retry_active": snap.retry_active, "force_relay": snap.force_relay,
         "server": snap.server,

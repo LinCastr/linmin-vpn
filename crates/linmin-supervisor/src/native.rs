@@ -275,7 +275,7 @@ fn command(request: Rad) -> Result<serde_json::Value, Fault> {
     // No service answering: the VPN is off.
     let result = match &request {
         // These are local control operations under the interface lock.
-        Rad::RetryPeers | Rad::Reconnect | Rad::Configure { .. } | Rad::Block { .. } | Rad::Unblock { .. } | Rad::BlockList =>
+        Rad::RetryPeers | Rad::Reconnect | Rad::BroadcastPeers { .. } | Rad::Configure { .. } | Rad::Block { .. } | Rad::Unblock { .. } | Rad::BlockList =>
             daemon::request_with_timeout(&dir, &request, CONTROL_TIMEOUT),
         _ => daemon::request(&dir, &request),
     };
@@ -442,6 +442,7 @@ impl Native {
     }
 
     fn start(self: &Arc<Self>, options: ipc::Options) -> Result<(), Fault> {
+        options.broadcast_peers.validate(None)?;
         let generation = {
             let mut s = self.inner.lock().unwrap();
             if s.cleaning_up {
@@ -527,7 +528,15 @@ impl Native {
             let _profile = dir.try_profile_lock()?;
             let _stopped = dir.stopped_lock()?;
             let mut preferences = dir.preferences()?;
-            if preferences.force_relay != s.options.force_relay {
+            use openrad::runtime::BroadcastSelection;
+            s.options.broadcast_peers.validate(Some(identity.rid))?;
+            let selection = match &s.options.broadcast_peers {
+                ipc::BroadcastPeers::All => BroadcastSelection::All,
+                ipc::BroadcastPeers::Include(ids) => BroadcastSelection::Include(ids.clone()),
+                ipc::BroadcastPeers::Exclude(ids) => BroadcastSelection::Exclude(ids.clone()),
+            };
+            if preferences.force_relay != s.options.force_relay || preferences.broadcast_selection() != selection {
+                preferences.set_broadcast_selection(selection);
                 preferences.force_relay = s.options.force_relay;
                 dir.save_preferences(&preferences)?;
             }
@@ -545,7 +554,7 @@ impl Native {
 
     fn apply_options(&self, expected: Option<u64>, desired: Option<ipc::Options>) -> Result<(), Fault> {
         let _configure = self.configure.lock().unwrap();
-        let (generation, daemon, options, configure_relay) = {
+        let (generation, daemon, options, configure_relay, broadcast) = {
             let mut s = self.inner.lock().unwrap();
             if expected.is_some_and(|generation| generation != s.generation) {
                 return Err(Fault::new(FaultCode::NotConnected, "the VPN session changed"));
@@ -556,6 +565,14 @@ impl Native {
                     o.force_relay != s.options.force_relay
                         || s.live.as_ref().is_some_and(|live| live.force_relay != o.force_relay)
                 });
+            let mut broadcast = None;
+            if let Some(options) = &desired {
+                let active = matches!(s.phase, Phase::On | Phase::Starting(_)) && s.service.is_some();
+                options.broadcast_peers.validate(active.then_some(s.rid))?;
+                if active && options.broadcast_peers != s.options.broadcast_peers {
+                    broadcast = Some(s.options.broadcast_peers.clone());
+                }
+            }
             if let Some(options) = desired {
                 openrad::portmap::set_enabled(options.port_mapping);
                 s.options = options;
@@ -563,7 +580,22 @@ impl Native {
             if s.daemon.is_some() {
                 s.applied = AppliedOptions::pending();
             }
-            (s.generation, s.daemon.clone(), s.options.clone(), configure_relay)
+            (s.generation, s.daemon.clone(), s.options.clone(), configure_relay, broadcast)
+        };
+        let selection = if let Some(previous) = broadcast {
+            let targets = options.broadcast_peers.selected().into_iter().flatten().map(u64::to_string).collect();
+            let exclude = matches!(options.broadcast_peers, ipc::BroadcastPeers::Exclude(_));
+            if let Err(e) = self.with_service(generation, || command(Rad::BroadcastPeers { targets: Some(targets), exclude })) {
+                let mut s = self.inner.lock().unwrap();
+                if s.generation == generation {
+                    s.options.broadcast_peers = previous;
+                }
+                Err(e)
+            } else {
+                Ok(())
+            }
+        } else {
+            Ok(())
         };
         let relay = if configure_relay {
             self.with_service(generation, || {
@@ -575,7 +607,7 @@ impl Native {
         } else {
             Ok(())
         };
-        let Some(daemon) = daemon else { return relay };
+        let Some(daemon) = daemon else { return selection.and(relay) };
         let applied = AppliedOptions::apply(
             &options,
             |on| daemon.set_firewall(on),
@@ -589,7 +621,7 @@ impl Native {
         }
         let result = applied.result();
         s.applied = applied;
-        result.and(relay)
+        selection.and(result).and(relay)
     }
 
     /// Teardown and replacement cannot reuse the socket during the request.
@@ -935,6 +967,7 @@ impl Native {
             server: s.server.clone(),
             phase: s.phase.clone(),
             firewall: s.applied.firewall.clone(),
+            broadcast_peers: s.options.broadcast_peers.clone(),
             lan_broadcast: Some(s.applied.lan_broadcast.clone()),
             blocked: s.applied.blocked.clone(),
             blocked_peers: s.applied.blocked_peers.clone(),
@@ -1272,10 +1305,14 @@ mod fork_regressions {
             dir.save_preferences(&saved).unwrap();
             let listener = UnixListener::bind(dir.socket()).unwrap();
             let worker = std::thread::spawn(move || {
-                for expected in ["retry_peers", "reconnect", "configure", "stop"] {
+                for expected in ["retry_peers", "reconnect", "broadcast_peers", "configure", "stop"] {
                     let (stream, _) = listener.accept().unwrap();
                     let request: serde_json::Value = serde_json::from_reader(&stream).unwrap();
                     assert_eq!(request["command"], expected);
+                    if expected == "broadcast_peers" {
+                        assert_eq!(request["targets"], serde_json::json!(["2", "3"]));
+                        assert_eq!(request["exclude"], true);
+                    }
                     if expected == "configure" {
                         assert_eq!(request["preferences"]["force_relay"], true);
                         assert_eq!(request["preferences"]["reconnect_attempts"], 7);
@@ -1292,7 +1329,9 @@ mod fork_regressions {
             }
             n.handle(Request::RetryPeers).unwrap();
             n.handle(Request::Reconnect).unwrap();
-            n.handle(Request::Configure(ipc::Options { force_relay: true, ..Default::default() })).unwrap();
+            n.handle(Request::Configure(ipc::Options {
+                force_relay: true, broadcast_peers: ipc::BroadcastPeers::Exclude([2, 3].into()), ..Default::default()
+            })).unwrap();
             n.close();
         });
     }

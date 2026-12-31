@@ -9,6 +9,7 @@ struct SessionInfo {
     ready: bool, error: string, restricted: bool, relay: bool,
 }
 
+struct BroadcastPeer { rid: string, label: string, selected: bool }
 struct BlockRule { ip: string, direction: int }
 
 struct PeerInfo {
@@ -716,6 +717,14 @@ component Reading inherits HorizontalLayout {
 export component AppWindow inherits Window {
     in property <bool> full-mode;
     in-out property <int> section;
+    in-out property <bool> show-broadcast;
+    in-out property <int> broadcast-mode;
+    in-out property <int> broadcast-count;
+    in property <int> saved-broadcast-mode;
+    in property <[BroadcastPeer]> broadcast-peers;
+    property <[string]> broadcast-options: [@tr("All"), @tr("Include selected"), @tr("Exclude selected")];
+    callback edit-broadcast;
+    callback save-broadcast;
     in property <string> server-endpoint;
     in property <bool> custom-server;
     in-out property <bool> show-server;
@@ -1499,6 +1508,15 @@ export component AppWindow inherits Window {
                                 root.server-error = 0;
                                 root.show-server = true;
                             }
+                        }
+                    }
+                    Row {
+                        title: @tr("Outgoing broadcasts");
+                        hint: root.broadcast-options[root.saved-broadcast-mode];
+                        Button {
+                            text: @tr("Select peers…");
+                            enabled: !root.network-settings-pending;
+                            clicked => { root.edit-broadcast(); }
                         }
                     }
                     Divider {}
@@ -2910,6 +2928,46 @@ export component AppWindow inherits Window {
                 clicked => {
                     root.close-menus();
                     root.open-public();
+                }
+            }
+        }
+    }
+
+    if root.full-mode && root.show-broadcast: Dialog {
+        card-width: 530px;
+        title: @tr("Outgoing broadcasts");
+        focus-self: true;
+        accept-text: @tr("Save");
+        accept-enabled: root.broadcast-mode == 0 || (root.broadcast-count > 0 && root.broadcast-count <= 1024);
+        accepted => { root.save-broadcast(); root.show-broadcast = false; }
+        cancelled => { root.show-broadcast = false; }
+        Segmented {
+            options: root.broadcast-options;
+            current: root.broadcast-mode;
+            picked(i) => { root.broadcast-mode = i; }
+        }
+        if root.broadcast-peers.length == 0: Detail { text: @tr("Connect to see peers."); }
+        if root.broadcast-peers.length > 0: ScrollView {
+            height: min(250px, root.broadcast-peers.length * 38px);
+            VerticalLayout {
+                padding-right: 10px;
+                alignment: start;
+                for peer in root.broadcast-peers: HorizontalLayout {
+                    height: 38px; spacing: 12px;
+                    Text { text: peer.label; overflow: elide; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: "RID " + peer.rid; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            name: peer.label + " " + peer.rid;
+                            enabled: root.broadcast-mode != 0;
+                            checked: peer.selected;
+                            toggled => {
+                                root.broadcast-count += peer.selected ? -1 : 1;
+                                peer.selected = !peer.selected;
+                            }
+                        }
+                    }
                 }
             }
         }

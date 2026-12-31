@@ -635,3 +635,21 @@ msgstr "Could not switch servers. Stop the VPN and check the profile."
 
 msgid "Applies on next start. Each server keeps its own identity."
 msgstr "Applies on next start. Each server keeps its own identity."
+
+msgid "Outgoing broadcasts"
+msgstr "Outgoing broadcasts"
+
+msgid "All"
+msgstr "All"
+
+msgid "Include selected"
+msgstr "Include selected"
+
+msgid "Exclude selected"
+msgstr "Exclude selected"
+
+msgid "Select peers…"
+msgstr "Select peers…"
+
+msgid "Connect to see peers."
+msgstr "Connect to see peers."

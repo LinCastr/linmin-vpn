@@ -39,7 +39,59 @@ pub(super) fn update(ui: &AppWindow, snap: &Snapshot) {
     });
 }
 
+pub(super) fn broadcast_mode(policy: &linmin_ipc::BroadcastPeers) -> i32 {
+    match policy {
+        linmin_ipc::BroadcastPeers::All => 0,
+        linmin_ipc::BroadcastPeers::Include(_) => 1,
+        linmin_ipc::BroadcastPeers::Exclude(_) => 2,
+    }
+}
+
+fn edit_broadcast(ui: &AppWindow, snap: &Snapshot, policy: &linmin_ipc::BroadcastPeers) {
+    let mut peers = std::collections::BTreeMap::new();
+    for node in snap.networks.iter().flatten().flat_map(|n| &n.nodes) {
+        if node.id != 0 && Some(node.id) != snap.rid && !node.applicant {
+            peers.insert(node.id, node.alias.as_str());
+        }
+    }
+    // Keep saved RIDs visible even if the roster is unavailable.
+    for id in policy.selected().into_iter().flatten() {
+        peers.entry(*id).or_insert("—");
+    }
+    let rows: Vec<_> = peers.into_iter().map(|(id, alias)| super::BroadcastPeer {
+        rid: id.to_string().into(),
+        label: alias.into(),
+        selected: policy.selected().is_some_and(|ids| ids.contains(&id)),
+    }).collect();
+    ui.set_broadcast_mode(broadcast_mode(policy));
+    ui.set_broadcast_count(rows.iter().filter(|r| r.selected).count() as i32);
+    ui.set_broadcast_peers(ModelRc::from(Rc::new(VecModel::from(rows))));
+    ui.set_show_broadcast(true);
+}
+
 pub(super) fn bind(ui: &AppWindow, queue: NetworkQueue) {
+    let weak = ui.as_weak();
+    ui.on_edit_broadcast(move || {
+        edit_broadcast(&weak.unwrap(), &backend::latest().unwrap_or_default(), &setup::load().network.broadcast_peers);
+    });
+    let weak = ui.as_weak();
+    let broadcasts = queue.clone();
+    ui.on_save_broadcast(move || {
+        use linmin_ipc::BroadcastPeers;
+        let ui = weak.unwrap();
+        let selected = ui.get_broadcast_peers().iter().filter(|p| p.selected)
+            .filter_map(|p| p.rid.parse::<u64>().ok()).collect();
+        let choice = match ui.get_broadcast_mode() {
+            1 => BroadcastPeers::Include(selected),
+            2 => BroadcastPeers::Exclude(selected),
+            _ => BroadcastPeers::All,
+        };
+        broadcasts.submit(&ui, move || backend::set_network_options(|options| {
+            choice.validate(backend::latest().and_then(|snap| snap.rid))?;
+            options.broadcast_peers = choice;
+            Ok(())
+        }));
+    });
     let weak = ui.as_weak();
     ui.on_save_server(move |custom, host, port, path| {
         let ui = weak.unwrap();
@@ -192,7 +244,7 @@ pub(super) fn sample(ui: &AppWindow) -> Snapshot {
     ui.set_section(match page.as_str() {
         "networks" => 1,
         "session" => 2,
-        "policies" | "server" => 3,
+        "policies" | "broadcast" | "server" => 3,
         _ => 0,
     });
     if page == "server" {
@@ -236,7 +288,7 @@ pub(super) fn sample(ui: &AppWindow) -> Snapshot {
         ..Default::default()
     })
     .collect();
-    Snapshot {
+    let snap = Snapshot {
         phase: Phase::On,
         alias: "Desktop".into(),
         ip: Some([26, 0, 0, 1].into()),
@@ -271,5 +323,9 @@ pub(super) fn sample(ui: &AppWindow) -> Snapshot {
             },
         ]),
         ..Default::default()
+    };
+    if page == "broadcast" {
+        edit_broadcast(ui, &snap, &linmin_ipc::BroadcastPeers::Include([10001, 10003].into()));
     }
+    snap
 }
