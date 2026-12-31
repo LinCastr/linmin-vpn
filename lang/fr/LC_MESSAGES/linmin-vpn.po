@@ -605,3 +605,33 @@ msgstr "trames"
 
 msgid "packets"
 msgstr "paquets"
+
+msgid "Coordination server"
+msgstr "Serveur de coordination"
+
+msgid "Official"
+msgstr "Officiel"
+
+msgid "Custom"
+msgstr "Personnalisé"
+
+msgid "Change…"
+msgstr "Modifier…"
+
+msgid "IPv4 address"
+msgstr "Adresse IPv4"
+
+msgid "RSA modulus file"
+msgstr "Fichier du module RSA"
+
+msgid "Enter a valid IPv4 address and port."
+msgstr "Saisissez une adresse IPv4 et un port valides."
+
+msgid "Check the absolute path and RSA modulus file."
+msgstr "Vérifiez le chemin absolu et le fichier du module RSA."
+
+msgid "Could not switch servers. Stop the VPN and check the profile."
+msgstr "Échec du changement de serveur. Arrêtez le VPN et vérifiez le profil."
+
+msgid "Applies on next start. Each server keeps its own identity."
+msgstr "Au prochain démarrage. Chaque serveur conserve sa propre identité."

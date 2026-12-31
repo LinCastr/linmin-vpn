@@ -57,6 +57,16 @@ fn manages_networks_without_a_desktop_session() {
             let Ok(request) = read_message::<Request>(&stream) else { continue };
             let response = match request {
                 Request::Hello => Response::Hello { version: env!("CARGO_PKG_VERSION").into() },
+                Request::SetServer(choice) => {
+                    snap.server = Some(match choice {
+                        Some(c) => {
+                            assert!(c.modulus.is_absolute());
+                            linmin_ipc::Server { custom: true, endpoint: std::net::SocketAddrV4::new(c.host, c.port) }
+                        }
+                        None => linmin_ipc::Server { custom: false, endpoint: "192.0.2.1:17301".parse().unwrap() },
+                    });
+                    Response::Done
+                }
                 Request::Start(_) => {
                     snap.phase = Phase::On;
                     snap.ip = Some([26, 0, 0, 1].into());
@@ -92,6 +102,10 @@ fn manages_networks_without_a_desktop_session() {
         }
     });
 
+    assert!(!run(&["server", "set", "example.org", "18301", "public.bin"], None).status.success());
+    cli(&["server", "set", "192.0.2.3", "18301", "public.bin"], None);
+    assert_eq!(cli(&["server", "status"], None).stdout, b"custom 192.0.2.3:18301\n");
+    assert_eq!(cli(&["server", "official"], None).stdout, b"official 192.0.2.1:17301\n");
     assert_eq!(cli(&["up"], None).stdout, b"VPN address: 26.0.0.1\n");
     cli(&["create", "Server LAN"], Some("test-password\n"));
     cli(&["join", "Friends LAN"], Some("test-password\n"));

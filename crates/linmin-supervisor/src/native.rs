@@ -140,7 +140,19 @@ impl AppliedOptions {
     }
 }
 
+fn selected_server() -> Option<ipc::Server> {
+    let custom = if data_path().try_exists().ok()? { data_dir().ok()?.server() } else { None };
+    Some(match custom {
+        Some(c) => ipc::Server { custom: true, endpoint: std::net::SocketAddrV4::new(c.host, c.port) },
+        None => ipc::Server {
+            custom: false,
+            endpoint: std::net::SocketAddrV4::new(openrad::DEFAULT_BOOTSTRAP_HOST.parse().ok()?, openrad::DEFAULT_CONTROL_PORT),
+        },
+    })
+}
+
 struct Inner {
+    server: Option<ipc::Server>,
     phase: Phase,
     /// Bumped by every start and stop, so a late start knows it was overtaken.
     generation: u64,
@@ -181,7 +193,19 @@ fn register(dir: &DataDir) -> Result<()> {
         return Ok(());
     }
     let server = dir.use_server()?;
-    let reports = openrad::output::ReportDirectory::new(&dir.identity_root().join("profile"))?;
+    let profile = dir.identity_root().join("profile");
+    if dir.server().is_some() {
+        // A failed bootstrap must not leave an empty profile that prevents retries.
+        let staged = profile_staging(&profile);
+        let reports = openrad::output::ReportDirectory::new(&staged)?;
+        let result = openrad::session::Session::provision(&server.modulus, &hostname(), &server.host, &reports)
+            .and_then(|_| Ok(move_profile(&staged, &profile)?));
+        if result.is_err() {
+            let _ = fs::remove_dir_all(staged);
+        }
+        return result;
+    }
+    let reports = openrad::output::ReportDirectory::new(&profile)?;
     // Keep the address and networks this machine had under Wine.
     let hive = std::fs::read_to_string(crate::import::hive_path()).unwrap_or_default();
     if !data_path().join(NEW_IDENTITY).exists()
@@ -343,6 +367,7 @@ impl Native {
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(Inner {
+                server: selected_server(),
                 phase: Phase::Off,
                 generation: 0,
                 started: Instant::now(),
@@ -675,6 +700,31 @@ impl Native {
         }
     }
 
+    fn set_server(&self, choice: Option<ipc::CustomServer>) -> Result<(), Fault> {
+        let mut s = self.inner.lock().unwrap();
+        Self::off(&s)?;
+        let change = || -> Result<()> {
+            let dir = data_dir()?;
+            let _profile = dir.try_profile_lock()?;
+            let _stopped = dir.stopped_lock()?;
+            let selected = match choice {
+                None => None,
+                Some(c) => {
+                    anyhow::ensure!(c.modulus.is_absolute(), "Choose an absolute modulus path");
+                    Some((daemon::CustomServer::new(c.host, c.port)?, Some(daemon::read_modulus_file(&c.modulus)?)))
+                }
+            };
+            dir.set_server(selected)
+        };
+        change().map_err(|e| Fault::new(FaultCode::BadRequest, format!("{e:#}")))?;
+        s.server = selected_server();
+        s.chats = Chats::default();
+        s.alias.clear();
+        s.rid = 0;
+        s.phase = Phase::Off;
+        Ok(())
+    }
+
     fn reset(&self, keep_identity: bool) -> Result<(), Fault> {
         let mut s = self.inner.lock().unwrap();
         Self::off(&s)?;
@@ -707,6 +757,7 @@ impl Native {
             let _ = fs::remove_dir_all(&staged);
             return Err(io(e));
         }
+        s.server = selected_server();
         s.chats = Chats::default();
         Ok(())
     }
@@ -724,6 +775,7 @@ impl Native {
         }
         let displaced = profile_staging(&active);
         let moved = restore_profile(&active, &saved, &displaced, move_profile).map_err(io)?;
+        s.server = selected_server();
         s.chats = Chats::default();
         drop(s);
         if moved && let Err(e) = fs::remove_dir_all(&displaced) {
@@ -880,6 +932,7 @@ impl Native {
         let live = s.live.as_ref().filter(|_| status_available);
         let traffic = live.map(|l| &l.traffic);
         Snapshot {
+            server: s.server.clone(),
             phase: s.phase.clone(),
             firewall: s.applied.firewall.clone(),
             lan_broadcast: Some(s.applied.lan_broadcast.clone()),
@@ -916,6 +969,7 @@ impl Native {
                 return Ok(Response::Hello { version: env!("CARGO_PKG_VERSION").into() });
             }
             Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
+            Request::SetServer(choice) => self.set_server(choice)?,
             Request::Start(options) => self.start(options)?,
             Request::Configure(options) => self.apply_options(None, Some(options))?,
             Request::Stop => self.close(),
@@ -1240,6 +1294,35 @@ mod fork_regressions {
             n.handle(Request::Reconnect).unwrap();
             n.handle(Request::Configure(ipc::Options { force_relay: true, ..Default::default() })).unwrap();
             n.close();
+        });
+    }
+
+    #[test]
+    fn server_switch_is_offline_and_preserves_profiles() {
+        isolated("server_switch_is_offline_and_preserves_profiles", || {
+            let n = Arc::new(Native::new());
+            let original = data_dir().unwrap().identity();
+            fs::create_dir(original.parent().unwrap()).unwrap();
+            fs::write(&original, b"fixture").unwrap();
+            let modulus = data_path().join("public.bin");
+            let select = || Request::SetServer(Some(ipc::CustomServer {
+                host: [192, 0, 2, 7].into(), port: 18301, modulus: modulus.clone(),
+            }));
+            fs::write(&modulus, b"invalid").unwrap();
+            assert!(n.handle(select()).is_err());
+            assert!(!n.snapshot().server.unwrap().custom);
+            fs::write(&modulus, openrad::SERVER_MODULUS).unwrap();
+            let lock = data_dir().unwrap().stopped_lock().unwrap();
+            assert!(n.handle(select()).is_err());
+            drop(lock);
+            n.handle(select()).unwrap();
+            assert_eq!(n.snapshot().server.unwrap().endpoint.to_string(), "192.0.2.7:18301");
+            assert!(!data_dir().unwrap().identity_file_present());
+            n.inner.lock().unwrap().phase = Phase::On;
+            assert!(n.handle(Request::SetServer(None)).is_err());
+            n.inner.lock().unwrap().phase = Phase::Off;
+            n.handle(Request::SetServer(None)).unwrap();
+            assert_eq!(fs::read(data_dir().unwrap().identity()).unwrap(), b"fixture");
         });
     }
 

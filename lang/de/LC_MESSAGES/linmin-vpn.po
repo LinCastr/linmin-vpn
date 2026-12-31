@@ -605,3 +605,33 @@ msgstr "Frames"
 
 msgid "packets"
 msgstr "Pakete"
+
+msgid "Coordination server"
+msgstr "Koordinationsserver"
+
+msgid "Official"
+msgstr "Offiziell"
+
+msgid "Custom"
+msgstr "Eigener"
+
+msgid "Change…"
+msgstr "Ändern…"
+
+msgid "IPv4 address"
+msgstr "IPv4-Adresse"
+
+msgid "RSA modulus file"
+msgstr "RSA-Moduldatei"
+
+msgid "Enter a valid IPv4 address and port."
+msgstr "Gültige IPv4-Adresse und Port eingeben."
+
+msgid "Check the absolute path and RSA modulus file."
+msgstr "Absoluten Pfad und RSA-Moduldatei prüfen."
+
+msgid "Could not switch servers. Stop the VPN and check the profile."
+msgstr "Serverwechsel fehlgeschlagen. VPN ausschalten und Profil prüfen."
+
+msgid "Applies on next start. Each server keeps its own identity."
+msgstr "Ab dem nächsten Start. Jeder Server behält seine eigene Identität."

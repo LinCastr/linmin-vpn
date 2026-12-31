@@ -14,6 +14,8 @@ type Result<T = ()> = std::result::Result<T, String>;
 const USAGE: &str = "
   up | down                      turn the VPN on or off, and wait for it
   status [--json]                show the VPN state, address and networks
+  server status | official       inspect or restore the official server
+  server set IPV4 PORT MODULUS   use a custom server on next start (VPN off)
   networks [--ids]               list networks and members, optionally with network IDs
   create NAME [--no-password]    create a network
   join NAME [--public]           join a network
@@ -50,6 +52,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(&args[1..]),
+        "server" => server(&args[1..]),
         "networks" => networks(&args[1..]),
         "create" => create(&args[1..]),
         "join" => join(&args[1..]),
@@ -95,6 +98,26 @@ pub fn run(args: &[String]) -> Option<i32> {
             1
         }
     })
+}
+
+fn server(args: &[String]) -> Result {
+    let change = match args {
+        [cmd] if cmd == "status" => None,
+        [cmd] if cmd == "official" => Some(Request::SetServer(None)),
+        [cmd, host, port, file] if cmd == "set" => Some(Request::SetServer(Some(linmin_ipc::CustomServer {
+            host: host.parse().map_err(|_| "expected an IPv4 address")?,
+            port: port.parse().map_err(|_| "expected a port from 1 to 65535")?,
+            modulus: std::path::absolute(file).map_err(|e| e.to_string())?,
+        }))),
+        _ => return Err("server status | set IPV4 PORT MODULUS | official".into()),
+    };
+    backend::ready().map_err(|e| e.to_string())?;
+    if let Some(req) = change {
+        backend::send(&req).map_err(|e| e.to_string())?;
+    }
+    let server = backend::fetch().map_err(|e| e.to_string())?.server.ok_or("server settings unavailable")?;
+    println!("{} {}", if server.custom { "custom" } else { "official" }, server.endpoint);
+    Ok(())
 }
 
 /// Prints the health check; fails when something is broken, for scripts.
@@ -312,6 +335,7 @@ fn status_json(snap: &Snapshot) -> serde_json::Value {
         "sent_frames": snap.sent_frames, "received_frames": snap.received_frames, "dropped": snap.dropped,
         "elapsed_secs": snap.elapsed_secs, "latency_ms": snap.latency_ms, "restricted_traffic": snap.restricted_traffic,
         "retry_queued": snap.retry_queued, "retry_active": snap.retry_active, "force_relay": snap.force_relay,
+        "server": snap.server,
         "interface_ready": snap.interface_ready, "interface_error": snap.interface_error,
     })
 }

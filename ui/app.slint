@@ -572,6 +572,7 @@ component Field inherits VerticalLayout {
 
 // In-window modal: dims the window, swallows clicks behind it, Esc cancels.
 component Dialog inherits Rectangle {
+    in property <length> card-width: 310px;
     in property <string> title;
     in property <string> error;
     in property <string> accept-text;
@@ -596,7 +597,7 @@ component Dialog inherits Rectangle {
         card := Rectangle {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: min(310px, root.width - 24px);
+            width: min(root.card-width, root.width - 24px);
             height: vl.preferred-height;
             background: Theme.surface;
             border-radius: 8px;
@@ -715,6 +716,12 @@ component Reading inherits HorizontalLayout {
 export component AppWindow inherits Window {
     in property <bool> full-mode;
     in-out property <int> section;
+    in property <string> server-endpoint;
+    in property <bool> custom-server;
+    in-out property <bool> show-server;
+    in-out property <int> server-error;
+    property <bool> choose-custom: true;
+    callback save-server(bool, string, string, string);
     in property <bool> loaded;
     in property <bool> networks-loaded;
     in property <SessionInfo> session;
@@ -1479,6 +1486,22 @@ export component AppWindow inherits Window {
                     padding-right: 10px;
                     alignment: start;
                     spacing: 14px;
+                    Row {
+                        title: @tr("Coordination server");
+                        hint: (root.custom-server ? @tr("Custom") : @tr("Official"))
+                            + (root.server-endpoint != "" ? " · " + root.server-endpoint : "")
+                            + (root.phase == 0 || root.phase == 4 ? "" : " · " + @tr("Turn the VPN off first."));
+                        Button {
+                            text: @tr("Change…");
+                            enabled: root.loaded && (root.phase == 0 || root.phase == 4);
+                            clicked => {
+                                root.choose-custom = !root.custom-server;
+                                root.server-error = 0;
+                                root.show-server = true;
+                            }
+                        }
+                    }
+                    Divider {}
                     HorizontalLayout {
                         spacing: 24px;
                         VerticalLayout {
@@ -2890,6 +2913,41 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.full-mode && root.show-server: Dialog {
+        card-width: 420px;
+        title: @tr("Coordination server");
+        focus-self: true;
+        accept-text: @tr("Save");
+        accept-enabled: !root.dialog-busy && (!root.choose-custom || (host.text != "" && port.text != "" && modulus.text != ""));
+        accepted => { root.save-server(root.choose-custom, host.text, port.text, modulus.text); }
+        cancelled => { if !root.dialog-busy { root.show-server = false; } }
+        error: root.server-error == 1 ? @tr("Enter a valid IPv4 address and port.")
+            : root.server-error == 2 ? @tr("Check the absolute path and RSA modulus file.")
+            : root.server-error == 3 ? @tr("Could not switch servers. Stop the VPN and check the profile.") : "";
+        Segmented {
+            options: [@tr("Official"), @tr("Custom")];
+            current: root.choose-custom ? 1 : 0;
+            picked(i) => { root.choose-custom = i == 1; root.server-error = 0; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Field {
+                label: @tr("IPv4 address");
+                host := LineEdit { height: 32px; enabled: root.choose-custom; accessible-label: @tr("IPv4 address"); placeholder-text: "192.0.2.1"; }
+            }
+            Field {
+                width: 85px;
+                label: @tr("Port");
+                port := LineEdit { min-width: 0px; height: 32px; enabled: root.choose-custom; accessible-label: @tr("Port"); text: "17301"; }
+            }
+        }
+        Field {
+            label: @tr("RSA modulus file");
+            modulus := LineEdit { height: 32px; enabled: root.choose-custom; accessible-label: @tr("RSA modulus file"); placeholder-text: "/…/modulus.bin"; }
+        }
+        Text { text: @tr("Applies on next start. Each server keeps its own identity."); color: Theme.dim; font-size: 12px; wrap: word-wrap; }
     }
 
     if root.show-stealth: Dialog {

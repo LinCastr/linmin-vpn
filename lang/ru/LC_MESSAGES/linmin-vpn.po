@@ -605,3 +605,33 @@ msgstr "кадров"
 
 msgid "packets"
 msgstr "пакетов"
+
+msgid "Coordination server"
+msgstr "Сервер координации"
+
+msgid "Official"
+msgstr "Официальный"
+
+msgid "Custom"
+msgstr "Свой"
+
+msgid "Change…"
+msgstr "Изменить…"
+
+msgid "IPv4 address"
+msgstr "Адрес IPv4"
+
+msgid "RSA modulus file"
+msgstr "Файл модуля RSA"
+
+msgid "Enter a valid IPv4 address and port."
+msgstr "Введите верный адрес IPv4 и порт."
+
+msgid "Check the absolute path and RSA modulus file."
+msgstr "Проверьте абсолютный путь и файл модуля RSA."
+
+msgid "Could not switch servers. Stop the VPN and check the profile."
+msgstr "Не удалось сменить сервер. Отключите VPN и проверьте профиль."
+
+msgid "Applies on next start. Each server keeps its own identity."
+msgstr "Со следующего запуска. Для каждого сервера свой профиль."

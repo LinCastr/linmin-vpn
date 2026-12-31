@@ -17,6 +17,8 @@ fn bytes(n: u64) -> SharedString {
 }
 
 pub(super) fn update(ui: &AppWindow, snap: &Snapshot) {
+    ui.set_server_endpoint(snap.server.as_ref().map(|s| s.endpoint.to_string()).unwrap_or_default().into());
+    ui.set_custom_server(snap.server.as_ref().is_some_and(|s| s.custom));
     ui.set_loaded(true);
     ui.set_networks_loaded(snap.networks.is_some());
     let secs = snap.elapsed_secs;
@@ -38,6 +40,40 @@ pub(super) fn update(ui: &AppWindow, snap: &Snapshot) {
 }
 
 pub(super) fn bind(ui: &AppWindow, queue: NetworkQueue) {
+    let weak = ui.as_weak();
+    ui.on_save_server(move |custom, host, port, path| {
+        let ui = weak.unwrap();
+        let choice = if custom {
+            let (Ok(host), Ok(port)) = (host.trim().parse::<std::net::Ipv4Addr>(), port.trim().parse::<u16>()) else {
+                ui.set_server_error(1);
+                return;
+            };
+            if host.is_unspecified() || host.is_multicast() || host.is_broadcast() || port == 0 {
+                ui.set_server_error(1);
+                return;
+            }
+            let modulus = std::path::PathBuf::from(path.as_str());
+            if !modulus.is_absolute() {
+                ui.set_server_error(2);
+                return;
+            }
+            Some(linmin_ipc::CustomServer { host, port, modulus })
+        } else {
+            None
+        };
+        ui.set_dialog_busy(true);
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let result = backend::send(&Request::SetServer(choice));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_dialog_busy(false);
+                match result {
+                    Ok(()) => ui.set_show_server(false),
+                    Err(e) => ui.set_server_error(if e.message.contains("modulus") { 2 } else { 3 }),
+                }
+            });
+        });
+    });
     let weak = ui.as_weak();
     ui.on_change_mode(move |full| {
         let ui = weak.unwrap();
@@ -156,9 +192,13 @@ pub(super) fn sample(ui: &AppWindow) -> Snapshot {
     ui.set_section(match page.as_str() {
         "networks" => 1,
         "session" => 2,
-        "policies" => 3,
+        "policies" | "server" => 3,
         _ => 0,
     });
+    if page == "server" {
+        ui.set_show_server(true);
+        return Snapshot::default();
+    }
     if page == "offline" {
         return Snapshot::default();
     }

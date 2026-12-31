@@ -605,3 +605,33 @@ msgstr "pending"
 
 msgid "relay"
 msgstr "relay"
+
+msgid "Coordination server"
+msgstr "Coordination server"
+
+msgid "Official"
+msgstr "Official"
+
+msgid "Custom"
+msgstr "Custom"
+
+msgid "Change…"
+msgstr "Change…"
+
+msgid "IPv4 address"
+msgstr "IPv4 address"
+
+msgid "RSA modulus file"
+msgstr "RSA modulus file"
+
+msgid "Enter a valid IPv4 address and port."
+msgstr "Enter a valid IPv4 address and port."
+
+msgid "Check the absolute path and RSA modulus file."
+msgstr "Check the absolute path and RSA modulus file."
+
+msgid "Could not switch servers. Stop the VPN and check the profile."
+msgstr "Could not switch servers. Stop the VPN and check the profile."
+
+msgid "Applies on next start. Each server keeps its own identity."
+msgstr "Applies on next start. Each server keeps its own identity."

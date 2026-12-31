@@ -23,6 +23,8 @@ pub enum Request {
     Start(Options),
     /// Applies other options, now if the VPN is on.
     Configure(Options),
+    /// None restores the official profile. Only accepted while stopped.
+    SetServer(Option<CustomServer>),
     RetryPeers,
     Reconnect,
     /// Drop frames inside the engine, independently of firewall rules.
@@ -76,6 +78,19 @@ pub enum Request {
     UndoReset,
     /// Asks an idle supervisor to exit, so an updated one can take its place.
     Shutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomServer {
+    pub host: Ipv4Addr,
+    pub port: u16,
+    pub modulus: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Server {
+    pub custom: bool,
+    pub endpoint: std::net::SocketAddrV4,
 }
 
 /// The other side of a chat: everybody in a network, or one person.
@@ -238,6 +253,9 @@ pub enum Step {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Selected bootstrap, not an assigned home server. Absent on older supervisors.
+    #[serde(default)]
+    pub server: Option<Server>,
     pub phase: Phase,
     /// The VPN was on and is on its way back by itself.
     #[serde(default)]

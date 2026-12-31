@@ -605,3 +605,33 @@ msgstr "quadros"
 
 msgid "packets"
 msgstr "pacotes"
+
+msgid "Coordination server"
+msgstr "Servidor de coordenação"
+
+msgid "Official"
+msgstr "Oficial"
+
+msgid "Custom"
+msgstr "Personalizado"
+
+msgid "Change…"
+msgstr "Alterar…"
+
+msgid "IPv4 address"
+msgstr "Endereço IPv4"
+
+msgid "RSA modulus file"
+msgstr "Arquivo do módulo RSA"
+
+msgid "Enter a valid IPv4 address and port."
+msgstr "Digite um endereço IPv4 e uma porta válidos."
+
+msgid "Check the absolute path and RSA modulus file."
+msgstr "Verifique o caminho absoluto e o arquivo do módulo RSA."
+
+msgid "Could not switch servers. Stop the VPN and check the profile."
+msgstr "Não foi possível trocar de servidor. Desligue a VPN e confira o perfil."
+
+msgid "Applies on next start. Each server keeps its own identity."
+msgstr "Vale na próxima conexão. Cada servidor mantém sua própria identidade."
