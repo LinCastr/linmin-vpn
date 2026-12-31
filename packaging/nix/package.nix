@@ -1,68 +1,103 @@
-# Draft for nixpkgs; not evaluated or built yet. Try it with:
-#   nix-build -E 'with import <nixpkgs> {}; callPackage ./packaging/nix/package.nix {}'
 {
   lib,
   rustPlatform,
-  buildFHSEnv,
-  pkgsCross,
   pkg-config,
-  makeWrapper,
   fontconfig,
   libxkbcommon,
   wayland,
   libX11,
   libXcursor,
   libXi,
+  libXrandr,
+  libxcb,
+  iproute2,
+  iptables,
+  nftables,
 }:
 
 let
-  fhs = buildFHSEnv {
-    name = "linmin-vpn-fhs";
-    targetPkgs = pkgs: [
-      pkgs.fontconfig
-      pkgs.freetype
-      pkgs.gnutls
-      pkgs.libX11
-      pkgs.libXext
-    ];
-    runScript = "";
-  };
+  guiLibraries = lib.makeLibraryPath [
+    libxkbcommon
+    wayland
+    libX11
+    libXcursor
+    libXi
+    libXrandr
+    libxcb
+  ];
+  networkTools = lib.makeBinPath [
+    iproute2
+    iptables
+    nftables
+  ];
 in
 rustPlatform.buildRustPackage {
   pname = "linmin-vpn";
   version = "1.0.3";
-  src = lib.cleanSource ../..;
+  src = lib.fileset.toSource {
+    root = ../..;
+    fileset = lib.fileset.unions [
+      ../../Cargo.lock
+      ../../Cargo.toml
+      ../../LICENSE
+      ../../build.rs
+      ../../crates
+      ../../data
+      ../../lang
+      ../install-tree.sh
+      ../../src
+      ../../tests
+      ../../ui
+    ];
+  };
   cargoLock.lockFile = ../../Cargo.lock;
 
-  nativeBuildInputs = [
-    pkg-config
-    makeWrapper
-  ];
+  nativeBuildInputs = [ pkg-config ];
   buildInputs = [ fontconfig ];
   cargoBuildFlags = [ "--workspace" ];
-  # Needs network namespaces, which the build sandbox does not allow.
+  cargoTestFlags = [ "--workspace" ];
+  # Keep the large Slint build and test binaries parallelizable.
+  env.CARGO_PROFILE_RELEASE_LTO = "off";
+  env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+
   checkFlags = [
+    "--exact"
+    # Network namespaces are unavailable in the build sandbox.
     "--skip=sessions"
-    "--skip=measures_loss_and_black_holes"
+    "--skip=probe::tests::measures_loss_and_black_holes"
+    # These tests select a non-loopback interface via a route to 192.0.2.1.
+    "--skip=peer::connection_tests::incoming_direct_tcp_bypasses_partial_rendezvous_and_beats_prepared_relay"
+    "--skip=peer::connection_tests::both_connection_roles_prepare_relay_and_exchange_authenticated_traffic_after_grace"
   ];
 
-  postInstall = ''
-    mkdir tree
-    bash packaging/install-tree.sh "$PWD/tree" "$out/bin"
-    rm -r $out/bin
-    cp -r tree/usr/. $out/
-    substituteInPlace \
-      $out/lib/systemd/system/linmin-vpnd.service \
-      $out/lib/systemd/user/linmin-vpn-supervisor.service \
-      $out/share/dbus-1/system-services/io.github.lincastr.LinminVpn1.service \
-      --replace-fail /usr/lib/linmin-vpn $out/lib/linmin-vpn
+  postPatch = ''
+    # Only the NixOS module registers the system service.
+    substituteInPlace src/setup.rs \
+      --replace-fail /usr/lib/linmin-vpn/linmin-vpnd /etc/systemd/system/linmin-vpnd.service
+    substituteInPlace crates/linmin-ipc/src/client.rs \
+      --replace-fail '"/usr/lib"' "\"$out/lib\""
+    # The privileged helper clears its environment and uses a fixed search path.
+    substituteInPlace crates/linmin-vpnd/src/run.rs \
+      --replace-fail /usr/sbin:/usr/bin:/sbin:/bin:/run/current-system/sw/bin \
+        '${networkTools}'
+    substituteInPlace crates/openrad/src/platform/linux.rs \
+      --replace-fail /bin/sleep sleep
+  '';
 
-    mv $out/lib/linmin-vpn/linmin-supervisor $out/lib/linmin-vpn/.linmin-supervisor
-    makeWrapper ${fhs}/bin/linmin-vpn-fhs $out/lib/linmin-vpn/linmin-supervisor \
-      --add-flags $out/lib/linmin-vpn/.linmin-supervisor
-    wrapProgram $out/bin/linmin-vpn --prefix LD_LIBRARY_PATH : ${
-      lib.makeLibraryPath [ libxkbcommon wayland libX11 libXcursor libXi ]
-    }
+  postInstall = ''
+    bash packaging/install-tree.sh "$PWD/tree" "$out/bin"
+    rm -r "$out/bin"
+    cp -r tree/usr/. "$out/"
+    substituteInPlace \
+      "$out/lib/systemd/system/linmin-vpnd.service" \
+      "$out/lib/systemd/user/linmin-vpn-supervisor.service" \
+      "$out/share/dbus-1/system-services/io.github.lincastr.LinminVpn1.service" \
+      --replace-fail /usr/lib/linmin-vpn "$out/lib/linmin-vpn"
+  '';
+
+  # Slint loads these libraries dynamically on Wayland and X11.
+  postFixup = ''
+    patchelf --add-rpath ${guiLibraries} "$out/bin/linmin-vpn"
   '';
 
   meta = {
