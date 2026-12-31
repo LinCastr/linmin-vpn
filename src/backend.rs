@@ -1,20 +1,26 @@
 //! The front end's view of the supervisor: a snapshot refreshed in the
 //! background, and requests with errors worded for the user.
 
+use std::net::Ipv4Addr;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use linmin_ipc::{
-    self as ipc, ChatWith, Extra, Fault, FaultCode, Finding, Health, Log, Message, Phase, PublicNetwork, Request,
+    self as ipc, Extra, Fault, FaultCode, Finding, Health, Log, Phase, Request,
     Response, Snapshot, Step,
 };
 
+#[cfg(feature = "desktop")]
+use linmin_ipc::{ChatWith, Message, PublicNetwork};
+
 use crate::{setup, tr};
 
+#[cfg(feature = "desktop")]
 static LATEST: Mutex<Option<Snapshot>> = Mutex::new(None);
 
 /// Keeps [`latest`] fresh for the life of the process, starting the supervisor
 /// whenever it is not there.
+#[cfg(feature = "desktop")]
 pub fn start_polling() {
     std::thread::spawn(|| {
         loop {
@@ -35,12 +41,14 @@ pub fn start_polling() {
 pub fn ready() -> Result<(), Fault> {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap();
+    #[cfg(feature = "desktop")]
     crate::update::complete_install()
         .map_err(|e| Fault::new(FaultCode::SupervisorUnavailable, format!("{e:#}")))?;
     ipc::ensure_running()
 }
 
 /// The last snapshot, or `None` before the first one arrived.
+#[cfg(feature = "desktop")]
 pub fn latest() -> Option<Snapshot> {
     LATEST.lock().unwrap().clone()
 }
@@ -57,6 +65,43 @@ pub fn send(req: &Request) -> Result<(), Fault> {
     ipc::call(req).map(|_| ())
 }
 
+/// Saves who is blocked, and applies it when the VPN is on.
+pub fn set_blocked(change: impl FnOnce(&mut Vec<Ipv4Addr>)) -> Result<(), String> {
+    set_network_options(|options| {
+        change(&mut options.blocked_peers);
+        if options.blocked_peers.len() > 64 {
+            anyhow::bail!(tr!(
+                "Up to 64 people can be blocked",
+                "Dá para bloquear até 64 pessoas",
+                "Se pueden bloquear hasta 64 personas",
+                "Можно заблокировать до 64 человек",
+                "Vous pouvez bloquer jusqu'à 64 personnes",
+                "Es lassen sich bis zu 64 Personen blockieren"
+            ));
+        }
+        Ok(())
+    })
+}
+
+pub fn set_network_options(change: impl FnOnce(&mut linmin_ipc::Options) -> anyhow::Result<()>) -> Result<(), String> {
+    setup::update_network(change, |options| {
+        if linmin_ipc::is_running() {
+            send(&Request::Configure(options)).map_err(|f| anyhow::Error::msg(describe(&f)))?;
+        }
+        Ok(())
+    }).map_err(|e| e.to_string())
+}
+
+pub fn block(ip: Ipv4Addr, on: bool) -> Result<(), String> {
+    set_blocked(|people| {
+        people.retain(|p| *p != ip);
+        if on {
+            people.push(ip);
+        }
+    })
+}
+
+#[cfg(feature = "desktop")]
 pub fn chat(with: ChatWith) -> Result<Vec<Message>, Fault> {
     match ipc::call(&Request::Chat { with })? {
         Response::Chat(messages) => Ok(messages),
@@ -64,6 +109,7 @@ pub fn chat(with: ChatWith) -> Result<Vec<Message>, Fault> {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn public_networks(filter: String) -> Result<Vec<PublicNetwork>, Fault> {
     match ipc::call(&Request::PublicNetworks { filter })? {
         Response::PublicNetworks(found) => Ok(found),
@@ -93,6 +139,7 @@ pub fn logs() -> Result<Vec<Log>, Fault> {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn ping(ip: std::net::Ipv4Addr) -> Result<Option<f32>, Fault> {
     ipc::ensure_running()?;
     match ipc::call(&Request::Ping { ip })? {
@@ -128,6 +175,7 @@ impl Remedies {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn fixable(found: &Health) -> bool {
     let Remedies { service, restart } = Remedies::of(found);
     // Tuning belongs to a session.
@@ -280,12 +328,12 @@ pub fn describe(f: &Fault) -> String {
         ),
         FaultCode::FirewallFailed => {
             tr!(
-                "Could not open the firewall: {m}",
-                "Não foi possível abrir o firewall: {m}",
-                "No se pudo abrir el cortafuegos: {m}",
-                "Не удалось открыть межсетевой экран: {m}",
-                "Impossible d'ouvrir le pare-feu : {m}",
-                "Die Firewall konnte nicht geöffnet werden: {m}"
+                "Could not update the firewall: {m}",
+                "Não foi possível atualizar o firewall: {m}",
+                "No se pudo actualizar el cortafuegos: {m}",
+                "Не удалось изменить настройки межсетевого экрана: {m}",
+                "Impossible de modifier le pare-feu : {m}",
+                "Die Firewall-Einstellungen konnten nicht geändert werden: {m}"
             )
         }
         FaultCode::ServiceExited => {

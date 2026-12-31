@@ -700,7 +700,25 @@ impl PeerChannel {
                         if !force_relay {
                             coord.send(&request_tcp_candidates(cid))?;
                             match crate::udp::bind_candidates(coord.stream.socket.local_addr()?.ip()) {
-                            Ok((socket, endpoints)) => {
+                            Ok((socket, mut endpoints)) => {
+                                if let std::net::IpAddr::V4(internal_ip) = route_ip {
+                                    if let Ok(local_addr) = socket.local_addr() {
+                                        if let Some(mapped) =
+                                            crate::portmap::map_udp_port(local_addr.port(), internal_ip)
+                                        {
+                                            let external = std::net::SocketAddr::V4(mapped.external);
+                                            if !endpoints.contains(&external) {
+                                                endpoints.push(external);
+                                            }
+                                            report.attempts.push(serde_json::json!({
+                                                "phase": "port_mapping",
+                                                "protocol": mapped.protocol,
+                                                "endpoint": external,
+                                                "lease_secs": mapped.lease_secs,
+                                            }));
+                                        }
+                                    }
+                                }
                                 coord.send(&advertise_udp(cid, &endpoints, 0)?)?;
                                 udp_socket = Some(socket);
                             }

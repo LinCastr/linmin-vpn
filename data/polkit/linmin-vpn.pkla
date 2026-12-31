@@ -3,3 +3,10 @@
 Identity=unix-group:wheel;unix-group:sudo;unix-group:netdev
 Action=io.github.lincastr.linmin-vpn.network;io.github.lincastr.linmin-vpn.firewall
 ResultActive=yes
+
+[Linmin VPN for server operators]
+Identity=unix-group:linmin-vpn
+Action=io.github.lincastr.linmin-vpn.network;io.github.lincastr.linmin-vpn.firewall
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes

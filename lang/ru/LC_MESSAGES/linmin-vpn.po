@@ -312,6 +312,9 @@ msgstr "Сбросить VPN?"
 msgid "Reset"
 msgstr "Сбросить"
 
+msgid "Restore the previous data before resetting again."
+msgstr "Восстановите предыдущие данные перед повторным сбросом."
+
 msgid "The current data is kept, so you can go back."
 msgstr "Текущие данные сохраняются, так что можно вернуться."
 
@@ -404,3 +407,27 @@ msgstr "через сервер"
 
 msgid "Tell me when a friend comes online"
 msgstr "Сообщать, когда друг появляется в сети"
+
+msgid "Check port"
+msgstr "Проверить порт"
+
+msgid "Check port…"
+msgstr "Проверить порт…"
+
+msgid "Port"
+msgstr "Порт"
+
+msgid "Protocol"
+msgstr "Протокол"
+
+msgid "Common games"
+msgstr "Популярные игры"
+
+msgid "Test"
+msgstr "Проверить"
+
+msgid "Testing…"
+msgstr "Проверка…"
+
+msgid "Copy IP:port"
+msgstr "Копировать IP:порт"

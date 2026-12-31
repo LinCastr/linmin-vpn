@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use linmin_ipc::{Fault, NetworkId, Phase, Snapshot};
+use linmin_ipc::{Channel, Fault, NetworkId, Phase, Snapshot};
 
 use crate::{backend, tr};
 
@@ -17,6 +17,8 @@ const AGAIN: Duration = Duration::from_secs(600);
 #[derive(Debug, PartialEq)]
 pub enum Item {
     Online(Vec<String>),
+    /// A connected peer dropped from a direct path to a relayed path.
+    Relayed(String),
     /// The name of the person and of the network.
     AsksToJoin(String, String),
     Stopped(Fault),
@@ -55,6 +57,14 @@ impl Item {
                 }
                 [] => String::new(),
             },
+            Item::Relayed(name) => tr!(
+                "{name} switched to relay",
+                "{name} passou a usar relay",
+                "{name} pasó a usar relay",
+                "{name} перешёл на ретрансляцию",
+                "{name} est passé en relais",
+                "{name} nutzt jetzt Relay"
+            ),
             Item::AsksToJoin(name, network) => {
                 tr!(
                     "{name} asks to join {network}",
@@ -86,6 +96,10 @@ pub struct News {
     up: Option<Instant>,
     /// Who is online, and until when for the ones who were.
     seen: HashMap<u64, Instant>,
+    /// Last known transport path for each peer.
+    channels: HashMap<u64, Channel>,
+    /// Last time a peer's Direct -> Relay drop was announced.
+    relayed: HashMap<u64, Instant>,
     asking: HashSet<(NetworkId, u64)>,
     was_running: bool,
 }
@@ -108,6 +122,7 @@ impl News {
         let quiet = at.duration_since(*self.up.get_or_insert(at)) < QUIET;
         // By id: who is in two networks is one person.
         let mut online = BTreeMap::new();
+        let mut current_channels = BTreeMap::new();
         for network in snap.networks.iter().flatten() {
             for node in &network.nodes {
                 if node.applicant {
@@ -119,6 +134,9 @@ impl News {
                     let hidden = node.ip == snap.ip || node.ip.is_some_and(|ip| blocked.contains(&ip));
                     if node.online && !network.disabled && !hidden {
                         online.insert(node.id, name(node));
+                        if let Some(channel) = node.channel {
+                            current_channels.insert(node.id, (channel, name(node)));
+                        }
                     }
                 }
             }
@@ -128,6 +146,15 @@ impl News {
         if !names.is_empty() {
             items.push(Item::Online(names));
         }
+        for (id, (channel, label)) in current_channels {
+            let previous = self.channels.insert(id, channel);
+            let cooled_down = self.relayed.get(&id).is_none_or(|last| at.duration_since(*last) > AGAIN);
+            if !quiet && previous == Some(Channel::Direct) && channel == Channel::Relay && cooled_down {
+                self.relayed.insert(id, at);
+                items.push(Item::Relayed(label));
+            }
+        }
+        self.channels.retain(|id, _| online.contains_key(id));
         self.seen.extend(online.into_keys().map(|id| (id, at)));
         items
     }
@@ -180,5 +207,35 @@ mod tests {
         assert_eq!(news.look(&snap, &[], t), []);
         // Off when the app starts, or turned off: nothing to say.
         assert_eq!(News::default().look(&snap, &[], t), []);
+    }
+
+    #[test]
+    fn direct_to_relay_is_announced_with_cooldown() {
+        let (mut news, t) = (News::default(), Instant::now());
+        let at = |s| t + Duration::from_secs(s);
+        let snap_with = |channel| Snapshot {
+            phase: Phase::On,
+            ip: Some([26, 0, 0, 1].into()),
+            networks: Some(vec![Network {
+                id: NetworkId([1; 16]),
+                name: "LAN".into(),
+                nodes: vec![Node { id: 5, alias: "Bia".into(), online: true, channel, ..Default::default() }],
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        assert_eq!(news.look(&snap_with(Some(Channel::Direct)), &[], at(0)), []);
+        // Still within QUIET: no notification.
+        assert_eq!(news.look(&snap_with(Some(Channel::Relay)), &[], at(5)), []);
+        // Back to direct, then drops to relay after QUIET.
+        assert_eq!(news.look(&snap_with(Some(Channel::Direct)), &[], at(30)), []);
+        assert_eq!(news.look(&snap_with(Some(Channel::Relay)), &[], at(31)), [Item::Relayed("Bia".into())]);
+        // Flapping inside cooldown stays silent.
+        assert_eq!(news.look(&snap_with(Some(Channel::Direct)), &[], at(40)), []);
+        assert_eq!(news.look(&snap_with(Some(Channel::Relay)), &[], at(41)), []);
+        // Peer stays online across polls, then drops again after the relay cooldown.
+        assert_eq!(news.look(&snap_with(Some(Channel::Direct)), &[], at(350)), []);
+        assert_eq!(news.look(&snap_with(Some(Channel::Direct)), &[], at(700)), []);
+        assert_eq!(news.look(&snap_with(Some(Channel::Relay)), &[], at(701)), [Item::Relayed("Bia".into())]);
     }
 }

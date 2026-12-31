@@ -9,8 +9,10 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+#[cfg(feature = "desktop")]
+use std::path::PathBuf;
 
 use linmin_ipc::{Extra, Health, Phase, Snapshot, Verdict};
 
@@ -340,6 +342,7 @@ fn in_home(text: &str) -> String {
 }
 
 /// Where downloads go, or the home folder.
+#[cfg(feature = "desktop")]
 fn folder() -> PathBuf {
     let downloads = crate::home().join("Downloads");
     if cfg!(target_os = "macos") && downloads.is_dir() {
@@ -353,6 +356,7 @@ fn folder() -> PathBuf {
 }
 
 /// Writes the report into a new file.
+#[cfg(feature = "desktop")]
 pub fn save(found: Option<Health>) -> std::io::Result<PathBuf> {
     use std::io::Write;
     let text = text(found);

@@ -1,39 +1,335 @@
 //! The networks from a terminal or a script, for machines without a window.
 
+use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Write};
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use linmin_ipc::{Channel, Fault, FaultCode, Network, Node, Phase, Request, Snapshot};
+use linmin_ipc::{Channel, Extra, Fault, FaultCode, Network, Node, Phase, Request, Snapshot, Verdict};
 
-use crate::{backend, block, tr};
+use crate::{backend, health, i18n, portcheck, report, setup, tr};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
-pub const USAGE: &str = "\
-linmin-vpn [--tray]              open the window, or only the tray icon
-
+const USAGE: &str = "
   up | down                      turn the VPN on or off, and wait for it
-  status                         what is going on, as JSON
-  networks                       the networks and who is in them
+  status [--json]                show the VPN state, address and networks
+  networks [--ids]               list networks and members, optionally with network IDs
   create NAME [--no-password]    create a network
   join NAME [--public]           join a network
+  connect NAME                   reconnect a joined network
+  disconnect NAME                disconnect a network and keep its membership
   leave NAME                     leave a network
   block PERSON | unblock PERSON  by name or address: nothing of theirs gets here
+  port PERSON PORT [--udp]       test if a peer's TCP or UDP port responds
   check | tune                   check the connection | and fix what can be fixed
   report                         a report without personal data, for bug reports
   reset-radmin --new-identity    new identity | undo-reset goes back
   install-service | remove-service
   --version | --help
 
+For scripts, use status --json and read networks[].nodes for native membership.
+The legacy peers field is a kernel-observed fallback and is empty on the native backend.
+
 create and join read the password from the terminal, or from standard input:
   printf '%s' \"$PASSWORD\" | linmin-vpn join \"Friday LAN\"";
 
-pub fn networks() -> Result {
+pub fn print_help() {
+    #[cfg(feature = "desktop")]
+    println!("linmin-vpn [--tray]              open the window, or only the tray icon");
+    #[cfg(not(feature = "desktop"))]
+    println!("linmin-vpn COMMAND");
+    println!("{USAGE}");
+}
+
+/// The commands of [`USAGE`].
+pub fn run(args: &[String]) -> Option<i32> {
+    let command = args.first()?;
+    i18n::apply_text(&setup::load().language);
+    let result = match command.as_str() {
+        "up" => cli_up(),
+        "down" => cli_down(),
+        "status" => cli_status(&args[1..]),
+        "networks" => networks(&args[1..]),
+        "create" => create(&args[1..]),
+        "join" => join(&args[1..]),
+        "connect" => set_network_enabled(&args[1..], true),
+        "disconnect" => set_network_enabled(&args[1..], false),
+        "leave" => leave(&args[1..]),
+        "block" => block_person(&args[1..], true),
+        "unblock" => block_person(&args[1..], false),
+        "port" => check_port(&args[1..]),
+        "--help" | "-h" | "help" => {
+            print_help();
+            Ok(())
+        }
+        "check" => cli_check(false),
+        "tune" => cli_check(true),
+        "report" => backend::ready().map_err(|f| f.to_string()).map(|()| print!("{}", report::text(None))),
+        "reset-radmin" => match args.get(1).map(String::as_str) {
+            None => Err("reset-radmin makes a new identity: confirm with --new-identity".into()),
+            Some("--new-identity") => cli_reset(&Request::ResetRadmin { keep_identity: false }),
+            Some(other) => Err(format!("reset-radmin takes --new-identity, not {other}")),
+        },
+        "undo-reset" => cli_reset(&Request::UndoReset),
+        "install-service" | "install-helper" => cli_service(true),
+        "remove-service" | "remove-helper" => cli_service(false),
+        "--version" => {
+            println!("linmin-vpn {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        flag if cfg!(feature = "desktop") && flag.starts_with('-') => return None,
+        other => Err(tr!(
+            "unknown command: {other}; see linmin-vpn --help",
+            "comando desconhecido: {other}; veja linmin-vpn --help",
+            "comando desconocido: {other}; mira linmin-vpn --help",
+            "неизвестная команда: {other}; см. linmin-vpn --help",
+            "commande inconnue : {other} ; voir linmin-vpn --help",
+            "unbekannter Befehl: {other}; siehe linmin-vpn --help"
+        )),
+    };
+    Some(match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("linmin-vpn: {e}");
+            1
+        }
+    })
+}
+
+/// Prints the health check; fails when something is broken, for scripts.
+fn cli_check(fix: bool) -> Result {
+    let mut found = backend::check(&Request::CheckHealth);
+    if fix {
+        found = found.and_then(|found| backend::fix(&found));
+    }
+    let found = found.map_err(|f| backend::describe(&f))?;
+    for line in health::lines(&found) {
+        let mark = match line.verdict {
+            Verdict::Good => "ok  ",
+            Verdict::Note => "note",
+            Verdict::Warning => "warn",
+            Verdict::Bad => "BAD ",
+        };
+        println!("{mark}  {}", line.title);
+        if !line.advice.is_empty() {
+            println!("      {}", line.advice);
+        }
+    }
+    let summary = health::summary(&found);
+    if found.verdict() == Verdict::Bad {
+        return Err(summary);
+    }
+    println!("{summary}");
+    Ok(())
+}
+
+fn cli_service(install: bool) -> Result {
+    setup::set_service(install).map_err(|e| format!("{e:#}"))?;
+    println!("linmin-vpn: network service {}", if install { "installed" } else { "removed" });
+    Ok(())
+}
+
+fn cli_reset(request: &Request) -> Result {
+    backend::ready().and_then(|()| backend::change_radmin(request)).map_err(|f| backend::describe(&f))
+}
+
+/// Starts the VPN and stays until it is up, so scripts can rely on the result.
+fn cli_up() -> Result {
+    let text = |f: Fault| f.to_string();
+    backend::ready().map_err(text)?;
+    backend::send(&Request::Start(setup::load().network)).map_err(text)?;
+    let mut last = None;
+    let mut reconnecting_since = None;
+    loop {
+        let snap = backend::fetch().map_err(text)?;
+        match snap.phase {
+            Phase::On if snap.reconnecting => {
+                let since = reconnecting_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= Duration::from_secs(60) {
+                    return Err("timed out waiting for the VPN to reconnect".into());
+                }
+            }
+            Phase::On => {
+                if let Some(ip) = snap.ip {
+                    println!("{}", tr!("VPN address: {ip}", "Endereço VPN: {ip}", "Dirección VPN: {ip}", "Адрес VPN: {ip}", "Adresse VPN : {ip}", "VPN-Adresse: {ip}"));
+                }
+                return Ok(());
+            }
+            Phase::Failed(f) => return Err(f.to_string()),
+            Phase::Off | Phase::Stopping => return Err("turned off while connecting".into()),
+            Phase::Starting(step) if Some(step) != last => {
+                eprintln!("{}", backend::describe_step(step));
+                last = Some(step);
+            }
+            Phase::Starting(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn cli_down() -> Result {
+    if !linmin_ipc::is_running() {
+        return Ok(());
+    }
+    let text = |f: Fault| f.to_string();
+    backend::send(&Request::Stop).map_err(text)?;
+    for _ in 0..60 {
+        if matches!(backend::fetch().map_err(text)?.phase, Phase::Off | Phase::Failed(_)) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err("the VPN did not stop in time".into())
+}
+
+fn cli_status(args: &[String]) -> Result {
+    let json = match args {
+        [] => false,
+        [arg] if arg == "--json" => true,
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("linmin-vpn status [--json]");
+            return Ok(());
+        }
+        _ => return Err("usage: linmin-vpn status [--json]".into()),
+    };
+    // No supervisor means nothing is running: report that without starting one.
+    let snap = if linmin_ipc::is_running() {
+        backend::fetch().map_err(|f| f.to_string())?
+    } else {
+        Snapshot::default()
+    };
+    if json {
+        println!("{}", status_json(&snap));
+    } else {
+        print!("{}", status_text(&snap, &setup::load().network.blocked_peers));
+    }
+    Ok(())
+}
+
+fn status_text(snap: &Snapshot, blocked: &[Ipv4Addr]) -> String {
+    let (state, detail) = match &snap.phase {
+        Phase::Off => (tr!("Off", "Desligada", "Apagada", "Выключена", "Désactivé", "Ausgeschaltet"), None),
+        Phase::Starting(step) => (
+            tr!("Connecting", "Conectando", "Conectando", "Подключение", "Connexion", "Verbindungsaufbau"),
+            Some(backend::describe_step(*step)),
+        ),
+        Phase::On if snap.reconnecting => (
+            tr!("Reconnecting", "Reconectando", "Reconectando", "Переподключение", "Reconnexion", "Erneuter Verbindungsaufbau"),
+            None,
+        ),
+        Phase::On => (tr!("Connected", "Conectada", "Conectada", "Подключена", "Connecté", "Verbunden"), None),
+        Phase::Stopping => (
+            tr!("Disconnecting", "Desconectando", "Desconectando", "Отключение", "Déconnexion", "Verbindung wird getrennt"),
+            None,
+        ),
+        Phase::Failed(fault) => (
+            tr!("Failed", "Falhou", "Error", "Ошибка", "Échec", "Fehlgeschlagen"),
+            Some(fault.to_string()),
+        ),
+    };
+
+    let mut out = String::new();
+    let mut field = |label: &str, value: &str| {
+        writeln!(out, "{label:<15} {}", terminal_text(value)).unwrap();
+    };
+    field("VPN", &state);
+    if let Some(detail) = detail.filter(|s| !s.is_empty()) {
+        field(&tr!("Details", "Detalhes", "Detalles", "Подробности", "Détails", "Details"), &detail);
+    }
+    if !snap.alias.is_empty() {
+        field(&tr!("Device", "Dispositivo", "Dispositivo", "Устройство", "Appareil", "Gerät"), &snap.alias);
+    }
+    if let Some(ip) = snap.ip {
+        field(&tr!("VPN address", "Endereço VPN", "Dirección VPN", "Адрес VPN", "Adresse VPN", "VPN-Adresse"), &ip.to_string());
+    }
+    if snap.phase == Phase::On || snap.firewall != Extra::Off {
+        let label = tr!("Firewall", "Firewall", "Cortafuegos", "Межсетевой экран", "Pare-feu", "Firewall");
+        let value = if snap.firewall == Extra::Off {
+            tr!("Off", "Desligado", "Apagado", "Выключен", "Désactivé", "Ausgeschaltet")
+        } else {
+            backend::describe_extra(&snap.firewall)
+        };
+        field(&label, &value);
+    }
+    if snap.blocked != Extra::Off {
+        let label = tr!("Blocked ports", "Portas fechadas", "Puertos cerrados", "Закрытые порты", "Ports fermés", "Gesperrte Ports");
+        let value = if snap.blocked == Extra::Working {
+            backend::describe_extra(&snap.blocked)
+        } else {
+            backend::describe_blocked(&snap.blocked, false, false)
+        };
+        field(&label, &value);
+    }
+
+    let networks = tr!("Networks", "Redes", "Redes", "Сети", "Réseaux", "Netzwerke");
+    match snap.networks.as_deref() {
+        Some([]) => field(&networks, &tr!("None", "Nenhuma", "Ninguna", "Нет", "Aucun", "Keine")),
+        None if snap.phase == Phase::On => field(&networks, &tr!(
+            "Membership unavailable", "Participação indisponível", "Membresía no disponible",
+            "Список недоступен", "Liste indisponible", "Mitgliedschaften nicht verfügbar"
+        )),
+        Some(joined) => {
+            let counts = tr!("online/total", "online/total", "en línea/total", "в сети/всего", "en ligne/total", "online/gesamt");
+            writeln!(out, "\n{networks} ({counts})").unwrap();
+            for network in joined {
+                writeln!(out, "  {}", terminal_text(&heading(network))).unwrap();
+                for node in &network.nodes {
+                    let is_blocked = node.ip.is_some_and(|ip| blocked.contains(&ip));
+                    writeln!(out, "    {}", terminal_text(&line(node, is_blocked))).unwrap();
+                }
+            }
+        }
+        None => {}
+    }
+    if !snap.seen.is_empty() {
+        let peers = tr!("Observed peers", "Pares observados", "Pares observados", "Обнаруженные узлы", "Pairs détectés", "Erkannte Peers");
+        writeln!(out, "\n{peers}").unwrap();
+        for ip in &snap.seen {
+            writeln!(out, "  {ip}").unwrap();
+        }
+    }
+    out
+}
+
+// Device and network names and error details can contain terminal control characters.
+fn terminal_text(text: &str) -> String {
+    text.chars().map(|ch| if ch.is_control() { '�' } else { ch }).collect()
+}
+
+fn status_json(snap: &Snapshot) -> serde_json::Value {
+    let (phase, detail) = match &snap.phase {
+        Phase::Off => ("off", String::new()),
+        Phase::Starting(step) => ("starting", backend::describe_step(*step)),
+        Phase::On => ("on", String::new()),
+        Phase::Stopping => ("stopping", String::new()),
+        Phase::Failed(f) => ("failed", f.to_string()),
+    };
+    serde_json::json!({
+        "phase": phase, "detail": detail, "reconnecting": snap.reconnecting, "ip": snap.ip,
+        "firewall": snap.firewall, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
+    })
+}
+
+pub fn networks(args: &[String]) -> Result {
+    let show_ids = match args {
+        [] => false,
+        [arg] if arg == "--ids" => true,
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("linmin-vpn networks [--ids]");
+            return Ok(());
+        }
+        _ => return Err("usage: linmin-vpn networks [--ids]".into()),
+    };
     let snap = connected()?;
-    let blocked = crate::setup::load().network.blocked_peers;
+    let blocked = setup::load().network.blocked_peers;
     for network in snap.networks.iter().flatten() {
-        println!("{}", heading(network));
+        let heading = heading(network);
+        if show_ids {
+            println!("{heading}  [{}]", network.id);
+        } else {
+            println!("{heading}");
+        }
         for node in &network.nodes {
             println!("  {}", line(node, node.ip.is_some_and(|ip| blocked.contains(&ip))));
         }
@@ -95,6 +391,7 @@ fn line(n: &Node, blocked: bool) -> String {
 
 pub fn create(args: &[String]) -> Result {
     let (name, open) = name_and_flag(args, "--no-password")?;
+    connected()?;
     let password = if open { String::new() } else { password()? };
     if !open && password.chars().count() < 6 {
         return Err(tr!(
@@ -111,6 +408,7 @@ pub fn create(args: &[String]) -> Result {
 
 pub fn join(args: &[String]) -> Result {
     let (name, public) = name_and_flag(args, "--public")?;
+    connected()?;
     let password = if public { String::new() } else { password()? };
     send(&Request::JoinNetwork { name, password, public })
 }
@@ -118,8 +416,7 @@ pub fn join(args: &[String]) -> Result {
 pub fn leave(args: &[String]) -> Result {
     let (name, _) = name_and_flag(args, "")?;
     let snap = connected()?;
-    let networks: Vec<&Network> = snap.networks.iter().flatten().collect();
-    let network = pick(&name, networks, |n| (n.name.clone(), n.id.to_string()))?;
+    let network = find_network(&snap, &name)?;
     if network.last_admin {
         return Err(tr!(
             "you are its last administrator: make somebody else one first, or delete it in the window",
@@ -133,12 +430,54 @@ pub fn leave(args: &[String]) -> Result {
     send(&Request::LeaveNetwork { id: network.id })
 }
 
+pub fn set_network_enabled(args: &[String], enabled: bool) -> Result {
+    let (name, _) = name_and_flag(args, "")?;
+    let snap = connected()?;
+    let id = find_network(&snap, &name)?.id;
+    send(&Request::SetNetworkEnabled { id, enabled })
+}
+
+fn find_network<'a>(snap: &'a Snapshot, name: &str) -> Result<&'a Network> {
+    pick(name, snap.networks.iter().flatten().collect(), |n| (n.name.clone(), n.id.to_string()))
+}
+
 /// Works with the VPN off too, when it gets an address.
 pub fn block_person(args: &[String], on: bool) -> Result {
     let (who, _) = name_and_flag(args, "")?;
-    let ip = match who.parse::<Ipv4Addr>() {
-        Ok(ip) if ip.octets()[0] == 26 => ip,
-        Ok(_) => return Err(tr!(
+    let ip = resolve_peer_ip(&who)?;
+    backend::block(ip, on)
+}
+
+pub fn check_port(args: &[String]) -> Result {
+    let mut udp = false;
+    let mut positional = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--udp" => udp = true,
+            "--tcp" => udp = false,
+            other if other.starts_with('-') => {
+                return Err(format!("unknown flag: {other}; expected --tcp or --udp"));
+            }
+            other => positional.push(other),
+        }
+    }
+    if positional.len() != 2 {
+        return Err("usage: linmin-vpn port PERSON PORT [--udp]".into());
+    }
+    let ip = resolve_peer_ip(positional[0])?;
+    let port = portcheck::parse_port(positional[1])?;
+    let res = portcheck::check(ip, port, udp, portcheck::DEFAULT_TIMEOUT);
+    println!("{} — {}", res.endpoint(), res.message());
+    match res.state {
+        portcheck::PortState::Open => Ok(()),
+        _ => Err(res.message()),
+    }
+}
+
+fn resolve_peer_ip(who: &str) -> Result<Ipv4Addr> {
+    match who.parse::<Ipv4Addr>() {
+        Ok(ip) if ip.octets()[0] == 26 => Ok(ip),
+        Ok(_) => Err(tr!(
             "{who} is not a Radmin address",
             "{who} não é um endereço do Radmin",
             "{who} no es una dirección de Radmin",
@@ -151,7 +490,7 @@ pub fn block_person(args: &[String], on: bool) -> Result {
             let mut people: Vec<&Node> = snap.networks.iter().flatten().flat_map(|n| &n.nodes).filter(|n| n.ip != snap.ip).collect();
             people.sort_by_key(|n| n.id);
             people.dedup_by_key(|n| n.id);
-            let node = pick(&who, people, |n| (n.alias.clone(), n.id.to_string()))?;
+            let node = pick(who, people, |n| (n.alias.clone(), n.id.to_string()))?;
             node.ip.ok_or_else(|| tr!(
                 "{who} has no address yet",
                 "{who} ainda não tem endereço",
@@ -159,10 +498,9 @@ pub fn block_person(args: &[String], on: bool) -> Result {
                 "у {who} ещё нет адреса",
                 "{who} n'a pas encore d'adresse",
                 "{who} hat noch keine Adresse"
-            ))?
+            ))
         }
-    };
-    block(ip, on)
+    }
 }
 
 /// The only one with that name, if need be whatever the case, or with that id.
@@ -277,12 +615,12 @@ impl Drop for NoEcho {
 fn connected() -> Result<Snapshot> {
     let text = |f: Fault| backend::describe(&f);
     let off = || Err(tr!(
-        "The VPN is off",
-        "A VPN está desligada",
-        "La VPN está apagada",
-        "VPN выключена",
-        "Le VPN est désactivé",
-        "Das VPN ist ausgeschaltet"
+        "The VPN is off. Run `linmin-vpn up` first.",
+        "A VPN está desligada. Rode `linmin-vpn up` primeiro.",
+        "La VPN está apagada. Ejecuta `linmin-vpn up` primero.",
+        "VPN выключена. Сначала выполните `linmin-vpn up`.",
+        "Le VPN est désactivé. Exécutez d’abord `linmin-vpn up`.",
+        "Das VPN ist ausgeschaltet. Führe zuerst `linmin-vpn up` aus."
     ));
     if !linmin_ipc::is_running() {
         return off();
@@ -301,13 +639,59 @@ fn connected() -> Result<Snapshot> {
 }
 
 fn send(request: &Request) -> Result {
-    connected()?;
     backend::send(request).map_err(|f| backend::describe(&f))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use linmin_ipc::NetworkId;
+
+    #[test]
+    fn status_shows_reconnecting_and_sanitizes_peer_names() {
+        let snap = Snapshot {
+            phase: Phase::On,
+            reconnecting: true,
+            ip: Some([26, 0, 0, 1].into()),
+            firewall: Extra::Active("nftables".into()),
+            blocked: Extra::Active("22".into()),
+            networks: Some(vec![Network {
+                name: "Home LAN".into(),
+                nodes: vec![Node { alias: "\x1b[2JGuest".into(), online: true, ..Default::default() }],
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let text = status_text(&snap, &[]);
+        assert!(text.contains("VPN             Reconnecting\n"));
+        assert!(text.contains("VPN address     26.0.0.1\n"));
+        assert!(text.contains("Firewall        Open: nftables\n"));
+        assert!(text.contains("Blocked ports   Closed: 22\n"));
+        assert!(text.contains("  Home LAN  1/1\n    + �[2JGuest\n"));
+        assert!(!text.contains('\x1b'));
+    }
+
+    #[test]
+    fn status_keeps_native_membership_in_networks_and_preserves_legacy_peers() {
+        let mut snap = Snapshot::default();
+        let off = status_json(&snap);
+        assert_eq!(off["peers"], serde_json::json!([]));
+        assert!(off["networks"].is_null());
+
+        let offline = linmin_ipc::Node { id: 11, alias: "Offline member".into(), ..Default::default() };
+        let shared = linmin_ipc::Node { id: 12, online: true, ..Default::default() };
+        snap.networks = Some(vec![
+            linmin_ipc::Network { id: NetworkId([1; 16]), nodes: vec![offline, shared.clone()], ..Default::default() },
+            linmin_ipc::Network { id: NetworkId([2; 16]), nodes: vec![shared], ..Default::default() },
+        ]);
+        let status = status_json(&snap);
+        assert_eq!(status["peers"], serde_json::json!([]));
+        assert_eq!(status["networks"][0]["nodes"][0]["id"], 11);
+        assert_eq!(status["networks"][0]["nodes"][0]["online"], false);
+        assert_eq!(status["networks"][0]["nodes"][1]["id"], 12);
+        assert_eq!(status["networks"][1]["nodes"][0]["id"], 12);
+    }
+
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| w.to_string()).collect()

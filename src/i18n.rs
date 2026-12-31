@@ -56,6 +56,7 @@ pub fn apply_text(choice: &str) {
 }
 
 /// The same for the whole interface. Must run after the first window exists (Slint).
+#[cfg(feature = "desktop")]
 pub fn apply(choice: &str) {
     apply_text(choice);
     let _ = slint::select_bundled_translation(match now() {

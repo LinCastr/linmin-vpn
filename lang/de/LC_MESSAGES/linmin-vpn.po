@@ -312,6 +312,9 @@ msgstr "VPN zurücksetzen?"
 msgid "Reset"
 msgstr "Zurücksetzen"
 
+msgid "Restore the previous data before resetting again."
+msgstr "Stelle die vorherigen Daten wieder her, bevor du erneut zurücksetzt."
+
 msgid "The current data is kept, so you can go back."
 msgstr "Die aktuellen Daten bleiben erhalten, du kannst also zurückkehren."
 
@@ -404,3 +407,27 @@ msgstr "über Server"
 
 msgid "Tell me when a friend comes online"
 msgstr "Benachrichtigen, wenn ein Freund online kommt"
+
+msgid "Check port"
+msgstr "Port testen"
+
+msgid "Check port…"
+msgstr "Port testen…"
+
+msgid "Port"
+msgstr "Port"
+
+msgid "Protocol"
+msgstr "Protokoll"
+
+msgid "Common games"
+msgstr "Häufige Spiele"
+
+msgid "Test"
+msgstr "Testen"
+
+msgid "Testing…"
+msgstr "Teste…"
+
+msgid "Copy IP:port"
+msgstr "IP:Port kopieren"

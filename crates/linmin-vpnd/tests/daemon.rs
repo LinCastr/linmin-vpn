@@ -401,12 +401,18 @@ fn inside() {
                 .unwrap(),
         )
     };
+    sh("ip link add radminvpn0 type dummy && ip addr add 192.0.2.10/24 dev radminvpn0");
+    let foreign_link = sh("ip -j -4 addr show dev radminvpn0");
     let daemon = start();
     let app = connect();
     let owned = |app: &Connection| {
         zbus::blocking::fdo::DBusProxy::new(app).unwrap().name_has_owner(NAME.try_into().unwrap()).unwrap()
     };
     wait("the daemon", || owned(&app));
+    assert_eq!(sh("ip -j -4 addr show dev radminvpn0"), foreign_link);
+    assert!(call(&app, "OpenSession", &(MAC,)).unwrap_err().contains("in use"));
+    assert_eq!(sh("ip -j -4 addr show dev radminvpn0"), foreign_link);
+    sh("ip link del radminvpn0");
 
     // Nothing without polkit's word, and nothing without a session.
     REFUSED.lock().unwrap().push("io.github.lincastr.linmin-vpn.network".into());
@@ -476,7 +482,6 @@ fn inside() {
     assert!(call(&other, "BlockPorts", &(vec![8080u16],)).unwrap_err().contains("AccessDenied"));
     assert_eq!(rules(), untouched);
 
-    // Tuning.
     let tune = |key: &'static str, value: Value<'static>| call(&app, "SetTuning", &(HashMap::from([(key, value)]),));
     tune("mtu", 1380u32.into()).unwrap();
     assert_eq!(status(&app)["mtu"], OwnedValue::from(1380u32));
@@ -505,6 +510,59 @@ fn inside() {
     assert!(!sh("ip rule").contains("2600"));
     assert_eq!(rules(), untouched);
 
+    // A competing VPN keeps its routes even if Linmin cannot open its own.
+    for destination in ["26.0.0.0/8", "224.0.2.60/32"] {
+        sh(&format!("ip route add {destination} dev wan0"));
+        let before = sh("ip -j -4 route show table all");
+        assert!(call(&app, "OpenSession", &(MAC,)).is_err());
+        assert!(!has_link());
+        assert_eq!(sh("ip -j -4 route show table all"), before);
+        sh(&format!("ip route del {destination} dev wan0"));
+    }
+
+    // The conflict can appear between opening the link and assigning its address.
+    call(&app, "OpenSession", &(MAC,)).unwrap();
+    sh("ip route add 26.0.0.0/8 dev wan0");
+    assert!(call(&app, "AddAddress", &("26.1.2.3",)).is_err());
+    call(&app, "CloseSession", &()).unwrap();
+    assert!(sh("ip route show exact 26.0.0.0/8").contains("dev wan0"));
+    sh("ip route del 26.0.0.0/8 dev wan0");
+
+    // Keep an identical legacy rule and other rules at the same priority.
+    for foreign_rule in [
+        "to 26.0.0.0/8 lookup 2600",
+        "to 26.0.0.0/8 lookup 2600 protocol 246",
+        "to 26.1.0.0/16 lookup 52",
+    ] {
+        sh(&format!("ip rule add priority 2600 {foreign_rule}"));
+        sh("ip rule add priority 2600 to 26.255.0.0/16 lookup 52");
+        let before = sh("ip -j -4 rule show");
+        call(&app, "OpenSession", &(MAC,)).unwrap();
+        call(&app, "AddAddress", &("26.1.2.3",)).unwrap();
+        assert!(tune("route_priority", true.into()).is_err());
+        call(&app, "CloseSession", &()).unwrap();
+        assert_eq!(sh("ip -j -4 rule show"), before);
+        sh(&format!("ip rule del priority 2600 {foreign_rule}"));
+        sh("ip rule del priority 2600 to 26.255.0.0/16 lookup 52");
+    }
+    sh("ip route add 26.0.0.0/8 dev wan0 table 2600");
+    let before = sh("ip -j -4 route show table 2600");
+    call(&app, "OpenSession", &(MAC,)).unwrap();
+    call(&app, "AddAddress", &("26.1.2.3",)).unwrap();
+    assert!(tune("route_priority", true.into()).is_err());
+    call(&app, "CloseSession", &()).unwrap();
+    assert_eq!(sh("ip -j -4 route show table 2600"), before);
+    sh("ip route del 26.0.0.0/8 dev wan0 table 2600");
+
+    call(&app, "OpenSession", &(MAC,)).unwrap();
+    sh("ip link del radminvpn0 && ip link add radminvpn0 type dummy");
+    let replaced = sh("ip -j link show dev radminvpn0");
+    assert!(call(&app, "AddAddress", &("26.1.2.3",)).is_err());
+    call(&app, "CloseSession", &()).unwrap();
+    assert_eq!(sh("ip -j link show dev radminvpn0"), replaced);
+    sh("ip link del radminvpn0");
+
+    // Tuning.
     // The app crashes.
     let crashing = connect();
     call(&crashing, "OpenSession", &(MAC,)).unwrap();
@@ -517,6 +575,9 @@ fn inside() {
 
     // The daemon crashes, and the next one cleans up.
     call(&app, "OpenSession", &(MAC,)).unwrap();
+    call(&app, "AddAddress", &("26.1.2.3",)).unwrap();
+    tune("route_priority", true.into()).unwrap();
+    sh("ip route add 26.9.9.0/24 dev wan0 table 2600 && ip rule add priority 2600 to 26.1.0.0/16 lookup 52");
     call(&app, "SetFirewall", &(true,)).unwrap();
     call(&app, "BlockPorts", &(vec![8080u16],)).unwrap();
     drop(daemon);
@@ -525,6 +586,9 @@ fn inside() {
     let daemon = start();
     wait("the new daemon", || owned(&app));
     assert!(!has_link());
+    assert!(sh("ip route show table 2600").contains("26.9.9.0/24 dev wan0"));
+    let remaining_rule = sh("ip rule show priority 2600");
+    assert!(remaining_rule.contains("lookup 52") && !remaining_rule.contains("lookup 2600"));
     assert_eq!(rules(), untouched);
 
     // The system stops it in the middle of a session.

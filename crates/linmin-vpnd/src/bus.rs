@@ -34,12 +34,12 @@ struct State {
 
 struct Session {
     owner: String,
+    link_index: i32,
     firewall: Option<firewall::Opened>,
     /// Radmin's, for `searches`.
     address: Address,
     /// Copies LAN searches to the VPN while it is there.
     searches: Option<Copier>,
-    priority: bool,
     /// What is kept away from this machine.
     blocked_ports: Vec<u16>,
     blocked_peers: Vec<Ipv4Addr>,
@@ -71,7 +71,12 @@ impl Daemon {
         let mut s = self.state.lock().unwrap();
         s.last_call = Some(Instant::now());
         match &mut s.session {
-            Some(session) if session.owner == sender(header)? => f(session).map_err(failed),
+            Some(session) if session.owner == sender(header)? => {
+                if link::owned_index() != Some(session.link_index) {
+                    return Err(fdo::Error::Failed("the session's interface is gone".into()));
+                }
+                f(session).map_err(failed)
+            }
             _ => Err(fdo::Error::AccessDenied("the session is not yours".into())),
         }
     }
@@ -102,13 +107,13 @@ impl Daemon {
                 return Err(fdo::Error::LimitsExceeded(format!("{} is in use", link::DEV)));
             }
             end(&mut s, &self.tools);
-            link::open(uid, &mac).map_err(failed)?;
+            let link_index = link::open(uid, &mac).map_err(failed)?;
             s.session = Some(Session {
                 owner: sender.clone(),
+                link_index,
                 firewall: None,
                 address: Address::default(),
                 searches: None,
-                priority: false,
                 blocked_ports: Vec::new(),
                 blocked_peers: Vec::new(),
             });
@@ -116,7 +121,10 @@ impl Daemon {
         // It may have left during the password dialog, before there was a
         // session for `watch_owner` to end.
         if !proxy.name_has_owner(name).await? {
-            end(&mut self.state.lock().unwrap(), &self.tools);
+            let mut s = self.state.lock().unwrap();
+            if s.session.as_ref().is_some_and(|session| session.owner == sender) {
+                end(&mut s, &self.tools);
+            }
         }
         Ok(())
     }
@@ -129,7 +137,7 @@ impl Daemon {
                 link::add_v4(ip)?;
                 session.address.set(Some(ip));
                 // Flushing the old address took this route along.
-                if session.priority {
+                if link::prioritized() {
                     link::prioritize(true)?;
                 }
                 Ok(())
@@ -159,18 +167,22 @@ impl Daemon {
         }
         self.own(&header, |session| {
             if open {
-                // Opening starts by closing, so a failure leaves nothing open.
-                if let Some(old) = session.firewall.take() {
-                    firewall::end(&self.tools, old);
+                if let Some(old) = session.firewall.as_mut() {
+                    firewall::end(&self.tools, old)?;
+                    session.firewall = None;
                 }
                 let opened = firewall::open(&self.tools)?;
                 let text = opened.describe();
                 session.firewall = Some(opened);
                 return Ok(text);
             }
-            if let Some(opened) = session.firewall.take() {
-                firewall::end(&self.tools, opened);
+            if let Some(opened) = session.firewall.as_mut() {
+                firewall::end(&self.tools, opened)?;
+            } else {
+                // A failed open can leave rules even without an Opened value.
+                firewall::close(&self.tools)?;
             }
+            session.firewall = None;
             Ok(String::new())
         })
     }
@@ -244,15 +256,19 @@ impl Daemon {
             if let Some(on) = priority {
                 link::route()?;
                 link::prioritize(on)?;
-                session.priority = on;
             }
             Ok(())
         })
     }
 
     fn close_session(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
-        self.own(&header, |_| Ok(()))?;
-        end(&mut self.state.lock().unwrap(), &self.tools);
+        let owner = sender(&header)?;
+        let mut s = self.state.lock().unwrap();
+        s.last_call = Some(Instant::now());
+        if s.session.as_ref().is_none_or(|session| session.owner != owner) {
+            return Err(fdo::Error::AccessDenied("the session is not yours".into()));
+        }
+        end(&mut s, &self.tools);
         Ok(())
     }
 
@@ -278,11 +294,12 @@ impl Daemon {
 /// Puts everything back.
 fn end(s: &mut State, tools: &zbus::blocking::Connection) {
     if let Some(session) = s.session.take() {
-        if let Some(opened) = session.firewall {
-            firewall::end(tools, opened);
-        }
+        firewall::log_cleanup(match session.firewall {
+            Some(mut opened) => firewall::end(tools, &mut opened),
+            None => firewall::close(tools),
+        });
         firewall::unblock();
-        link::close();
+        link::close(session.link_index);
     }
 }
 
@@ -304,9 +321,11 @@ pub fn serve() -> Result<()> {
     let tools = zbus::blocking::Connection::system().context("system bus")?;
     // A crash may have left rules and an interface behind.
     if !link::busy() {
-        firewall::close(&tools);
+        firewall::log_cleanup(firewall::close(&tools));
         firewall::unblock();
-        link::close();
+        if let Some(index) = link::owned_index() {
+            link::close(index);
+        }
     }
     let state = Arc::new(Mutex::new(State { last_call: Some(Instant::now()), ..State::default() }));
 
@@ -358,10 +377,12 @@ pub fn cleanup() {
     if std::env::var("SERVICE_RESULT").is_ok_and(|result| result == "success") {
         return;
     }
-    match zbus::blocking::Connection::system() {
+    firewall::log_cleanup(match zbus::blocking::Connection::system() {
         Ok(bus) => firewall::close(&bus),
         Err(_) => firewall::close_local(),
-    }
+    });
     firewall::unblock();
-    link::close();
+    if let Some(index) = link::owned_index() {
+        link::close(index);
+    }
 }

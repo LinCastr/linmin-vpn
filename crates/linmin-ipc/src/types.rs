@@ -104,7 +104,7 @@ pub struct PublicNetwork {
 pub struct Options {
     /// Let Radmin peers through the local firewall.
     pub firewall: bool,
-    /// Ask the router (UPnP) to forward Radmin's port, for direct connections.
+    /// Try to forward the local UDP candidate socket via NAT-PMP or UPnP IGD.
     pub port_mapping: bool,
     /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,
@@ -241,6 +241,9 @@ pub struct Snapshot {
     /// Peers the kernel has seen, for when `networks` is not available yet.
     pub seen: Vec<Ipv4Addr>,
     pub firewall: Extra,
+    /// Applied LAN search forwarding. Older supervisors omit the state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_broadcast: Option<Extra>,
     /// Whether [`Options::blocked_ports`] are closed. A supervisor from before
     /// they existed says nothing, which reads as `Off`.
     #[serde(default)]

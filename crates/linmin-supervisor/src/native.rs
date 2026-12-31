@@ -1,9 +1,13 @@
 //! The native engine: openrad speaks Radmin's protocol, no Wine.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
+use std::ffi::CString;
+use std::fs::{self, File};
+use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::path::PathBuf;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -21,6 +25,9 @@ use crate::probe::{Latencies, Pinger};
 const IDLE_EXIT: Duration = Duration::from_secs(60);
 /// How long a start may take to connect and take over the interface.
 const START_PATIENCE: Duration = Duration::from_secs(60);
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long failed status calls may continue before the session is failed.
+const STATUS_GRACE: Duration = Duration::from_secs(5);
 /// Says that a reset asked for a new identity.
 const NEW_IDENTITY: &str = "new-identity";
 const LATENCY_PERIOD: Duration = Duration::from_secs(5);
@@ -70,6 +77,67 @@ impl Chats {
 
 pub struct Native {
     inner: Mutex<Inner>,
+    /// Serializes interface setup, attachment and teardown without locking snapshots.
+    interface: Mutex<()>,
+    poll: Mutex<()>,
+    configure: Mutex<()>,
+}
+
+#[derive(Default)]
+struct AppliedOptions {
+    firewall: ipc::Extra,
+    lan_broadcast: ipc::Extra,
+    blocked: ipc::Extra,
+    blocked_peers: ipc::Extra,
+}
+
+impl AppliedOptions {
+    fn pending() -> Self {
+        Self {
+            firewall: ipc::Extra::Working,
+            lan_broadcast: ipc::Extra::Working,
+            blocked: ipc::Extra::Working,
+            blocked_peers: ipc::Extra::Working,
+        }
+    }
+
+    fn apply(
+        options: &ipc::Options,
+        firewall: impl FnOnce(bool) -> Result<String, Fault>,
+        broadcast: impl FnOnce(bool) -> Result<(), Fault>,
+        ports: impl FnOnce(&[u16]) -> Result<(), Fault>,
+        peers: impl FnOnce(&[Ipv4Addr]) -> Result<(), Fault>,
+    ) -> Self {
+        let state = |enabled, result: Result<String, Fault>| match result {
+            Ok(text) if enabled => ipc::Extra::Active(text),
+            Ok(_) => ipc::Extra::Off,
+            Err(f) => ipc::Extra::Failed(f),
+        };
+        Self {
+            firewall: state(options.firewall, firewall(options.firewall)),
+            lan_broadcast: state(options.lan_broadcast, broadcast(options.lan_broadcast).map(|()| String::new())),
+            blocked: state(!options.blocked_ports.is_empty(), ports(&options.blocked_ports).map(|()| options.blocked_ports.len().to_string())),
+            blocked_peers: state(!options.blocked_peers.is_empty(), peers(&options.blocked_peers).map(|()| options.blocked_peers.len().to_string())),
+        }
+    }
+
+    fn result(&self) -> Result<(), Fault> {
+        let mut failures = [
+            ("Firewall", &self.firewall),
+            ("LAN searches", &self.lan_broadcast),
+            ("Blocked ports", &self.blocked),
+            ("Blocked peers", &self.blocked_peers),
+        ].into_iter().filter_map(|(name, state)| match state {
+            ipc::Extra::Failed(fault) => Some((fault.code, format!("{name}: {}", fault.message))),
+            _ => None,
+        });
+        if let Some((code, first)) = failures.next() {
+            let message = std::iter::once(first).chain(failures.map(|(_, message)| message)).collect::<Vec<_>>().join("\n");
+            Err(Fault::new(code, message))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 struct Inner {
@@ -77,8 +145,11 @@ struct Inner {
     /// Bumped by every start and stop, so a late start knows it was overtaken.
     generation: u64,
     started: Instant,
+    status_failed_since: Option<Instant>,
+    cleaning_up: bool,
     daemon: Option<Arc<net::Net>>,
     service: Option<JoinHandle<()>>,
+    pending_tap: Option<File>,
     rid: u64,
     address: Option<Ipv4Addr>,
     alias: String,
@@ -86,9 +157,7 @@ struct Inner {
     latencies: HashMap<Ipv4Addr, u32>,
     chats: Chats,
     options: ipc::Options,
-    firewall: ipc::Extra,
-    blocked: ipc::Extra,
-    blocked_peers: ipc::Extra,
+    applied: AppliedOptions,
     last_request: Instant,
     shutdown: bool,
     /// Was on, lost the servers, and the engine is getting them back.
@@ -139,24 +208,41 @@ fn hostname() -> String {
     }
 }
 
-/// It may not be listening yet, so this asks until it hears or ends.
-fn stop_service(service: JoinHandle<()>) {
+/// Give the worker time to listen and exit. Keep the handle if it is still running.
+fn stop_service(service: JoinHandle<()>) -> Option<JoinHandle<()>> {
+    if service.is_finished() {
+        let _ = service.join();
+        return None;
+    }
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !service.is_finished() && command(Rad::Stop).is_err() {
-        if Instant::now() > deadline {
-            return;
+    let dir = data_dir().ok();
+    let mut acknowledged = false;
+    while !service.is_finished() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Some(service);
         }
-        std::thread::sleep(Duration::from_millis(100));
+        if !acknowledged && let Some(dir) = &dir {
+            acknowledged = daemon::request_with_timeout(dir, &Rad::Stop, CONTROL_TIMEOUT.min(remaining))
+                .is_ok_and(|reply| reply.ok);
+        }
+        std::thread::sleep(Duration::from_millis(100).min(remaining));
     }
     let _ = service.join();
+    None
 }
 
-fn give_interface(net: &net::Net) -> Result<()> {
-    let reply = daemon::attach_interface(&data_dir()?, net.open_tap()?)?;
+fn give_interface(tap: File) -> Result<()> {
+    let reply = daemon::attach_interface(&data_dir()?, tap)?;
     if !reply.ok {
         bail!("the service refused the interface: {}", reply.message);
     }
     Ok(())
+}
+
+fn service_status() -> Option<serde_json::Value> {
+    let reply = daemon::request_with_timeout(&data_dir().ok()?, &Rad::Status, CONTROL_TIMEOUT).ok()?;
+    reply.ok.then_some(reply.data)
 }
 
 fn command(request: Rad) -> Result<serde_json::Value, Fault> {
@@ -170,6 +256,48 @@ fn command(request: Rad) -> Result<serde_json::Value, Fault> {
 /// Where a reset puts what it replaces.
 fn aside() -> PathBuf {
     data_path().with_extension("before-reset")
+}
+
+fn profile_staging(path: &Path) -> PathBuf {
+    path.with_extension(format!("reset-{}-{}", std::process::id(), sequence()))
+}
+
+fn move_profile(from: &Path, to: &Path) -> io::Result<()> {
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // Both paths are NUL-terminated. A competing destination is left in place.
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    #[cfg(target_os = "macos")]
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+fn restore_profile(
+    active: &Path,
+    saved: &Path,
+    displaced: &Path,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<bool> {
+    let moved = match rename(active, displaced) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = rename(saved, active) {
+        if moved {
+            // If putting it back also fails, it remains recoverable at displaced.
+            if let Err(rollback) = rename(displaced, active) {
+                return Err(io::Error::other(format!(
+                    "{e}. Current data remains at {} ({rollback})", displaced.display()
+                )));
+            }
+        }
+        return Err(e);
+    }
+    Ok(moved)
 }
 
 /// The logs of this engine, each with its end if it is long.
@@ -201,8 +329,11 @@ impl Native {
                 phase: Phase::Off,
                 generation: 0,
                 started: Instant::now(),
+                status_failed_since: None,
+                cleaning_up: false,
                 daemon: None,
                 service: None,
+                pending_tap: None,
                 rid: 0,
                 address: None,
                 alias: String::new(),
@@ -210,13 +341,14 @@ impl Native {
                 latencies: HashMap::new(),
                 chats: Chats::default(),
                 options: ipc::Options::default(),
-                firewall: ipc::Extra::Off,
-                blocked: ipc::Extra::Off,
-                blocked_peers: ipc::Extra::Off,
+                applied: AppliedOptions::default(),
                 last_request: Instant::now(),
                 shutdown: false,
                 reconnecting: false,
             }),
+            interface: Mutex::new(()),
+            poll: Mutex::new(()),
+            configure: Mutex::new(()),
         }
     }
 
@@ -227,30 +359,61 @@ impl Native {
     }
 
     pub fn close(&self) {
-        let (daemon, service) = {
+        self.stop_session(None, Phase::Off);
+    }
+
+    fn fail(&self, generation: u64, fault: Fault) {
+        self.stop_session(Some(generation), Phase::Failed(fault));
+    }
+
+    fn stop_session(&self, expected: Option<u64>, phase: Phase) {
+        let (generation, daemon, service, tap) = {
             let mut s = self.inner.lock().unwrap();
+            if s.cleaning_up || expected.is_some_and(|generation| generation != s.generation) {
+                return;
+            }
             s.generation += 1;
-            s.phase = Phase::Stopping;
+            s.cleaning_up = true;
+            s.phase = if phase == Phase::Off { Phase::Stopping } else { phase.clone() };
+            s.address = None;
             s.live = None;
+            s.latencies.clear();
             s.reconnecting = false;
-            (s.daemon.take(), s.service.take())
+            s.status_failed_since = None;
+            s.applied = AppliedOptions::default();
+            (s.generation, s.daemon.take(), s.service.take(), s.pending_tap.take())
         };
-        if let Some(service) = service {
-            stop_service(service);
-        }
+        let _interface = self.interface.lock().unwrap();
+        drop(tap);
+        let service = service.and_then(stop_service);
         if let Some(daemon) = daemon {
             daemon.close();
         }
-        self.inner.lock().unwrap().phase = Phase::Off;
+        let mut s = self.inner.lock().unwrap();
+        if s.generation == generation {
+            s.service = service;
+            s.cleaning_up = false;
+            if s.phase == Phase::Stopping {
+                s.phase = phase;
+            }
+        }
     }
 
-    fn start(self: &Arc<Self>, options: ipc::Options) {
+    fn start(self: &Arc<Self>, options: ipc::Options) -> Result<(), Fault> {
         let generation = {
             let mut s = self.inner.lock().unwrap();
-            s.options = options;
-            if !matches!(s.phase, Phase::Off | Phase::Failed(_)) {
-                return;
+            if s.cleaning_up {
+                return Err(Fault::new(FaultCode::BadRequest, "the previous VPN session is still stopping"));
             }
+            if !matches!(s.phase, Phase::Off | Phase::Failed(_)) {
+                return Ok(());
+            }
+            if s.service.as_ref().is_some_and(|service| !service.is_finished()) {
+                return Err(Fault::new(FaultCode::ServiceExited, "the previous protocol service is still stopping"));
+            }
+            s.service = None;
+            openrad::portmap::set_enabled(options.port_mapping);
+            s.options = options;
             s.generation += 1;
             s.phase = Phase::Starting(Step::Connecting);
             s.started = Instant::now();
@@ -258,13 +421,11 @@ impl Native {
         };
         let me = Arc::clone(self);
         std::thread::spawn(move || {
-            if let Err(e) = me.bring_up(generation)
-                && me.inner.lock().unwrap().generation == generation {
-                    me.close();
-                    me.inner.lock().unwrap().phase =
-                        Phase::Failed(Fault::new(FaultCode::NetworkFailed, format!("{e:#}")));
-                }
+            if let Err(e) = me.bring_up(generation) {
+                me.fail(generation, Fault::new(FaultCode::NetworkFailed, format!("{e:#}")));
+            }
         });
+        Ok(())
     }
 
     fn step(&self, generation: u64, step: Step) -> Result<()> {
@@ -284,6 +445,7 @@ impl Native {
         {
             let mut s = self.inner.lock().unwrap();
             if s.generation != generation {
+                drop(s);
                 daemon.close();
                 bail!("stopped");
             }
@@ -296,6 +458,8 @@ impl Native {
     }
 
     fn bring_up(&self, generation: u64) -> Result<()> {
+        let _interface = self.interface.lock().unwrap();
+        self.step(generation, Step::Connecting)?;
         let dir = data_dir()?;
         register(&dir)?;
         let identity = dir.load_identity()?;
@@ -303,81 +467,61 @@ impl Native {
 
         {
             let mut s = self.inner.lock().unwrap();
+            if s.generation != generation {
+                bail!("stopped");
+            }
             (s.rid, s.address, s.alias) = (identity.rid, Some(vip), identity.node_name.clone());
         }
         let tap = if no_tap() { None } else { Some(self.make_interface(generation, vip)?) };
 
         self.step(generation, Step::StartingService)?;
-        let service = std::thread::spawn(move || {
-            if let Err(e) = data_dir().and_then(|dir| daemon::run_with(dir, no_tap(), !no_tap())) {
+        let mut s = self.inner.lock().unwrap();
+        if s.generation != generation {
+            bail!("stopped");
+        }
+        s.pending_tap = tap;
+        s.started = Instant::now();
+        s.phase = Phase::Starting(Step::Connecting);
+        s.service = Some(std::thread::spawn(move || {
+            if let Err(e) = daemon::run_with(dir, no_tap(), !no_tap()) {
                 eprintln!("linmin-supervisor: openrad: {e:#}");
             }
-        });
-        {
-            let mut s = self.inner.lock().unwrap();
-            // Turned off in the meantime: nobody else would stop this one.
-            if s.generation != generation {
-                drop(s);
-                stop_service(service);
-                bail!("stopped");
-            }
-            s.service = Some(service);
-        }
-        // It takes the interface only once it is connected.
-        let deadline = Instant::now() + START_PATIENCE;
-        loop {
-            self.step(generation, Step::Connecting)?;
-            if self.inner.lock().unwrap().service.as_ref().is_none_or(JoinHandle::is_finished) {
-                bail!("the protocol service did not start");
-            }
-            let status = daemon::request(&dir, &Rad::Status).ok();
-            if status.as_ref().is_some_and(|s| s.data["phase"] == "connected") {
-                break;
-            }
-            if Instant::now() > deadline {
-                let why = status.and_then(|s| s.data["error"].as_str().map(String::from));
-                bail!("{}", why.unwrap_or_else(|| "timed out connecting to the Radmin servers".into()));
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        if let Some(tap) = tap {
-            let reply = daemon::attach_interface(&dir, tap)?;
-            if !reply.ok {
-                bail!("the service refused the interface: {}", reply.message);
-            }
-        }
-        self.apply_options();
-        // Only now that this version works. Test instances leave it alone.
-        if !no_tap() {
-            std::thread::spawn(crate::remove_old_runtime);
-        }
+        }));
         Ok(())
     }
 
-    fn apply_options(&self) {
-        let (daemon, options) = {
-            let s = self.inner.lock().unwrap();
-            (s.daemon.clone(), s.options.clone())
+    fn apply_options(&self, expected: Option<u64>, desired: Option<ipc::Options>) -> Result<(), Fault> {
+        let _configure = self.configure.lock().unwrap();
+        let (generation, daemon, options) = {
+            let mut s = self.inner.lock().unwrap();
+            if expected.is_some_and(|generation| generation != s.generation) {
+                return Err(Fault::new(FaultCode::NotConnected, "the VPN session changed"));
+            }
+            if let Some(options) = desired {
+                openrad::portmap::set_enabled(options.port_mapping);
+                s.options = options;
+            }
+            let Some(daemon) = s.daemon.clone() else { return Ok(()) };
+            s.applied = AppliedOptions::pending();
+            (s.generation, daemon, s.options.clone())
         };
-        let Some(daemon) = daemon else { return };
-        let extra = |result: Result<String, Fault>| result.map_or_else(ipc::Extra::Failed, ipc::Extra::Active);
-        let firewall = if options.firewall { extra(daemon.set_firewall(true)) } else {
-            let _ = daemon.set_firewall(false);
-            ipc::Extra::Off
-        };
-        let list = |n: usize, result: Result<(), Fault>| match result {
-            Err(f) => ipc::Extra::Failed(f),
-            Ok(()) if n == 0 => ipc::Extra::Off,
-            Ok(()) => ipc::Extra::Active(n.to_string()),
-        };
-        let blocked = list(options.blocked_ports.len(), daemon.block_ports(&options.blocked_ports));
-        let blocked_peers = list(options.blocked_peers.len(), daemon.block_peers(&options.blocked_peers));
-        let _ = daemon.tune(Tuning::LanBroadcast(options.lan_broadcast));
+        let applied = AppliedOptions::apply(
+            &options,
+            |on| daemon.set_firewall(on),
+            |on| daemon.tune(Tuning::LanBroadcast(on)),
+            |ports| daemon.block_ports(ports),
+            |peers| daemon.block_peers(peers),
+        );
         let mut s = self.inner.lock().unwrap();
-        (s.firewall, s.blocked, s.blocked_peers) = (firewall, blocked, blocked_peers);
+        if s.generation != generation {
+            return Err(Fault::new(FaultCode::NotConnected, "the VPN session changed"));
+        }
+        let result = applied.result();
+        s.applied = applied;
+        result
     }
 
-    fn send_chat(&self, with: ChatWith, text: String) -> Result<(), Fault> {
+    fn send_chat(self: &Arc<Self>, with: ChatWith, text: String) -> Result<(), Fault> {
         let mut chat = chat_of(&self.inner.lock().unwrap(), with);
         if let (None, ChatWith::Node(node)) = (chat, with) {
             let request = sequence();
@@ -422,62 +566,129 @@ impl Native {
         if let Some(mtu) = found.better_mtu() {
             daemon.tune(Tuning::Mtu(mtu))?;
         }
-        self.apply_options();
+        self.apply_options(None, None)?;
         Ok(self.check())
     }
 
-    fn off(&self) -> Result<(), Fault> {
-        match self.inner.lock().unwrap().phase {
-            Phase::Off | Phase::Failed(_) => Ok(()),
-            _ => Err(Fault::new(FaultCode::BadRequest, "the VPN is on")),
+    fn off(s: &Inner) -> Result<(), Fault> {
+        if matches!(s.phase, Phase::Off | Phase::Failed(_))
+            && !s.cleaning_up
+            && s.service.as_ref().is_none_or(JoinHandle::is_finished)
+        {
+            Ok(())
+        } else {
+            Err(Fault::new(FaultCode::BadRequest, "the VPN is on or still stopping"))
         }
     }
 
     fn reset(&self, keep_identity: bool) -> Result<(), Fault> {
-        self.off()?;
+        let mut s = self.inner.lock().unwrap();
+        Self::off(&s)?;
         if keep_identity {
             return Ok(());
         }
-        let io = |e: std::io::Error| Fault::new(FaultCode::Internal, format!("reset: {e}"));
-        if data_path().exists() {
-            let _ = std::fs::remove_dir_all(aside());
-            std::fs::rename(data_path(), aside()).map_err(io)?;
+        let io = |e: io::Error| Fault::new(FaultCode::Internal, format!("reset: {e}"));
+        let (active, saved) = (data_path(), aside());
+        match fs::symlink_metadata(&saved) {
+            Ok(_) => return Err(Fault::new(FaultCode::BadRequest, "restore the previous data before resetting again")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(e)),
         }
-        self.inner.lock().unwrap().chats = Chats::default();
-        // A new identity, not the one an old installation still has.
-        data_dir().map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))?;
-        std::fs::write(data_path().join(NEW_IDENTITY), "").map_err(io)
+        let staged = profile_staging(&active);
+        if let Some(parent) = staged.parent().filter(|path| !path.as_os_str().is_empty()) {
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(io)?;
+        }
+        fs::DirBuilder::new().mode(0o700).create(&staged).map_err(io)?;
+        let reset = (|| {
+            // Prepare the new identity marker before touching the current profile.
+            fs::write(staged.join(NEW_IDENTITY), "")?;
+            match move_profile(&active, &saved) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+            move_profile(&staged, &active)
+        })();
+        if let Err(e) = reset {
+            let _ = fs::remove_dir_all(&staged);
+            return Err(io(e));
+        }
+        s.chats = Chats::default();
+        Ok(())
     }
 
     fn undo_reset(&self) -> Result<(), Fault> {
-        self.off()?;
-        let io = |e: std::io::Error| Fault::new(FaultCode::Internal, format!("undo reset: {e}"));
-        if !aside().exists() {
-            return Err(Fault::new(FaultCode::BadRequest, "there is nothing to bring back"));
+        let mut s = self.inner.lock().unwrap();
+        Self::off(&s)?;
+        let io = |e: io::Error| Fault::new(FaultCode::Internal, format!("undo reset: {e}"));
+        let (active, saved) = (data_path(), aside());
+        match fs::symlink_metadata(&saved) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound =>
+                return Err(Fault::new(FaultCode::BadRequest, "there is nothing to bring back")),
+            Err(e) => return Err(io(e)),
         }
-        if data_path().exists() {
-            std::fs::remove_dir_all(data_path()).map_err(io)?;
+        let displaced = profile_staging(&active);
+        let moved = restore_profile(&active, &saved, &displaced, move_profile).map_err(io)?;
+        s.chats = Chats::default();
+        drop(s);
+        if moved && let Err(e) = fs::remove_dir_all(&displaced) {
+            eprintln!("linmin-supervisor: restored the profile. Could not remove {}: {e}", displaced.display());
         }
-        self.inner.lock().unwrap().chats = Chats::default();
-        std::fs::rename(aside(), data_path()).map_err(io)
+        Ok(())
     }
 
     /// Follows the service.
-    pub fn tick(&self) {
+    pub fn tick(self: &Arc<Self>) {
+        self.poll_status(service_status, Instant::now);
+    }
+
+    fn poll_status(
+        self: &Arc<Self>,
+        status: impl FnOnce() -> Option<serde_json::Value>,
+        clock: impl FnOnce() -> Instant,
+    ) {
+        // Chat requests also poll. Keep replies ordered within a session.
+        let Ok(_poll) = self.poll.try_lock() else { return };
         let generation = {
             let s = self.inner.lock().unwrap();
-            if s.service.is_none() {
+            if !matches!(s.phase, Phase::Starting(_) | Phase::On) {
                 return;
             }
-            s.generation
+            let Some(service) = &s.service else { return };
+            let generation = s.generation;
+            if service.is_finished() {
+                drop(s);
+                self.fail(generation, Fault::new(FaultCode::ServiceExited, "the protocol service stopped"));
+                return;
+            }
+            generation
         };
-        let Ok(mut data) = command(Rad::Status) else { return };
-        let connected = data["phase"] == "connected";
-        let live = serde_json::from_value::<Option<RadSnapshot>>(data["snapshot"].take()).ok().flatten();
+        let data = status();
+        let now = clock();
         let mut s = self.inner.lock().unwrap();
         if s.generation != generation {
             return;
         }
+        if s.service.as_ref().is_some_and(JoinHandle::is_finished) {
+            drop(s);
+            self.fail(generation, Fault::new(FaultCode::ServiceExited, "the protocol service stopped"));
+            return;
+        }
+        let startup_expired = matches!(s.phase, Phase::Starting(_))
+            && now.duration_since(s.started) >= START_PATIENCE;
+        let Some(mut data) = data else {
+            let since = *s.status_failed_since.get_or_insert(now);
+            s.reconnecting = s.phase == Phase::On;
+            if startup_expired || now.duration_since(since) >= STATUS_GRACE {
+                drop(s);
+                self.fail(generation, Fault::new(FaultCode::Timeout, "the protocol service stopped answering status requests"));
+            }
+            return;
+        };
+        s.status_failed_since = None;
+        let connected = data["phase"] == "connected";
+        let live = serde_json::from_value::<Option<RadSnapshot>>(data["snapshot"].take()).ok().flatten();
         if let Some(name) = data["node_name"].as_str() {
             s.alias = name.into();
         }
@@ -490,11 +701,17 @@ impl Native {
         for event in openrad::chat::take() {
             s.chats.receive(event, own, &alias, live.as_ref());
         }
-        let ready = no_tap() || live.as_ref().is_some_and(|l| l.interface_ready);
+        let ready = s.pending_tap.is_none() && (no_tap() || live.as_ref().is_some_and(|l| l.interface_ready));
         // The service reports an interface error until it takes over ours, so
         // only one that outlasts the start is a failure.
         let error = live.as_ref().and_then(|l| l.interface_error.clone());
-        if connected && ready {
+        if startup_expired {
+            let why = error.or_else(|| data["error"].as_str().map(Into::into));
+            let why = why.unwrap_or_else(|| "timed out connecting to the Radmin servers".into());
+            drop(s);
+            self.fail(generation, Fault::new(FaultCode::Timeout, why));
+            return;
+        } else if connected && ready {
             // What was said during the gap is asked for again.
             if std::mem::take(&mut s.reconnecting) {
                 s.chats.loaded.clear();
@@ -502,56 +719,81 @@ impl Native {
             s.phase = Phase::On;
         } else if s.phase == Phase::On {
             s.reconnecting = true;
-        } else if s.started.elapsed() > START_PATIENCE {
-            let why = error.or_else(|| data["error"].as_str().map(Into::into));
-            let why = why.unwrap_or_else(|| "timed out connecting to the Radmin servers".into());
-            drop(s);
-            self.close();
-            self.inner.lock().unwrap().phase = Phase::Failed(Fault::new(FaultCode::Timeout, why));
-            return;
         }
-        // A session that came back after a drop starts without the interface.
-        let lost = s.daemon.clone().filter(|_| connected && !ready && s.phase == Phase::On);
+        let initial_attach = s.pending_tap.is_some();
+        let attach = connected && !ready && (initial_attach || (s.phase == Phase::On && s.daemon.is_some()));
         s.live = live;
         drop(s);
-        if let Some(net) = lost
-            && let Err(e) = give_interface(&net)
-        {
-            eprintln!("linmin-supervisor: {e:#}");
+        if attach && let Err(e) = self.attach_session(generation) {
+            if initial_attach {
+                self.fail(generation, Fault::new(FaultCode::NetworkFailed, format!("{e:#}")));
+            } else {
+                eprintln!("linmin-supervisor: {e:#}");
+            }
         }
+    }
+
+    fn attach_session(self: &Arc<Self>, generation: u64) -> Result<()> {
+        let _interface = self.interface.lock().unwrap();
+        let (tap, daemon) = {
+            let mut s = self.inner.lock().unwrap();
+            if s.generation != generation {
+                return Ok(());
+            }
+            (s.pending_tap.take(), s.daemon.clone())
+        };
+        if let Some(tap) = tap {
+            give_interface(tap)?;
+            let me = Arc::clone(self);
+            std::thread::spawn(move || {
+                let _ = me.apply_options(Some(generation), None);
+                // Only now that this version works.
+                crate::remove_old_runtime();
+            });
+        } else if let Some(daemon) = daemon {
+            // A session that came back after a drop starts without the interface.
+            give_interface(daemon.open_tap()?)?;
+        }
+        Ok(())
     }
 
     pub fn follow_latencies(&self) {
         let mut latencies = Latencies::default();
         loop {
             std::thread::sleep(LATENCY_PERIOD);
-            let peers: Vec<Ipv4Addr> = {
+            let (generation, peers) = {
                 let s = self.inner.lock().unwrap();
-                s.live
+                let peers: Vec<Ipv4Addr> = s.live
                     .iter()
                     .flat_map(|l| l.peers.values())
                     .filter(|p| p.status == PeerState::Connected)
                     .map(|p| p.peer.vip)
-                    .collect()
+                    .collect();
+                (s.generation, peers)
             };
             let _ = latencies.measure(&peers, Duration::from_secs(1));
-            self.inner.lock().unwrap().latencies = latencies.current();
+            let mut s = self.inner.lock().unwrap();
+            if s.generation == generation {
+                s.latencies = latencies.current();
+            }
         }
     }
 
     fn snapshot(&self) -> Snapshot {
         let s = self.inner.lock().unwrap();
         let on = s.phase == Phase::On;
+        let status_available = on && s.status_failed_since.is_none();
         Snapshot {
             phase: s.phase.clone(),
-            firewall: s.firewall.clone(),
-            blocked: s.blocked.clone(),
-            blocked_peers: s.blocked_peers.clone(),
+            firewall: s.applied.firewall.clone(),
+            lan_broadcast: Some(s.applied.lan_broadcast.clone()),
+            blocked: s.applied.blocked.clone(),
+            blocked_peers: s.applied.blocked_peers.clone(),
             can_undo_reset: aside().exists(),
             reconnecting: on && s.reconnecting,
-            ip: s.address.filter(|_| on),
+            ip: s.address.filter(|_| status_available),
             alias: s.alias.clone(),
-            networks: s.live.as_ref().filter(|_| on).map(|l| networks(l, s.rid, &s.latencies, &s.chats)),
+            networks: s.live.as_ref().filter(|_| status_available).map(|l| networks(l, s.rid, &s.latencies, &s.chats)),
             seen: vec![],
             log: data_path().join("service.log").to_string_lossy().into_owned(),
         }
@@ -564,11 +806,8 @@ impl Native {
                 return Ok(Response::Hello { version: env!("CARGO_PKG_VERSION").into() });
             }
             Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
-            Request::Start(options) => self.start(options),
-            Request::Configure(options) => {
-                self.inner.lock().unwrap().options = options;
-                self.apply_options();
-            }
+            Request::Start(options) => self.start(options)?,
+            Request::Configure(options) => self.apply_options(None, Some(options))?,
             Request::Stop => self.close(),
             Request::ClearFailure => {
                 let mut s = self.inner.lock().unwrap();
@@ -747,4 +986,269 @@ fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>, ch
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod fork_regressions {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+    use std::sync::mpsc;
+
+    // Each child gets its own profile and control socket for the fake worker.
+    fn isolated(case: &str, check: fn()) {
+        if let Some(parent) = std::env::var_os("LINMIN_QA_PARENT") {
+            let path = PathBuf::from(parent);
+            assert_eq!(data_path(), path.join("native"));
+            assert!(path.join("fixture").is_file());
+            check();
+            std::fs::write(path.join("passed"), case).unwrap();
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "linmin-qa-{}-{}", std::process::id(), sequence()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        std::fs::write(root.join("fixture"), b"").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("native::fork_regressions::{case}"), "--nocapture"])
+            .env("LINMIN_QA_PARENT", &root)
+            .env("LINMIN_NATIVE_DIR", root.join("native"))
+            .env("LINMIN_NATIVE_NO_TAP", "1")
+            .env("HOME", &root)
+            .status().unwrap();
+        let passed = std::fs::read_to_string(root.join("passed")).ok();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(status.success(), "isolated {case} failed");
+        assert_eq!(passed.as_deref(), Some(case), "child test did not run");
+    }
+
+    fn install_worker(n: &Native, phase: Phase, now: Instant, on_stop: impl FnOnce() + Send + 'static) -> u64 {
+        let path = data_dir().unwrap().socket();
+        let listener = UnixListener::bind(&path).unwrap();
+        let worker = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let request: Rad = serde_json::from_reader(&stream).unwrap();
+            assert!(matches!(request, Rad::Stop));
+            on_stop();
+            serde_json::to_writer(&stream, &daemon::Reply {
+                ok: true, message: "stopped".into(), data: serde_json::Value::Null,
+            }).unwrap();
+            std::fs::remove_file(path).unwrap();
+        });
+        let mut s = n.inner.lock().unwrap();
+        assert!(s.service.is_none());
+        s.generation += 1;
+        s.phase = phase;
+        s.started = now;
+        s.address = Some([26, 1, 2, 3].into());
+        s.service = Some(worker);
+        s.generation
+    }
+
+    #[test]
+    fn stopped_engine_is_not_online() {
+        isolated("stopped_engine_is_not_online", || {
+            let n = Arc::new(Native::new());
+            let worker = std::thread::spawn(|| {});
+            while !worker.is_finished() {
+                std::thread::yield_now();
+            }
+            {
+                let mut s = n.inner.lock().unwrap();
+                s.phase = Phase::On;
+                s.address = Some([26, 1, 2, 3].into());
+                s.live = Some(RadSnapshot::default());
+                s.service = Some(worker);
+            }
+            assert!(command(Rad::Status).is_err());
+            n.tick();
+            let snap = n.snapshot();
+            assert!(matches!(snap.phase, Phase::Failed(f) if f.code == FaultCode::ServiceExited));
+            assert_eq!(snap.ip, None);
+            assert_eq!(snap.networks, None);
+            assert!(!snap.reconnecting);
+            let generation = n.inner.lock().unwrap().generation;
+            n.tick();
+            let s = n.inner.lock().unwrap();
+            assert!(s.service.is_none());
+            assert_eq!(s.generation, generation);
+        });
+    }
+
+    #[test]
+    fn repeated_reset_preserves_first_backup() {
+        isolated("repeated_reset_preserves_first_backup", || {
+            let n = Native::new();
+            data_dir().unwrap();
+            let marker = data_path().join("original");
+            fs::write(&marker, b"test-only").unwrap();
+            n.reset(false).unwrap();
+            assert!(aside().join("original").is_file());
+            assert_eq!(n.reset(false).unwrap_err().code, FaultCode::BadRequest);
+            assert!(n.snapshot().can_undo_reset);
+            n.undo_reset().unwrap();
+            assert_eq!(fs::read(&marker).unwrap(), b"test-only");
+            assert!(!n.snapshot().can_undo_reset);
+        });
+    }
+
+    #[test]
+    fn failed_restore_preserves_both_profiles() {
+        isolated("failed_restore_preserves_both_profiles", || {
+            let n = Native::new();
+            data_dir().unwrap();
+            let active = data_path();
+            let saved = aside();
+            fs::write(active.join("original"), b"original").unwrap();
+            n.reset(false).unwrap();
+            let moved = profile_staging(&active);
+            let result = restore_profile(&active, &saved, &moved, |from, to| {
+                if from == saved {
+                    return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+                }
+                move_profile(from, to)
+            });
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert!(active.join(NEW_IDENTITY).is_file());
+            assert_eq!(fs::read(saved.join("original")).unwrap(), b"original");
+        });
+    }
+
+    #[test]
+    fn option_failures_preserve_other_applied_results_and_can_be_retried() {
+        let wanted = ipc::Options {
+            firewall: false,
+            lan_broadcast: true,
+            blocked_ports: vec![8080],
+            ..Default::default()
+        };
+        let rejected = AppliedOptions::apply(
+            &wanted,
+            |on| {
+                assert!(!on);
+                Err(Fault::new(FaultCode::FirewallFailed, "disable rejected"))
+            },
+            |on| {
+                assert!(on);
+                Err(Fault::new(FaultCode::NetworkFailed, "broadcast rejected"))
+            },
+            |ports| { assert_eq!(ports, &[8080]); Ok(()) },
+            |_| Ok(()),
+        );
+        assert!(matches!(rejected.firewall, ipc::Extra::Failed(_)));
+        assert!(matches!(rejected.lan_broadcast, ipc::Extra::Failed(_)));
+        assert_eq!(rejected.blocked, ipc::Extra::Active("1".into()));
+        let fault = rejected.result().unwrap_err();
+        assert!(fault.message.contains("disable rejected") && fault.message.contains("broadcast rejected"));
+        let retried = AppliedOptions::apply(&wanted, |_| Ok(String::new()), |_| Ok(()), |_| Ok(()), |_| Ok(()));
+        retried.result().unwrap();
+        assert_eq!(retried.firewall, ipc::Extra::Off);
+        assert!(matches!(retried.lan_broadcast, ipc::Extra::Active(_)));
+    }
+
+    #[test]
+    fn configuring_offline_records_preferences_for_the_next_start() {
+        let n = Arc::new(Native::new());
+        let wanted = ipc::Options { lan_broadcast: true, ..Default::default() };
+        assert_eq!(n.handle(Request::Configure(wanted.clone())).unwrap(), Response::Done);
+        assert_eq!(n.inner.lock().unwrap().options, wanted);
+        assert_eq!(n.snapshot().lan_broadcast, Some(ipc::Extra::Off));
+    }
+
+    #[test]
+    fn status_recovers_and_resets_the_grace_period() {
+        isolated("status_recovers_and_resets_the_grace_period", || {
+            let n = Arc::new(Native::new());
+            let start = Instant::now();
+            install_worker(&n, Phase::On, start, || {});
+            n.poll_status(|| None, || start);
+            let degraded = n.snapshot();
+            assert_eq!(degraded.phase, Phase::On);
+            assert!(degraded.reconnecting);
+            assert_eq!(degraded.ip, None);
+
+            let status = || Some(serde_json::json!({"phase": "connected", "snapshot": RadSnapshot::default()}));
+            n.poll_status(status, || start + Duration::from_secs(1));
+            let recovered = n.snapshot();
+            assert_eq!(recovered.phase, Phase::On);
+            assert!(!recovered.reconnecting);
+            assert!(recovered.ip.is_some());
+            assert!(recovered.networks.is_some());
+
+            let next_failure = start + STATUS_GRACE;
+            n.poll_status(|| None, || next_failure);
+            assert!(n.snapshot().reconnecting);
+            n.poll_status(|| None, || next_failure + STATUS_GRACE);
+            assert!(matches!(n.snapshot().phase, Phase::Failed(f) if f.code == FaultCode::Timeout));
+            assert!(n.inner.lock().unwrap().service.is_none());
+        });
+    }
+
+    #[test]
+    fn status_failures_are_bounded_during_startup() {
+        isolated("status_failures_are_bounded_during_startup", || {
+            let n = Arc::new(Native::new());
+            let start = Instant::now();
+            let phase = Phase::Starting(Step::Connecting);
+            for (first_failure, delay) in [
+                (Duration::ZERO, STATUS_GRACE),
+                (START_PATIENCE - Duration::from_secs(2), Duration::from_secs(2)),
+            ] {
+                install_worker(&n, phase.clone(), start, || {});
+                n.poll_status(|| None, || start + first_failure);
+                assert_eq!(n.snapshot().phase, phase);
+                n.poll_status(|| None, || start + first_failure + delay);
+                assert!(matches!(n.snapshot().phase, Phase::Failed(f) if f.code == FaultCode::Timeout));
+                assert!(n.inner.lock().unwrap().service.is_none());
+            }
+        });
+    }
+
+    #[test]
+    fn late_reply_and_cleanup_cannot_touch_the_next_session() {
+        isolated("late_reply_and_cleanup_cannot_touch_the_next_session", || {
+            let n = Arc::new(Native::new());
+            let start = Instant::now();
+            std::thread::scope(|scope| {
+                let (stopping, wait_for_stop) = mpsc::channel();
+                let (finish_stop, wait_to_finish) = mpsc::channel();
+                let old = install_worker(&n, Phase::On, start, move || {
+                    stopping.send(()).unwrap();
+                    wait_to_finish.recv().unwrap();
+                });
+                let (reading, wait_for_read) = mpsc::channel();
+                let (reply, wait_for_reply) = mpsc::channel();
+                let native = &n;
+                let poll = scope.spawn(move || {
+                    native.poll_status(|| {
+                        reading.send(()).unwrap();
+                        wait_for_reply.recv().unwrap();
+                        Some(serde_json::json!({"phase": "connected", "node_name": "old session"}))
+                    }, || start);
+                });
+                wait_for_read.recv_timeout(CONTROL_TIMEOUT).unwrap();
+                let stop = scope.spawn(|| n.close());
+                wait_for_stop.recv_timeout(CONTROL_TIMEOUT).unwrap();
+                let restart = n.start(ipc::Options::default());
+                finish_stop.send(()).unwrap();
+                assert_eq!(restart.unwrap_err().code, FaultCode::BadRequest);
+                stop.join().unwrap();
+
+                let starting = Phase::Starting(Step::Connecting);
+                let next = install_worker(&n, starting.clone(), start, || {});
+                n.fail(old, Fault::new(FaultCode::ServiceExited, "old failure"));
+                reply.send(()).unwrap();
+                poll.join().unwrap();
+                let snap = n.snapshot();
+                assert_eq!(snap.phase, starting);
+                assert_ne!(snap.alias, "old session");
+                {
+                    let s = n.inner.lock().unwrap();
+                    assert_eq!(s.generation, next);
+                    assert!(!s.service.as_ref().unwrap().is_finished());
+                }
+                n.close();
+            });
+        });
+    }
 }

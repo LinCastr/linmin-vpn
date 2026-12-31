@@ -312,6 +312,9 @@ msgstr "¿Restablecer la VPN?"
 msgid "Reset"
 msgstr "Restablecer"
 
+msgid "Restore the previous data before resetting again."
+msgstr "Restaura los datos anteriores antes de volver a restablecer la VPN."
+
 msgid "The current data is kept, so you can go back."
 msgstr "Los datos actuales se guardan, así puedes volver."
 
@@ -404,3 +407,27 @@ msgstr "vía servidor"
 
 msgid "Tell me when a friend comes online"
 msgstr "Avisar cuando un amigo se conecte"
+
+msgid "Check port"
+msgstr "Probar puerto"
+
+msgid "Check port…"
+msgstr "Probar puerto…"
+
+msgid "Port"
+msgstr "Puerto"
+
+msgid "Protocol"
+msgstr "Protocolo"
+
+msgid "Common games"
+msgstr "Juegos comunes"
+
+msgid "Test"
+msgstr "Probar"
+
+msgid "Testing…"
+msgstr "Probando…"
+
+msgid "Copy IP:port"
+msgstr "Copiar IP:puerto"

@@ -36,6 +36,10 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: cargo test --locked --workspace
+      - name: Headless CLI tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --locked --package linmin-vpn --no-default-features
       - name: Data files
         run: |
           shellcheck install.sh packaging/*.sh packaging/*/*.sh
