@@ -507,6 +507,14 @@ fn inside() {
     assert!(tune("mtu", 9000u32.into()).is_err());
     assert!(tune("mtu", "1380".into()).is_err());
     assert!(tune("gateway", true.into()).is_err());
+    // A valid-looking alternative name is still outside the session contract.
+    let uplink = sh("ip -j link show dev wan0");
+    for name in ["wan0", "lo", "game-vpn", "../tun", "vpn;id"] {
+        assert!(tune("interface_name", name.into()).unwrap_err().contains("InvalidArgs"));
+        assert!(call(&app, "SetInterfaceName", &(name,)).is_err());
+    }
+    assert_eq!(sh("ip -j link show dev wan0"), uplink);
+    assert!(sh("ip link show dev radminvpn0").contains(MAC));
     searches(&app);
     // Another VPN with a more specific route, and one with a rule of its own.
     sh("ip route add 26.0.0.0/9 dev wan0 && ip route add default dev wan0 table 52 && ip rule add priority 5270 lookup 52");
