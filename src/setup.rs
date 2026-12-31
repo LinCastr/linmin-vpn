@@ -25,6 +25,8 @@ pub const CANCELLED: &str = "cancelled";
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
+    /// "simple" (the compact window) or "full".
+    pub ui_mode: String,
     /// "default" or "wallust".
     pub theme: String,
     /// "auto", "en" or "pt".
@@ -42,6 +44,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            ui_mode: "simple".into(),
             theme: "default".into(),
             language: "auto".into(),
             autostart: false,
@@ -487,6 +490,11 @@ mod tests {
         }
         let config: Config = serde_json::from_value(serde_json::json!({"network": {}})).unwrap();
         assert!(config.network.port_mapping);
+        assert_eq!(config.ui_mode, "simple");
+        assert!(!config.network.force_relay);
+        let full = Config { ui_mode: "full".into(), ..config };
+        let saved: Config = serde_json::from_str(&serde_json::to_string(&full).unwrap()).unwrap();
+        assert_eq!(saved.ui_mode, "full");
     }
 
     fn fixture(name: &str) -> PathBuf {

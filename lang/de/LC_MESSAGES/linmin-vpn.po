@@ -1,5 +1,11 @@
 msgid ""
 msgstr ""
+"Project-Id-Version: Linmin VPN 1.1.0\n"
+"PO-Revision-Date: 2026-12-31 00:00+0000\n"
+"Last-Translator: Linmin VPN contributors\n"
+"Language-Team: Linmin VPN contributors\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: de\n"
 
@@ -431,3 +437,171 @@ msgstr "Teste…"
 
 msgid "Copy IP:port"
 msgstr "IP:Port kopieren"
+
+msgid "Actions"
+msgstr "Aktionen"
+
+msgid "Automatic port mapping"
+msgstr "Automatische Portfreigabe"
+
+msgid "Both"
+msgstr "Beide"
+
+msgid "Connect"
+msgstr "Verbinden"
+
+msgid "Connected"
+msgstr "Verbunden"
+
+msgid "Copy ID"
+msgstr "ID kopieren"
+
+msgid "Copy sanitized report"
+msgstr "Anonymisierten Bericht kopieren"
+
+msgid "Direct TCP"
+msgstr "Direktes TCP"
+
+msgid "Direct UDP"
+msgstr "Direktes UDP"
+
+msgid "Disconnect"
+msgstr "Trennen"
+
+msgid "Drop traffic by VPN address. Choose a direction from the peer menu."
+msgstr "Verkehr nach VPN-Adresse verwerfen. Wähle die Richtung im Menü des Peers."
+
+msgid "Dropped"
+msgstr "Verworfen"
+
+msgid "Endpoint"
+msgstr "Endpunkt"
+
+msgid "Failed"
+msgstr "Fehlgeschlagen"
+
+msgid "Force relay"
+msgstr "Relay erzwingen"
+
+msgid "Full"
+msgstr "Vollständig"
+
+msgid "Incoming"
+msgstr "Eingehend"
+
+msgid "Install wl-clipboard or xclip to copy"
+msgstr "Installiere wl-clipboard oder xclip zum Kopieren"
+
+msgid "Interface"
+msgstr "Schnittstelle"
+
+msgid "Latency"
+msgstr "Latenz"
+
+msgid "Loading…"
+msgstr "Wird geladen…"
+
+msgid "No"
+msgstr "Nein"
+
+msgid "No log entries"
+msgstr "Keine Einträge"
+
+msgid "No peers yet"
+msgstr "Noch keine Peers"
+
+msgid "Online · queued"
+msgstr "Online · wartet"
+
+msgid "Outgoing"
+msgstr "Ausgehend"
+
+msgid "Peer"
+msgstr "Peer"
+
+msgid "Peers"
+msgstr "Peers"
+
+msgid "Policies & Diagnostics"
+msgstr "Regeln und Diagnose"
+
+msgid "Queued / active"
+msgstr "Wartend / aktiv"
+
+msgid "Ready"
+msgstr "Bereit"
+
+msgid "Received"
+msgstr "Empfangen"
+
+msgid "Reconnect"
+msgstr "Neu verbinden"
+
+msgid "Reconnects the VPN when changed."
+msgstr "Eine Änderung verbindet das VPN neu."
+
+msgid "Refused"
+msgstr "Abgelehnt"
+
+msgid "Relay"
+msgstr "Relay"
+
+msgid "Restricted traffic"
+msgstr "Eingeschränkter Verkehr"
+
+msgid "Retries"
+msgstr "Neue Versuche"
+
+msgid "Retry peers"
+msgstr "Peers erneut verbinden"
+
+msgid "Sanitized report copied"
+msgstr "Anonymisierter Bericht kopiert"
+
+msgid "Sent"
+msgstr "Gesendet"
+
+msgid "Session"
+msgstr "Sitzung"
+
+msgid "Session & Traffic"
+msgstr "Sitzung und Verkehr"
+
+msgid "Simple"
+msgstr "Einfach"
+
+msgid "State"
+msgstr "Status"
+
+msgid "Stealth block"
+msgstr "Stille Sperre"
+
+msgid "Stealth blocks"
+msgstr "Stille Sperren"
+
+msgid "Stealth block…"
+msgstr "Stille Sperre…"
+
+msgid "Transport"
+msgstr "Transport"
+
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+msgid "Uptime"
+msgstr "Verbindungsdauer"
+
+msgid "VPN address"
+msgstr "VPN-Adresse"
+
+msgid "View"
+msgstr "Ansicht"
+
+msgid "Yes"
+msgstr "Ja"
+
+msgid "frames"
+msgstr "Frames"
+
+msgid "packets"
+msgstr "Pakete"

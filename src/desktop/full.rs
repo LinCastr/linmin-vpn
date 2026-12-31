@@ -1,0 +1,235 @@
+//! Desktop bindings for Full mode. The ordinary status timer owns both views.
+use super::{AppWindow, BlockRule, FOUND, NetworkQueue, SessionInfo, copy_text, request, show_toast, toast_error};
+use crate::{backend, report, setup};
+use linmin_ipc::{BlockDirection, Request, Snapshot};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::rc::Rc;
+
+fn bytes(n: u64) -> SharedString {
+    let mut value = n as f64;
+    for unit in ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
+        if value < 1024.0 {
+            return if unit == "B" { format!("{n} B") } else { format!("{value:.1} {unit}") }.into();
+        }
+        value /= 1024.0;
+    }
+    unreachable!()
+}
+
+pub(super) fn update(ui: &AppWindow, snap: &Snapshot) {
+    ui.set_loaded(true);
+    ui.set_networks_loaded(snap.networks.is_some());
+    let secs = snap.elapsed_secs;
+    ui.set_session(SessionInfo {
+        rx: bytes(snap.received_bytes),
+        tx: bytes(snap.sent_bytes),
+        rx_frames: snap.received_frames.to_string().into(),
+        tx_frames: snap.sent_frames.to_string().into(),
+        dropped: snap.dropped.to_string().into(),
+        uptime: format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60).into(),
+        latency: if snap.latency_ms == 0 { "—".into() } else { format!("{} ms", snap.latency_ms).into() },
+        rid: snap.rid.map_or_else(|| "—".into(), |rid| rid.to_string().into()),
+        retries: format!("{} / {}", snap.retry_queued, snap.retry_active).into(),
+        ready: snap.interface_ready,
+        error: snap.interface_error.as_deref().unwrap_or_default().into(),
+        restricted: snap.restricted_traffic,
+        relay: snap.force_relay,
+    });
+}
+
+pub(super) fn bind(ui: &AppWindow, queue: NetworkQueue) {
+    let weak = ui.as_weak();
+    ui.on_change_mode(move |full| {
+        let ui = weak.unwrap();
+        if let Err(e) = setup::update(|c| c.ui_mode = if full { "full" } else { "simple" }.into()) {
+            toast_error(&ui, e.to_string());
+            return;
+        }
+        ui.set_full_mode(full);
+        ui.set_show_settings(false);
+        // Resize only on explicit navigation between window modes.
+        let (width, height) = if full { (1040., 670.) } else { (330., 500.) };
+        ui.window().set_size(slint::LogicalSize::new(width, height));
+    });
+    let weak = ui.as_weak();
+    ui.on_reconnect(move || request(&weak.unwrap(), Request::Reconnect));
+    let weak = ui.as_weak();
+    ui.on_retry_peers(move || request(&weak.unwrap(), Request::RetryPeers));
+    let weak = ui.as_weak();
+    ui.on_stealth(move |address, direction| {
+        let Ok(ip) = address.parse() else { return };
+        let req = match direction {
+            0 => Request::Block { ip, direction: BlockDirection::Both },
+            1 => Request::Block { ip, direction: BlockDirection::Incoming },
+            2 => Request::Block { ip, direction: BlockDirection::Outgoing },
+            -1 => Request::Unblock { ip },
+            _ => return,
+        };
+        queue.submit(&weak.unwrap(), move || backend::send(&req).map_err(|f| backend::describe(&f)));
+    });
+    let weak = ui.as_weak();
+    ui.on_notify_copy(move |text, error| show_toast(&weak.unwrap(), text.into(), error));
+    let weak = ui.as_weak();
+    ui.on_copy_report(move || {
+        let ui = weak.unwrap();
+        if ui.get_checking() {
+            return;
+        }
+        ui.set_checking(true);
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let last = FOUND.lock().unwrap().clone();
+            let copied = copy_text(&report::text(last));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_checking(false);
+                ui.invoke_report_copied(copied);
+            });
+        });
+    });
+}
+
+/// A slow supervisor must never accumulate a queue of log reads.
+#[derive(Default)]
+pub(super) struct Diagnostics {
+    pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Diagnostics {
+    pub(super) fn poll(&self, ui: &AppWindow) {
+        use std::sync::atomic::Ordering;
+        if !ui.get_diagnostics() || !ui.window().is_visible() || self.pending.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let pending = self.pending.clone();
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let blocks = backend::stealth_blocks();
+            let logs = backend::logs()
+                .map(|logs| {
+                    logs.iter()
+                        .flat_map(|log| {
+                            log.text.lines().rev().take(50).map(|line| {
+                                format!("{}  {}", log.name, line.chars().take(400).collect::<String>())
+                            })
+                        })
+                        .take(150)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_else(|f| backend::describe(&f));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                pending.store(false, Ordering::Relaxed);
+                ui.set_logs(logs.into());
+                ui.set_logs_loaded(true);
+                match blocks {
+                    Ok(blocks) => {
+                        ui.set_block_note("".into());
+                        let rules: Vec<_> = blocks
+                            .into_iter()
+                            .map(|(ip, direction)| BlockRule {
+                                ip: ip.to_string().into(),
+                                direction: match direction {
+                                    BlockDirection::Both => 0,
+                                    BlockDirection::Incoming => 1,
+                                    BlockDirection::Outgoing => 2,
+                                },
+                            })
+                            .collect();
+                        if !ui.get_rules().iter().eq(rules.iter().cloned()) {
+                            ui.set_rules(ModelRc::from(Rc::new(VecModel::from(rules))));
+                        }
+                        ui.set_rules_loaded(true);
+                    }
+                    Err(f) => ui.set_block_note(backend::describe(&f).into()),
+                }
+            });
+        });
+    }
+}
+
+/// LINMIN_SNAPSHOT_FULL=peers|networks|session|policies|offline. Only used by
+/// the isolated, non-live screenshot path. Endpoints are documentation addresses.
+pub(super) fn sample(ui: &AppWindow) -> Snapshot {
+    use linmin_ipc::{Channel, Network, NetworkId, Node, PeerState, Phase, Transport};
+    let Ok(page) = std::env::var("LINMIN_SNAPSHOT_FULL") else { return Snapshot::default() };
+    ui.set_full_mode(true);
+    ui.set_section(match page.as_str() {
+        "networks" => 1,
+        "session" => 2,
+        "policies" => 3,
+        _ => 0,
+    });
+    if page == "offline" {
+        return Snapshot::default();
+    }
+    ui.set_rules(ModelRc::from(Rc::new(VecModel::from(vec![
+        BlockRule { ip: "192.0.2.50".into(), direction: 1 },
+        BlockRule { ip: "192.0.2.51".into(), direction: 2 },
+    ]))));
+    ui.set_rules_loaded(true);
+    ui.set_logs_loaded(true);
+    ui.set_logs(
+        "14:42:33  Peer channel established (UDP)\n14:42:32  Relay connected\n14:42:31  Interface ready".into(),
+    );
+    let nodes = [
+        ("Workstation", PeerState::Connected, Some(Transport::DirectUdp), "Authenticated"),
+        ("Notebook", PeerState::Connected, Some(Transport::DirectTcp), "Authenticated"),
+        ("Test server", PeerState::Connected, Some(Transport::Relay), "Via relay"),
+        ("Lab device", PeerState::OnlineQueued, None, "Waiting for retry"),
+        ("Test bench", PeerState::Offline, None, ""),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (alias, state, transport, detail))| Node {
+        alias: alias.into(),
+        id: 10001 + i as u64,
+        state: Some(state),
+        detail: detail.into(),
+        online: state != PeerState::Offline,
+        ip: Some([26, 0, 0, 10 + i as u8].into()),
+        transport,
+        channel: transport.map(|t| if t == Transport::Relay { Channel::Relay } else { Channel::Direct }),
+        endpoint: transport.map(|_| ([192, 0, 2, 10 + i as u8], 31000 + i as u16).into()),
+        rtt_ms: transport.map(|_| 12 + i as u32 * 15),
+        admin: i == 0,
+        unread: u32::from(i == 1),
+        ..Default::default()
+    })
+    .collect();
+    Snapshot {
+        phase: Phase::On,
+        alias: "Desktop".into(),
+        ip: Some([26, 0, 0, 1].into()),
+        rid: Some(10000),
+        received_bytes: 140_700_000,
+        sent_bytes: 41_350_000,
+        received_frames: 130_806,
+        sent_frames: 51_944,
+        dropped: 3,
+        elapsed_secs: 8794,
+        latency_ms: 19,
+        retry_queued: 1,
+        interface_ready: true,
+        networks: Some(vec![
+            Network {
+                name: "Studio".into(),
+                id: NetworkId([1; 16]),
+                props_known: true,
+                admin: true,
+                can_delete: true,
+                chat: true,
+                nodes,
+                ..Default::default()
+            },
+            Network {
+                name: "Sandbox".into(),
+                id: NetworkId([2; 16]),
+                props_known: true,
+                allow_without_password: true,
+                disabled: true,
+                ..Default::default()
+            },
+        ]),
+        ..Default::default()
+    }
+}

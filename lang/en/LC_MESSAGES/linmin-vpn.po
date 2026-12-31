@@ -1,0 +1,607 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Linmin VPN 1.1.0\n"
+"PO-Revision-Date: 2026-12-31 00:00+0000\n"
+"Last-Translator: Linmin VPN contributors\n"
+"Language-Team: Linmin VPN contributors\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en\n"
+
+msgid "40 s ago"
+msgstr "40 s ago"
+
+msgid "A new version ({}) is available! Your current version is {}."
+msgstr "A new version ({}) is available! Your current version is {}."
+
+msgid "Actions"
+msgstr "Actions"
+
+msgid "Allow"
+msgstr "Allow"
+
+msgid "Allow join requests without password"
+msgstr "Allow join requests without password"
+
+msgid "Anyone can be in a public network, and they reach the programs open on this computer. Settings can close ports to them."
+msgstr "Anyone can be in a public network, and they reach the programs open on this computer. Settings can close ports to them."
+
+msgid "Appearance"
+msgstr "Appearance"
+
+msgid "Approve joining"
+msgstr "Approve joining"
+
+msgid "Asks for the admin password."
+msgstr "Asks for the admin password."
+
+msgid "At least 6 characters"
+msgstr "At least 6 characters"
+
+msgid "Automatic port mapping"
+msgstr "Automatic port mapping"
+
+msgid "Back"
+msgstr "Back"
+
+msgid "Block"
+msgstr "Block"
+
+msgid "Block new members"
+msgstr "Block new members"
+
+msgid "Blocked people"
+msgstr "Blocked people"
+
+msgid "Both"
+msgstr "Both"
+
+msgid "Cancel"
+msgstr "Cancel"
+
+msgid "Change name"
+msgstr "Change name"
+
+msgid "Change name…"
+msgstr "Change name…"
+
+msgid "Change password"
+msgstr "Change password"
+
+msgid "Chat"
+msgstr "Chat"
+
+msgid "Check again"
+msgstr "Check again"
+
+msgid "Check connection"
+msgstr "Check connection"
+
+msgid "Check port"
+msgstr "Check port"
+
+msgid "Check port…"
+msgstr "Check port…"
+
+msgid "Checking…"
+msgstr "Checking…"
+
+msgid "Colors"
+msgstr "Colors"
+
+msgid "Common games"
+msgstr "Common games"
+
+msgid "Confirm new password"
+msgstr "Confirm new password"
+
+msgid "Confirm password"
+msgstr "Confirm password"
+
+msgid "Connect"
+msgstr "Connect"
+
+msgid "Connected"
+msgstr "Connected"
+
+msgid "Connecting…"
+msgstr "Connecting…"
+
+msgid "Copy ID"
+msgstr "Copy ID"
+
+msgid "Copy IP address"
+msgstr "Copy IP address"
+
+msgid "Copy IP:port"
+msgstr "Copy IP:port"
+
+msgid "Copy name"
+msgstr "Copy name"
+
+msgid "Copy network name"
+msgstr "Copy network name"
+
+msgid "Copy sanitized report"
+msgstr "Copy sanitized report"
+
+msgid "Create"
+msgstr "Create"
+
+msgid "Create network"
+msgstr "Create network"
+
+msgid "Create network…"
+msgstr "Create network…"
+
+msgid "Creating..."
+msgstr "Creating..."
+
+msgid "Default"
+msgstr "Default"
+
+msgid "Delete"
+msgstr "Delete"
+
+msgid "Delete network"
+msgstr "Delete network"
+
+msgid "Delete “{}”?"
+msgstr "Delete “{}”?"
+
+msgid "Direct TCP"
+msgstr "Direct TCP"
+
+msgid "Direct UDP"
+msgstr "Direct UDP"
+
+msgid "Disable network"
+msgstr "Disable network"
+
+msgid "Disconnect"
+msgstr "Disconnect"
+
+msgid "Downloading update…"
+msgstr "Downloading update…"
+
+msgid "Drop traffic by VPN address. Choose a direction from the peer menu."
+msgstr "Drop traffic by VPN address. Choose a direction from the peer menu."
+
+msgid "Dropped"
+msgstr "Dropped"
+
+msgid "Enable network"
+msgstr "Enable network"
+
+msgid "Endpoint"
+msgstr "Endpoint"
+
+msgid "Exit"
+msgstr "Exit"
+
+msgid "Failed"
+msgstr "Failed"
+
+msgid "Fix"
+msgstr "Fix"
+
+msgid "For games that do not find each other."
+msgstr "For games that do not find each other."
+
+msgid "For servers that are not games, such as 8080."
+msgstr "For servers that are not games, such as 8080."
+
+msgid "Force relay"
+msgstr "Force relay"
+
+msgid "Full"
+msgstr "Full"
+
+msgid "Go back to the previous data?"
+msgstr "Go back to the previous data?"
+
+msgid "Incoming"
+msgstr "Incoming"
+
+msgid "Install wl-clipboard or xclip to copy"
+msgstr "Install wl-clipboard or xclip to copy"
+
+msgid "Installed by the system."
+msgstr "Installed by the system."
+
+msgid "Interface"
+msgstr "Interface"
+
+msgid "Join"
+msgstr "Join"
+
+msgid "Join network"
+msgstr "Join network"
+
+msgid "Join network…"
+msgstr "Join network…"
+
+msgid "Join “{}”?"
+msgstr "Join “{}”?"
+
+msgid "Joining..."
+msgstr "Joining..."
+
+msgid "Language"
+msgstr "Language"
+
+msgid "Latency"
+msgstr "Latency"
+
+msgid "Leave"
+msgstr "Leave"
+
+msgid "Leave network"
+msgstr "Leave network"
+
+msgid "Leave “{}”?"
+msgstr "Leave “{}”?"
+
+msgid "Loading…"
+msgstr "Loading…"
+
+msgid "Lost"
+msgstr "Lost"
+
+msgid "Make administrator"
+msgstr "Make administrator"
+
+msgid "Message"
+msgstr "Message"
+
+msgid "Network"
+msgstr "Network"
+
+msgid "Network name"
+msgstr "Network name"
+
+msgid "Network properties"
+msgstr "Network properties"
+
+msgid "Network properties…"
+msgstr "Network properties…"
+
+msgid "Network service"
+msgstr "Network service"
+
+msgid "Networks"
+msgstr "Networks"
+
+msgid "New password"
+msgstr "New password"
+
+msgid "No"
+msgstr "No"
+
+msgid "No log entries"
+msgstr "No log entries"
+
+msgid "No networks yet. Create or join one below."
+msgstr "No networks yet. Create or join one below."
+
+msgid "No peers yet"
+msgstr "No peers yet"
+
+msgid "No wallust palette found"
+msgstr "No wallust palette found"
+
+msgid "None"
+msgstr "None"
+
+msgid "Offline"
+msgstr "Offline"
+
+msgid "Online"
+msgstr "Online"
+
+msgid "Online · queued"
+msgstr "Online · queued"
+
+msgid "Only changes the VPN interface."
+msgstr "Only changes the VPN interface."
+
+msgid "Only for the VPN, while it is on."
+msgstr "Only for the VPN, while it is on."
+
+msgid "Open"
+msgstr "Open"
+
+msgid "Open the firewall for games"
+msgstr "Open the firewall for games"
+
+msgid "Optional (at least 6 characters)"
+msgstr "Optional (at least 6 characters)"
+
+msgid "Outgoing"
+msgstr "Outgoing"
+
+msgid "Part of the name"
+msgstr "Part of the name"
+
+msgid "Password"
+msgstr "Password"
+
+msgid "Password (blank asks the owner to approve)"
+msgstr "Password (blank asks the owner to approve)"
+
+msgid "Password (if required)"
+msgstr "Password (if required)"
+
+msgid "Password (optional)"
+msgstr "Password (optional)"
+
+msgid "Passwords do not match"
+msgstr "Passwords do not match"
+
+msgid "Peer"
+msgstr "Peer"
+
+msgid "Peers"
+msgstr "Peers"
+
+msgid "Ping"
+msgstr "Ping"
+
+msgid "Policies & Diagnostics"
+msgstr "Policies & Diagnostics"
+
+msgid "Port"
+msgstr "Port"
+
+msgid "Ports closed to friends"
+msgstr "Ports closed to friends"
+
+msgid "Previous data"
+msgstr "Previous data"
+
+msgid "Protocol"
+msgstr "Protocol"
+
+msgid "Public networks"
+msgstr "Public networks"
+
+msgid "Public networks…"
+msgstr "Public networks…"
+
+msgid "Queued / active"
+msgstr "Queued / active"
+
+msgid "Radmin will see a new computer: another address, and you have to join your networks again."
+msgstr "Radmin will see a new computer: another address, and you have to join your networks again."
+
+msgid "Ready"
+msgstr "Ready"
+
+msgid "Received"
+msgstr "Received"
+
+msgid "Reconnect"
+msgstr "Reconnect"
+
+msgid "Reconnects the VPN when changed."
+msgstr "Reconnects the VPN when changed."
+
+msgid "Refused"
+msgstr "Refused"
+
+msgid "Relay"
+msgstr "Relay"
+
+msgid "Remove"
+msgstr "Remove"
+
+msgid "Remove as administrator"
+msgstr "Remove as administrator"
+
+msgid "Remove from network…"
+msgstr "Remove from network…"
+
+msgid "Remove “{}”?"
+msgstr "Remove “{}”?"
+
+msgid "Rename"
+msgstr "Rename"
+
+msgid "Reset"
+msgstr "Reset"
+
+msgid "Reset the VPN"
+msgstr "Reset the VPN"
+
+msgid "Reset the VPN?"
+msgstr "Reset the VPN?"
+
+msgid "Reset…"
+msgstr "Reset…"
+
+msgid "Restore"
+msgstr "Restore"
+
+msgid "Restore the previous data before resetting again."
+msgstr "Restore the previous data before resetting again."
+
+msgid "Restore…"
+msgstr "Restore…"
+
+msgid "Restricted traffic"
+msgstr "Restricted traffic"
+
+msgid "Retries"
+msgstr "Retries"
+
+msgid "Retry peers"
+msgstr "Retry peers"
+
+msgid "Sanitized report copied"
+msgstr "Sanitized report copied"
+
+msgid "Save"
+msgstr "Save"
+
+msgid "Save report"
+msgstr "Save report"
+
+msgid "Search"
+msgstr "Search"
+
+msgid "Send"
+msgstr "Send"
+
+msgid "Send LAN searches to the VPN"
+msgstr "Send LAN searches to the VPN"
+
+msgid "Sent"
+msgstr "Sent"
+
+msgid "Session"
+msgstr "Session"
+
+msgid "Session & Traffic"
+msgstr "Session & Traffic"
+
+msgid "Session log"
+msgstr "Session log"
+
+msgid "Settings"
+msgstr "Settings"
+
+msgid "Simple"
+msgstr "Simple"
+
+msgid "Start with the session"
+msgstr "Start with the session"
+
+msgid "Startup"
+msgstr "Startup"
+
+msgid "State"
+msgstr "State"
+
+msgid "Stays in the tray, window closed."
+msgstr "Stays in the tray, window closed."
+
+msgid "Stealth block"
+msgstr "Stealth block"
+
+msgid "Stealth blocks"
+msgstr "Stealth blocks"
+
+msgid "Stealth block…"
+msgstr "Stealth block…"
+
+msgid "System"
+msgstr "System"
+
+msgid "Tell me when a friend comes online"
+msgstr "Tell me when a friend comes online"
+
+msgid "Test"
+msgstr "Test"
+
+msgid "Testing…"
+msgstr "Testing…"
+
+msgid "The app restarts by itself, and the VPN stays as it is."
+msgstr "The app restarts by itself, and the VPN stays as it is."
+
+msgid "The current data is kept, so you can go back."
+msgstr "The current data is kept, so you can go back."
+
+msgid "The current one is deleted. If it has another identity, the networks you joined with it are lost."
+msgstr "The current one is deleted. If it has another identity, the networks you joined with it are lost."
+
+msgid "The network will be permanently deleted for all members."
+msgstr "The network will be permanently deleted for all members."
+
+msgid "They leave “{}”, and can come back with the password."
+msgstr "They leave “{}”, and can come back with the password."
+
+msgid "Transport"
+msgstr "Transport"
+
+msgid "Turn the VPN off first."
+msgstr "Turn the VPN off first."
+
+msgid "Turn the VPN on at startup"
+msgstr "Turn the VPN on at startup"
+
+msgid "Turn the VPN on to see your networks."
+msgstr "Turn the VPN on to see your networks."
+
+msgid "Turning off…"
+msgstr "Turning off…"
+
+msgid "Unavailable"
+msgstr "Unavailable"
+
+msgid "Unblock"
+msgstr "Unblock"
+
+msgid "Unblock all"
+msgstr "Unblock all"
+
+msgid "Uninstall"
+msgstr "Uninstall"
+
+msgid "Update"
+msgstr "Update"
+
+msgid "Update Available"
+msgstr "Update Available"
+
+msgid "Update Now"
+msgstr "Update Now"
+
+msgid "Updating…"
+msgstr "Updating…"
+
+msgid "Uptime"
+msgstr "Uptime"
+
+msgid "VPN address"
+msgstr "VPN address"
+
+msgid "View"
+msgstr "View"
+
+msgid "Yes"
+msgstr "Yes"
+
+msgid "You will need the password to rejoin this network."
+msgstr "You will need the password to rejoin this network."
+
+msgid "Your machine"
+msgstr "Your machine"
+
+msgid "Your name on the network"
+msgstr "Your name on the network"
+
+msgid "admin"
+msgstr "admin"
+
+msgid "blocked"
+msgstr "blocked"
+
+msgid "disabled"
+msgstr "disabled"
+
+msgid "frames"
+msgstr "frames"
+
+msgid "now"
+msgstr "now"
+
+msgid "packets"
+msgstr "packets"
+
+msgid "pending"
+msgstr "pending"
+
+msgid "relay"
+msgstr "relay"

@@ -23,6 +23,12 @@ pub enum Request {
     Start(Options),
     /// Applies other options, now if the VPN is on.
     Configure(Options),
+    RetryPeers,
+    Reconnect,
+    /// Drop frames inside the engine, independently of firewall rules.
+    Block { ip: Ipv4Addr, direction: BlockDirection },
+    Unblock { ip: Ipv4Addr },
+    BlockList,
     /// Turns the VPN off. Returns at once.
     Stop,
     /// Forgets the last failure, so the snapshot reads "off" again.
@@ -106,6 +112,8 @@ pub struct Options {
     pub firewall: bool,
     /// Try to forward the local UDP candidate socket via NAT-PMP or UPnP IGD.
     pub port_mapping: bool,
+    #[serde(default)]
+    pub force_relay: bool,
     /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,
     /// Ports of this machine that stay closed to peers, whatever the firewall says.
@@ -116,7 +124,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { firewall: true, port_mapping: true, lan_broadcast: false, blocked_ports: Vec::new(), blocked_peers: Vec::new() }
+        Self { firewall: true, port_mapping: true, force_relay: false, lan_broadcast: false, blocked_ports: Vec::new(), blocked_peers: Vec::new() }
     }
 }
 
@@ -149,6 +157,7 @@ pub enum Response {
     /// How long the answer took, in milliseconds; `None` when none came in time.
     Ping(Option<f32>),
     Logs(Vec<Log>),
+    BlockList(std::collections::BTreeMap<Ipv4Addr, BlockDirection>),
     PublicNetworks(Vec<PublicNetwork>),
     Chat(Vec<Message>),
     /// The request was accepted and has nothing to return.
@@ -254,6 +263,34 @@ pub struct Snapshot {
     /// There is something for [`Request::UndoReset`] to bring back.
     #[serde(default)]
     pub can_undo_reset: bool,
+    #[serde(default)]
+    pub rid: Option<u64>,
+    #[serde(default)]
+    pub sent_bytes: u64,
+    #[serde(default)]
+    pub received_bytes: u64,
+    #[serde(default)]
+    pub sent_frames: u64,
+    #[serde(default)]
+    pub received_frames: u64,
+    #[serde(default)]
+    pub dropped: u64,
+    #[serde(default)]
+    pub elapsed_secs: u64,
+    #[serde(default)]
+    pub latency_ms: u32,
+    #[serde(default)]
+    pub restricted_traffic: bool,
+    #[serde(default)]
+    pub retry_queued: usize,
+    #[serde(default)]
+    pub retry_active: usize,
+    #[serde(default)]
+    pub force_relay: bool,
+    #[serde(default)]
+    pub interface_ready: bool,
+    #[serde(default)]
+    pub interface_error: Option<String>,
     /// Log file of the current or last session.
     pub log: String,
 }
@@ -289,6 +326,15 @@ pub struct Node {
     pub alias: String,
     pub ip: Option<Ipv4Addr>,
     pub online: bool,
+    /// Older services only report online and channel.
+    #[serde(default)]
+    pub state: Option<PeerState>,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub endpoint: Option<std::net::SocketAddr>,
+    #[serde(default)]
+    pub transport: Option<Transport>,
     /// The delay, measured by pinging it, or by Radmin if it does not answer pings.
     pub rtt_ms: Option<u32>,
     /// How this machine reaches it, when it is connected and Radmin said.
@@ -302,6 +348,34 @@ pub struct Node {
     /// Messages of the chat with only this person that nobody looked at yet.
     #[serde(default)]
     pub unread: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerState {
+    Offline,
+    OnlineQueued,
+    Connecting,
+    Connected,
+    Refused,
+    Failed,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Transport {
+    DirectUdp,
+    DirectTcp,
+    Relay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockDirection {
+    Incoming,
+    Outgoing,
+    Both,
 }
 
 /// A Radmin network GUID, as 32 lower-case hex digits on the wire.

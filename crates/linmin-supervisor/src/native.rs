@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use linmin_ipc::{self as ipc, ChatWith, Fault, FaultCode, Phase, Request, Response, Snapshot, Step};
 use openrad::daemon::{self, DataDir, MemberActionWire, Request as Rad};
-use openrad::runtime::{PeerState, Snapshot as RadSnapshot};
+use openrad::runtime::{BlockDirection, PeerState, Snapshot as RadSnapshot};
 
 use crate::net::{NetOp, Tuning};
 use crate::{health, net};
@@ -249,7 +249,13 @@ fn command(request: Rad) -> Result<serde_json::Value, Fault> {
     let internal = |e: anyhow::Error| Fault::new(FaultCode::Internal, format!("{e:#}"));
     let dir = data_dir().map_err(internal)?;
     // No service answering: the VPN is off.
-    let reply = daemon::request(&dir, &request).map_err(|_| Fault::new(FaultCode::NotConnected, "the VPN is off"))?;
+    let result = match &request {
+        // These are local control operations under the interface lock.
+        Rad::RetryPeers | Rad::Reconnect | Rad::Configure { .. } | Rad::Block { .. } | Rad::Unblock { .. } | Rad::BlockList =>
+            daemon::request_with_timeout(&dir, &request, CONTROL_TIMEOUT),
+        _ => daemon::request(&dir, &request),
+    };
+    let reply = result.map_err(|_| Fault::new(FaultCode::NotConnected, "the VPN is off"))?;
     if reply.ok { Ok(reply.data) } else { Err(Fault::new(FaultCode::Internal, reply.message)) }
 }
 
@@ -305,20 +311,31 @@ fn logs() -> Vec<ipc::Log> {
     fn walk(dir: &std::path::Path, depth: u8, out: &mut Vec<ipc::Log>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
-            if path.is_dir() && depth < 3 {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() && depth < 3 {
                 walk(&path, depth + 1, out);
-            } else if path.extension().is_some_and(|e| e == "log" || e == "jsonl") {
-                let bytes = std::fs::read(&path).unwrap_or_default();
-                let tail = &bytes[bytes.len().saturating_sub(120_000)..];
+            } else if kind.is_file() && path.extension().is_some_and(|e| e == "log" || e == "jsonl") {
+                // Diagnostics polls this endpoint. Never re-read the entire log.
+                use std::io::{Read, Seek, SeekFrom};
+                let Ok(mut file) = File::open(&path) else { continue };
+                let Ok(len) = file.seek(SeekFrom::End(0)) else { continue };
+                let mut tail = Vec::new();
+                if file.seek(SeekFrom::Start(len.saturating_sub(120_000))).is_err()
+                    || file.take(120_000).read_to_end(&mut tail).is_err()
+                {
+                    continue;
+                }
                 out.push(ipc::Log {
                     name: entry.file_name().to_string_lossy().into_owned(),
-                    text: String::from_utf8_lossy(tail).into_owned(),
+                    text: String::from_utf8_lossy(&tail).into_owned(),
                 });
             }
         }
     }
     let mut out = Vec::new();
     walk(&data_path(), 0, &mut out);
+    // The desktop shows a limited number of lines. Prefer current logs to rotations.
+    out.sort_by_key(|log| !matches!(log.name.as_str(), "connection.jsonl" | "service.log"));
     out
 }
 
@@ -479,6 +496,17 @@ impl Native {
         if s.generation != generation {
             bail!("stopped");
         }
+        // Apply relay policy before the first connection attempt. Preserve all
+        // profile-owned settings, including the engine's directional blocks.
+        {
+            let _profile = dir.try_profile_lock()?;
+            let _stopped = dir.stopped_lock()?;
+            let mut preferences = dir.preferences()?;
+            if preferences.force_relay != s.options.force_relay {
+                preferences.force_relay = s.options.force_relay;
+                dir.save_preferences(&preferences)?;
+            }
+        }
         s.pending_tap = tap;
         s.started = Instant::now();
         s.phase = Phase::Starting(Step::Connecting);
@@ -492,19 +520,37 @@ impl Native {
 
     fn apply_options(&self, expected: Option<u64>, desired: Option<ipc::Options>) -> Result<(), Fault> {
         let _configure = self.configure.lock().unwrap();
-        let (generation, daemon, options) = {
+        let (generation, daemon, options, configure_relay) = {
             let mut s = self.inner.lock().unwrap();
             if expected.is_some_and(|generation| generation != s.generation) {
                 return Err(Fault::new(FaultCode::NotConnected, "the VPN session changed"));
             }
+            let configure_relay = matches!(s.phase, Phase::On | Phase::Starting(_))
+                && s.service.is_some()
+                && desired.as_ref().is_some_and(|o| {
+                    o.force_relay != s.options.force_relay
+                        || s.live.as_ref().is_some_and(|live| live.force_relay != o.force_relay)
+                });
             if let Some(options) = desired {
                 openrad::portmap::set_enabled(options.port_mapping);
                 s.options = options;
             }
-            let Some(daemon) = s.daemon.clone() else { return Ok(()) };
-            s.applied = AppliedOptions::pending();
-            (s.generation, daemon, s.options.clone())
+            if s.daemon.is_some() {
+                s.applied = AppliedOptions::pending();
+            }
+            (s.generation, s.daemon.clone(), s.options.clone(), configure_relay)
         };
+        let relay = if configure_relay {
+            self.with_service(generation, || {
+                let mut preferences = data_dir().and_then(|dir| dir.preferences())
+                    .map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))?;
+                preferences.force_relay = options.force_relay;
+                command(Rad::Configure { preferences }).map(|_| ())
+            })
+        } else {
+            Ok(())
+        };
+        let Some(daemon) = daemon else { return relay };
         let applied = AppliedOptions::apply(
             &options,
             |on| daemon.set_firewall(on),
@@ -518,7 +564,55 @@ impl Native {
         }
         let result = applied.result();
         s.applied = applied;
-        result
+        result.and(relay)
+    }
+
+    /// Teardown and replacement cannot reuse the socket during the request.
+    fn with_service<T>(&self, generation: u64, call: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
+        let _interface = self.interface.lock().unwrap();
+        {
+            let s = self.inner.lock().unwrap();
+            if generation != s.generation || s.cleaning_up || s.service.as_ref().is_none_or(JoinHandle::is_finished) {
+                return Err(Fault::new(FaultCode::NotConnected, "the VPN session changed"));
+            }
+        }
+        call()
+    }
+
+    fn session_command(&self, request: Rad) -> Result<(), Fault> {
+        let generation = {
+            let s = self.inner.lock().unwrap();
+            if s.phase != Phase::On || s.reconnecting || s.status_failed_since.is_some() {
+                return Err(Fault::new(FaultCode::NotConnected, "the VPN is not connected"));
+            }
+            s.generation
+        };
+        self.with_service(generation, || command(request).map(|_| ()))
+    }
+
+    fn stealth(&self, change: Option<daemon::BlockChange>) -> Result<Response, Fault> {
+        let s = self.inner.lock().unwrap();
+        let mut data = if s.phase == Phase::On {
+            let generation = s.generation;
+            drop(s);
+            let request = match change {
+                Some((address, Some(direction))) => Rad::Block { address, direction },
+                Some((address, None)) => Rad::Unblock { address },
+                None => Rad::BlockList,
+            };
+            self.with_service(generation, || command(request))?
+        } else {
+            // Keep reset/start from replacing the profile during an offline edit.
+            Self::off(&s)?;
+            let reply = data_dir().and_then(|dir| daemon::stealth_block(&dir, change))
+                .map_err(|e| Fault::new(FaultCode::Internal, format!("{e:#}")))?;
+            if !reply.ok {
+                return Err(Fault::new(FaultCode::BadRequest, reply.message));
+            }
+            reply.data
+        };
+        serde_json::from_value(data["blocked"].take()).map(Response::BlockList)
+            .map_err(|e| Fault::new(FaultCode::Internal, e.to_string()))
     }
 
     fn send_chat(self: &Arc<Self>, with: ChatWith, text: String) -> Result<(), Fault> {
@@ -783,6 +877,8 @@ impl Native {
         let s = self.inner.lock().unwrap();
         let on = s.phase == Phase::On;
         let status_available = on && s.status_failed_since.is_none();
+        let live = s.live.as_ref().filter(|_| status_available);
+        let traffic = live.map(|l| &l.traffic);
         Snapshot {
             phase: s.phase.clone(),
             firewall: s.applied.firewall.clone(),
@@ -793,7 +889,21 @@ impl Native {
             reconnecting: on && s.reconnecting,
             ip: s.address.filter(|_| status_available),
             alias: s.alias.clone(),
-            networks: s.live.as_ref().filter(|_| status_available).map(|l| networks(l, s.rid, &s.latencies, &s.chats)),
+            rid: status_available.then_some(s.rid),
+            sent_bytes: traffic.map_or(0, |t| t.sent_bytes),
+            received_bytes: traffic.map_or(0, |t| t.received_bytes),
+            sent_frames: traffic.map_or(0, |t| t.sent_frames),
+            received_frames: traffic.map_or(0, |t| t.received_frames),
+            dropped: traffic.map_or(0, |t| t.dropped),
+            elapsed_secs: live.map_or(0, |l| l.elapsed_secs),
+            latency_ms: live.map_or(0, |l| l.latency_ms),
+            restricted_traffic: live.is_some_and(|l| l.restricted_traffic),
+            retry_queued: live.map_or(0, |l| l.retry_queued),
+            retry_active: live.map_or(0, |l| l.retry_active),
+            force_relay: live.is_some_and(|l| l.force_relay),
+            interface_ready: live.is_some_and(|l| l.interface_ready),
+            interface_error: live.and_then(|l| l.interface_error.clone()),
+            networks: live.map(|l| networks(l, s.rid, &s.latencies, &s.chats)),
             seen: vec![],
             log: data_path().join("service.log").to_string_lossy().into_owned(),
         }
@@ -809,6 +919,18 @@ impl Native {
             Request::Start(options) => self.start(options)?,
             Request::Configure(options) => self.apply_options(None, Some(options))?,
             Request::Stop => self.close(),
+            Request::RetryPeers => self.session_command(Rad::RetryPeers)?,
+            Request::Reconnect => self.session_command(Rad::Reconnect)?,
+            Request::Block { ip, direction } => {
+                let direction = match direction {
+                    ipc::BlockDirection::Incoming => BlockDirection::Incoming,
+                    ipc::BlockDirection::Outgoing => BlockDirection::Outgoing,
+                    ipc::BlockDirection::Both => BlockDirection::Both,
+                };
+                return self.stealth(Some((ip.to_string(), Some(direction))));
+            }
+            Request::Unblock { ip } => return self.stealth(Some((ip.to_string(), None))),
+            Request::BlockList => return self.stealth(None),
             Request::ClearFailure => {
                 let mut s = self.inner.lock().unwrap();
                 if matches!(s.phase, Phase::Failed(_)) {
@@ -959,6 +1081,22 @@ fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>, ch
                         alias: p.peer.name.clone(),
                         ip: Some(p.peer.vip),
                         online,
+                        state: Some(match p.status {
+                            PeerState::Offline => ipc::PeerState::Offline,
+                            PeerState::Online => ipc::PeerState::OnlineQueued,
+                            PeerState::Connecting => ipc::PeerState::Connecting,
+                            PeerState::Connected => ipc::PeerState::Connected,
+                            PeerState::Refused => ipc::PeerState::Refused,
+                            PeerState::Failed => ipc::PeerState::Failed,
+                            PeerState::Unavailable => ipc::PeerState::Unavailable,
+                        }),
+                        detail: p.detail.clone(),
+                        endpoint: p.endpoint,
+                        transport: p.transport.map(|t| match t {
+                            openrad::peer::TransportPath::DirectUdp => ipc::Transport::DirectUdp,
+                            openrad::peer::TransportPath::DirectTcp => ipc::Transport::DirectTcp,
+                            openrad::peer::TransportPath::Relay => ipc::Transport::Relay,
+                        }),
                         rtt_ms: latencies.get(&p.peer.vip).copied().filter(|_| online),
                         channel: p.transport.map(|t| match t {
                             openrad::peer::TransportPath::Relay => ipc::Channel::Relay,
@@ -1043,6 +1181,83 @@ mod fork_regressions {
         s.address = Some([26, 1, 2, 3].into());
         s.service = Some(worker);
         s.generation
+    }
+
+    #[test]
+    fn detailed_peers_keep_legacy_online_and_channel_fields() {
+        let id = ipc::NetworkId([1; 16]).to_string();
+        let peer = openrad::protocol::Peer {
+            rid: 7, name: String::new(), vip: [192, 0, 2, 1].into(),
+            server: None, state: 0, network_ids: [id.clone()].into(),
+        };
+        let view = openrad::runtime::PeerView {
+            peer, status: PeerState::Connected, detail: "ready".into(),
+            transport: Some(openrad::peer::TransportPath::DirectUdp),
+            endpoint: Some(([192, 0, 2, 2], 4096).into()),
+        };
+        let live = RadSnapshot {
+            networks: vec![serde_json::from_value(serde_json::json!({"network_id": id, "name": ""})).unwrap()],
+            peers: [(7, view)].into(), ..Default::default()
+        };
+        let rows = networks(&live, 1, &HashMap::new(), &Chats::default());
+        let node = &rows[0].nodes[0];
+        assert!(node.online);
+        assert_eq!(node.state, Some(ipc::PeerState::Connected));
+        assert_eq!(node.channel, Some(ipc::Channel::Direct));
+        assert_eq!(node.transport, Some(ipc::Transport::DirectUdp));
+        assert_eq!(node.endpoint, live.peers[&7].endpoint);
+        assert_eq!(node.detail, "ready");
+    }
+
+    #[test]
+    fn session_controls_reach_the_current_service_and_preserve_preferences() {
+        isolated("session_controls_reach_the_current_service_and_preserve_preferences", || {
+            let n = Arc::new(Native::new());
+            let dir = data_dir().unwrap();
+            let saved = daemon::ServicePreferences { reconnect_attempts: 7, ..Default::default() };
+            dir.save_preferences(&saved).unwrap();
+            let listener = UnixListener::bind(dir.socket()).unwrap();
+            let worker = std::thread::spawn(move || {
+                for expected in ["retry_peers", "reconnect", "configure", "stop"] {
+                    let (stream, _) = listener.accept().unwrap();
+                    let request: serde_json::Value = serde_json::from_reader(&stream).unwrap();
+                    assert_eq!(request["command"], expected);
+                    if expected == "configure" {
+                        assert_eq!(request["preferences"]["force_relay"], true);
+                        assert_eq!(request["preferences"]["reconnect_attempts"], 7);
+                    }
+                    serde_json::to_writer(&stream, &daemon::Reply {
+                        ok: true, message: String::new(), data: serde_json::Value::Null,
+                    }).unwrap();
+                }
+            });
+            {
+                let mut s = n.inner.lock().unwrap();
+                s.phase = Phase::On;
+                s.service = Some(worker);
+            }
+            n.handle(Request::RetryPeers).unwrap();
+            n.handle(Request::Reconnect).unwrap();
+            n.handle(Request::Configure(ipc::Options { force_relay: true, ..Default::default() })).unwrap();
+            n.close();
+        });
+    }
+
+    #[test]
+    fn offline_stealth_is_independent_of_firewall_and_session_commands() {
+        isolated("offline_stealth_is_independent_of_firewall_and_session_commands", || {
+            let n = Arc::new(Native::new());
+            let ip = [192, 0, 2, 9].into();
+            for request in [Request::Reconnect, Request::RetryPeers] {
+                assert_eq!(n.handle(request).unwrap_err().code, FaultCode::NotConnected);
+            }
+            for direction in [ipc::BlockDirection::Incoming, ipc::BlockDirection::Outgoing, ipc::BlockDirection::Both] {
+                n.handle(Request::Block { ip, direction }).unwrap();
+                assert_eq!(n.handle(Request::BlockList).unwrap(), Response::BlockList([(ip, direction)].into()));
+                assert!(n.inner.lock().unwrap().options.blocked_peers.is_empty());
+            }
+            assert_eq!(n.handle(Request::Unblock { ip }).unwrap(), Response::BlockList(Default::default()));
+        });
     }
 
     #[test]
@@ -1149,7 +1364,7 @@ mod fork_regressions {
     #[test]
     fn configuring_offline_records_preferences_for_the_next_start() {
         let n = Arc::new(Native::new());
-        let wanted = ipc::Options { lan_broadcast: true, ..Default::default() };
+        let wanted = ipc::Options { lan_broadcast: true, force_relay: true, ..Default::default() };
         assert_eq!(n.handle(Request::Configure(wanted.clone())).unwrap(), Response::Done);
         assert_eq!(n.inner.lock().unwrap().options, wanted);
         assert_eq!(n.snapshot().lan_broadcast, Some(ipc::Extra::Off));
@@ -1167,17 +1382,28 @@ mod fork_regressions {
             assert!(degraded.reconnecting);
             assert_eq!(degraded.ip, None);
 
-            let status = || Some(serde_json::json!({"phase": "connected", "snapshot": RadSnapshot::default()}));
+            assert_eq!(n.handle(Request::Reconnect).unwrap_err().code, FaultCode::NotConnected);
+            assert_eq!(n.handle(Request::RetryPeers).unwrap_err().code, FaultCode::NotConnected);
+            let live = RadSnapshot {
+                elapsed_secs: 55, retry_queued: 3, interface_ready: true, force_relay: true,
+                traffic: openrad::runtime::Traffic { sent_bytes: 1000, ..Default::default() },
+                ..Default::default()
+            };
+            let status = || Some(serde_json::json!({"phase": "connected", "snapshot": live}));
             n.poll_status(status, || start + Duration::from_secs(1));
             let recovered = n.snapshot();
             assert_eq!(recovered.phase, Phase::On);
             assert!(!recovered.reconnecting);
             assert!(recovered.ip.is_some());
             assert!(recovered.networks.is_some());
+            assert!(recovered.force_relay && recovered.interface_ready);
+            assert_eq!((recovered.sent_bytes, recovered.elapsed_secs, recovered.retry_queued), (1000, 55, 3));
 
             let next_failure = start + STATUS_GRACE;
             n.poll_status(|| None, || next_failure);
             assert!(n.snapshot().reconnecting);
+            assert_eq!(n.snapshot().sent_bytes, 0);
+            assert!(!n.snapshot().interface_ready);
             n.poll_status(|| None, || next_failure + STATUS_GRACE);
             assert!(matches!(n.snapshot().phase, Phase::Failed(f) if f.code == FaultCode::Timeout));
             assert!(n.inner.lock().unwrap().service.is_none());

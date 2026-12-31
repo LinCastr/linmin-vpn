@@ -308,6 +308,11 @@ fn status_json(snap: &Snapshot) -> serde_json::Value {
     serde_json::json!({
         "phase": phase, "detail": detail, "reconnecting": snap.reconnecting, "ip": snap.ip,
         "firewall": snap.firewall, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
+        "rid": snap.rid, "sent_bytes": snap.sent_bytes, "received_bytes": snap.received_bytes,
+        "sent_frames": snap.sent_frames, "received_frames": snap.received_frames, "dropped": snap.dropped,
+        "elapsed_secs": snap.elapsed_secs, "latency_ms": snap.latency_ms, "restricted_traffic": snap.restricted_traffic,
+        "retry_queued": snap.retry_queued, "retry_active": snap.retry_active, "force_relay": snap.force_relay,
+        "interface_ready": snap.interface_ready, "interface_error": snap.interface_error,
     })
 }
 
@@ -679,7 +684,12 @@ mod tests {
         assert!(off["networks"].is_null());
 
         let offline = linmin_ipc::Node { id: 11, alias: "Offline member".into(), ..Default::default() };
-        let shared = linmin_ipc::Node { id: 12, online: true, ..Default::default() };
+        snap.sent_bytes = u64::MAX;
+        let shared = linmin_ipc::Node {
+            id: 12, online: true, state: Some(linmin_ipc::PeerState::Connected),
+            transport: Some(linmin_ipc::Transport::DirectTcp), channel: Some(Channel::Direct),
+            endpoint: Some(([192, 0, 2, 1], 443).into()), ..Default::default()
+        };
         snap.networks = Some(vec![
             linmin_ipc::Network { id: NetworkId([1; 16]), nodes: vec![offline, shared.clone()], ..Default::default() },
             linmin_ipc::Network { id: NetworkId([2; 16]), nodes: vec![shared], ..Default::default() },
@@ -690,6 +700,11 @@ mod tests {
         assert_eq!(status["networks"][0]["nodes"][0]["online"], false);
         assert_eq!(status["networks"][0]["nodes"][1]["id"], 12);
         assert_eq!(status["networks"][1]["nodes"][0]["id"], 12);
+        assert_eq!(status["sent_bytes"], u64::MAX);
+        let node = &status["networks"][0]["nodes"][1];
+        assert_eq!(node["state"], "connected");
+        assert_eq!(node["transport"], "direct_tcp");
+        assert_eq!(node["endpoint"], "192.0.2.1:443");
     }
 
 
