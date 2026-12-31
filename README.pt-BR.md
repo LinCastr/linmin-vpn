@@ -77,6 +77,27 @@ Na primeira vez que você liga a VPN, ele pede sua senha uma vez para instalar o
 serviço de rede. `linmin-vpn install-service` faz o mesmo pelo terminal; os pacotes
 de distribuição já o incluem.
 
+### NixOS
+
+No Linux x86_64, rode `nix build` ou `nix run . -- --version` na raiz deste
+repositório. Para se conectar à VPN, adicione o Linmin VPN às entradas do
+flake do NixOS.
+
+```nix
+inputs.linmin-vpn.url = "github:LinCastr/linmin-vpn";
+```
+
+Com `outputs = inputs@{ nixpkgs, ... }: ...`, inclua estas duas entradas na
+lista `modules` passada para `nixpkgs.lib.nixosSystem`.
+
+```nix
+inputs.linmin-vpn.nixosModules.default
+{ programs.linmin-vpn.enable = true; }
+```
+
+Reconstrua o NixOS para registrar os serviços do sistema e do usuário, a
+ativação via D-Bus e as regras do Polkit. O módulo instala os serviços.
+
 ### Instalação em servidor sem interface gráfica
 
 O pacote para servidores roda em Linux x86_64 com glibc 2.35+, systemd, D-Bus do

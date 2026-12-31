@@ -77,6 +77,26 @@ The first time you turn the VPN on, it asks for your password once to install th
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
 
+### NixOS
+
+On x86_64 Linux, run `nix build` or `nix run . -- --version` from this checkout.
+For VPN connections, add Linmin VPN to your NixOS flake inputs.
+
+```nix
+inputs.linmin-vpn.url = "github:LinCastr/linmin-vpn";
+```
+
+With `outputs = inputs@{ nixpkgs, ... }: ...`, add these two entries to the
+`modules` list passed to `nixpkgs.lib.nixosSystem`.
+
+```nix
+inputs.linmin-vpn.nixosModules.default
+{ programs.linmin-vpn.enable = true; }
+```
+
+Rebuild NixOS to register the system and user services, D-Bus activation and
+Polkit rules. The module handles service installation.
+
 ### Headless server installation
 
 The headless archive runs on x86_64 Linux with glibc 2.35+, systemd, the system

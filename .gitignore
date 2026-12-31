@@ -1,4 +1,6 @@
 /target
+/result
+/result-*
 
 # Notes and settings of AI coding agents
 CLAUDE.md
