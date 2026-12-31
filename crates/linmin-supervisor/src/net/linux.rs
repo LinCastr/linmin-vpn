@@ -81,6 +81,11 @@ impl Net {
         self.call("BlockPeers", &(peers,)).map(|_| ()).map_err(firewall_fault)
     }
 
+    pub fn set_hosts(&self, entries: &std::collections::BTreeMap<String, Ipv4Addr>) -> Result {
+        let records: Vec<_> = entries.iter().map(|(name, ip)| (ip.to_string(), name)).collect();
+        self.call("SetHosts", &(records,)).map(|_| ())
+    }
+
     /// Sets one option of the interface.
     pub fn tune(&self, option: Tuning) -> Result {
         let (option, value): (_, Value<'_>) = match option {

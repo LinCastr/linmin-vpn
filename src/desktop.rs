@@ -608,6 +608,8 @@ fn refresh_setup(ui: &AppWindow) {
         ui.set_open_firewall(cfg.network.firewall);
         ui.set_port_mapping(cfg.network.port_mapping);
         ui.set_force_relay(cfg.network.force_relay);
+        ui.set_hosts_enabled(cfg.network.hosts.enabled);
+        ui.set_hosts_suffix(cfg.network.hosts.suffix.into());
         ui.set_saved_broadcast_mode(full::broadcast_mode(&cfg.network.broadcast_peers));
         ui.set_lan_broadcast(cfg.network.lan_broadcast);
         *BLOCKED.lock().unwrap() = cfg.network.blocked_peers;

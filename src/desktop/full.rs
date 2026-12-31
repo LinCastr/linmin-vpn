@@ -19,6 +19,10 @@ fn bytes(n: u64) -> SharedString {
 pub(super) fn update(ui: &AppWindow, snap: &Snapshot) {
     ui.set_server_endpoint(snap.server.as_ref().map(|s| s.endpoint.to_string()).unwrap_or_default().into());
     ui.set_custom_server(snap.server.as_ref().is_some_and(|s| s.custom));
+    ui.set_hosts_status(match &snap.hosts {
+        linmin_ipc::Extra::Active(count) => count.clone(),
+        state => backend::describe_extra(state),
+    }.into());
     ui.set_loaded(true);
     ui.set_networks_loaded(snap.networks.is_some());
     let secs = snap.elapsed_secs;
@@ -69,7 +73,28 @@ fn edit_broadcast(ui: &AppWindow, snap: &Snapshot, policy: &linmin_ipc::Broadcas
     ui.set_show_broadcast(true);
 }
 
+fn preview_hosts(ui: &AppWindow, suffix: &str, snap: &Snapshot) {
+    let hosts = linmin_ipc::Hosts { enabled: false, suffix: suffix.to_ascii_lowercase() };
+    ui.set_suffix_valid(hosts.validate().is_ok());
+    let names = hosts.preview(snap.networks.as_deref().unwrap_or_default(), snap.rid);
+    let rows: Vec<SharedString> = names.into_iter().map(|(name, ip)| format!("{name}  ·  {ip}").into()).collect();
+    ui.set_hosts_preview(ModelRc::from(Rc::new(VecModel::from(rows))));
+}
+
 pub(super) fn bind(ui: &AppWindow, queue: NetworkQueue) {
+    let weak = ui.as_weak();
+    ui.on_preview_hosts(move |suffix| {
+        preview_hosts(&weak.unwrap(), &suffix, &backend::latest().unwrap_or_default());
+    });
+    let weak = ui.as_weak();
+    let host_queue = queue.clone();
+    ui.on_save_hosts(move |enabled, suffix| {
+        host_queue.submit(&weak.unwrap(), move || backend::set_network_options(|options| {
+            options.hosts = linmin_ipc::Hosts { enabled, suffix: suffix.to_ascii_lowercase() };
+            options.hosts.validate()?;
+            Ok(())
+        }));
+    });
     let weak = ui.as_weak();
     ui.on_edit_broadcast(move || {
         edit_broadcast(&weak.unwrap(), &backend::latest().unwrap_or_default(), &setup::load().network.broadcast_peers);
@@ -244,7 +269,7 @@ pub(super) fn sample(ui: &AppWindow) -> Snapshot {
     ui.set_section(match page.as_str() {
         "networks" => 1,
         "session" => 2,
-        "policies" | "broadcast" | "server" => 3,
+        "policies" | "broadcast" | "hosts" | "server" => 3,
         _ => 0,
     });
     if page == "server" {
@@ -324,6 +349,10 @@ pub(super) fn sample(ui: &AppWindow) -> Snapshot {
         ]),
         ..Default::default()
     };
+    if page == "hosts" {
+        preview_hosts(ui, "linmin.internal", &snap);
+        ui.set_show_hosts(true);
+    }
     if page == "broadcast" {
         edit_broadcast(ui, &snap, &linmin_ipc::BroadcastPeers::Include([10001, 10003].into()));
     }

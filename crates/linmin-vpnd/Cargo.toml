@@ -4,19 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Privileged half of Linmin VPN: the radminvpn0 interface and its firewall rules, nothing else"
+description = "Privileged half of Linmin VPN: the radminvpn0 interface, firewall and private peer names"
 
 [dependencies]
 anyhow.workspace = true
 libc.workspace = true
+linmin-ipc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 serde_json.workspace = true
 zbus.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-linmin-ipc.workspace = true
-
 [dev-dependencies]
-linmin-ipc.workspace = true
 serde.workspace = true

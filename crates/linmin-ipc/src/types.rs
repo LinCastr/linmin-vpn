@@ -158,6 +158,8 @@ pub struct Options {
     #[serde(default)]
     pub force_relay: bool,
     #[serde(default)]
+    pub hosts: crate::Hosts,
+    #[serde(default)]
     pub broadcast_peers: BroadcastPeers,
     /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,
@@ -171,6 +173,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             firewall: true, port_mapping: true, force_relay: false, lan_broadcast: false,
+            hosts: crate::Hosts::default(),
             broadcast_peers: BroadcastPeers::All, blocked_ports: Vec::new(), blocked_peers: Vec::new(),
         }
     }
@@ -303,6 +306,8 @@ pub struct Snapshot {
     pub firewall: Extra,
     #[serde(default)]
     pub broadcast_peers: BroadcastPeers,
+    #[serde(default)]
+    pub hosts: Extra,
     /// Applied LAN search forwarding. Older supervisors omit the state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_broadcast: Option<Extra>,

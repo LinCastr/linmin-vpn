@@ -38,6 +38,12 @@ fn manages_networks_without_a_desktop_session() {
     let status = || -> serde_json::Value { serde_json::from_slice(&cli(&["status", "--json"], None).stdout).unwrap() };
     let status_text = || String::from_utf8(cli(&["status"], None).stdout).unwrap();
     assert_eq!(cli(&[], None).stdout, cli(&["--help"], None).stdout);
+    assert!(!run(&["hosts", "on", "example.org"], None).status.success());
+    if cfg!(target_os = "linux") {
+        cli(&["hosts", "on", "Team.internal"], None);
+        assert!(cli(&["hosts", "preview"], None).stdout.starts_with(b"enabled team.internal"));
+        assert!(cli(&["hosts", "off"], None).stdout.starts_with(b"disabled team.internal"));
+    }
     assert_eq!(status()["phase"], "off");
     assert_eq!(status_text(), "VPN             Off\n");
     for command in ["create", "join", "connect", "disconnect"] {

@@ -653,3 +653,18 @@ msgstr "Selecionar colegas…"
 
 msgid "Connect to see peers."
 msgstr "Conecte-se para ver os colegas."
+
+msgid "Local peer hostnames"
+msgstr "Nomes locais dos colegas"
+
+msgid "Preview…"
+msgstr "Visualizar…"
+
+msgid "Domain suffix"
+msgstr "Sufixo de domínio"
+
+msgid "Use a private suffix such as team.internal."
+msgstr "Use um sufixo privado como equipe.internal."
+
+msgid "When enabled, these names are added to /etc/hosts during the VPN session."
+msgstr "Quando ativado, adiciona estes nomes a /etc/hosts durante a sessão VPN."

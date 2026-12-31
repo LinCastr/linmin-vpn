@@ -14,6 +14,8 @@ type Result<T = ()> = std::result::Result<T, String>;
 const USAGE: &str = "
   up | down                      turn the VPN on or off, and wait for it
   status [--json]                show the VPN state, address and networks
+  hosts [status|preview]         preview local peer names and inspect helper state
+  hosts on [SUFFIX] | off        manage Linux peer names under .internal
   broadcast [status|all]         inspect saved targets or broadcast to all peers
   broadcast include|exclude RID… select outgoing broadcast peers
   server status | official       inspect or restore the official server
@@ -54,6 +56,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(&args[1..]),
+        "hosts" => hosts(&args[1..]),
         "broadcast" => broadcast(&args[1..]),
         "server" => server(&args[1..]),
         "networks" => networks(&args[1..]),
@@ -101,6 +104,38 @@ pub fn run(args: &[String]) -> Option<i32> {
             1
         }
     })
+}
+
+fn hosts(args: &[String]) -> Result {
+    let mut hosts = setup::load().network.hosts;
+    let change = match args {
+        [] => None,
+        [cmd] if cmd == "status" || cmd == "preview" => None,
+        [cmd] if cmd == "off" => Some(false),
+        [cmd] if cmd == "on" => Some(true),
+        [cmd, suffix] if cmd == "on" => {
+            hosts.suffix = suffix.to_ascii_lowercase();
+            Some(true)
+        }
+        _ => return Err("hosts status | preview | on [SUFFIX] | off".into()),
+    };
+    if let Some(enabled) = change {
+        hosts.enabled = enabled;
+        hosts.validate().map_err(|e| e.to_string())?;
+        backend::set_network_options(|options| {
+            options.hosts = hosts.clone();
+            Ok(())
+        })?;
+    }
+    let snap = if linmin_ipc::is_running() { backend::fetch().map_err(|e| e.to_string())? } else { Snapshot::default() };
+    println!("{} {} · {:?}", if hosts.enabled { "enabled" } else { "disabled" }, hosts.suffix, snap.hosts);
+    for (name, ip) in hosts.preview(snap.networks.as_deref().unwrap_or_default(), snap.rid) {
+        println!("{ip}  {name}");
+    }
+    if let Extra::Failed(fault) = snap.hosts {
+        return Err(fault.to_string());
+    }
+    Ok(())
 }
 
 fn broadcast(args: &[String]) -> Result {
@@ -358,6 +393,7 @@ fn status_json(snap: &Snapshot) -> serde_json::Value {
     };
     serde_json::json!({
         "phase": phase, "detail": detail, "reconnecting": snap.reconnecting, "ip": snap.ip,
+        "hosts": snap.hosts,
         "firewall": snap.firewall, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
         "rid": snap.rid, "sent_bytes": snap.sent_bytes, "received_bytes": snap.received_bytes,
         "sent_frames": snap.sent_frames, "received_frames": snap.received_frames, "dropped": snap.dropped,

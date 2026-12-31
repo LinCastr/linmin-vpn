@@ -168,6 +168,9 @@ struct Inner {
     live: Option<RadSnapshot>,
     latencies: HashMap<Ipv4Addr, u32>,
     chats: Chats,
+    hosts: ipc::Extra,
+    #[cfg(target_os = "linux")]
+    host_entries: std::collections::BTreeMap<String, Ipv4Addr>,
     options: ipc::Options,
     applied: AppliedOptions,
     last_request: Instant,
@@ -382,6 +385,9 @@ impl Native {
                 live: None,
                 latencies: HashMap::new(),
                 chats: Chats::default(),
+                hosts: ipc::Extra::Off,
+                #[cfg(target_os = "linux")]
+                host_entries: Default::default(),
                 options: ipc::Options::default(),
                 applied: AppliedOptions::default(),
                 last_request: Instant::now(),
@@ -422,6 +428,9 @@ impl Native {
             s.latencies.clear();
             s.reconnecting = false;
             s.status_failed_since = None;
+            s.hosts = ipc::Extra::Off;
+            #[cfg(target_os = "linux")]
+            s.host_entries.clear();
             s.applied = AppliedOptions::default();
             (s.generation, s.daemon.take(), s.service.take(), s.pending_tap.take())
         };
@@ -442,6 +451,7 @@ impl Native {
     }
 
     fn start(self: &Arc<Self>, options: ipc::Options) -> Result<(), Fault> {
+        options.hosts.validate()?;
         options.broadcast_peers.validate(None)?;
         let generation = {
             let mut s = self.inner.lock().unwrap();
@@ -567,6 +577,10 @@ impl Native {
                 });
             let mut broadcast = None;
             if let Some(options) = &desired {
+                options.hosts.validate()?;
+                if s.options.hosts != options.hosts && matches!(s.hosts, ipc::Extra::Failed(_)) {
+                    s.hosts = ipc::Extra::Off;
+                }
                 let active = matches!(s.phase, Phase::On | Phase::Starting(_)) && s.service.is_some();
                 options.broadcast_peers.validate(active.then_some(s.rid))?;
                 if active && options.broadcast_peers != s.options.broadcast_peers {
@@ -819,6 +833,53 @@ impl Native {
     /// Follows the service.
     pub fn tick(self: &Arc<Self>) {
         self.poll_status(service_status, Instant::now);
+        #[cfg(target_os = "linux")]
+        self.sync_hosts();
+    }
+
+    /// One outstanding operation at most. Consent can take arbitrarily long,
+    /// so never block the status loop or hold a supervisor lock across D-Bus.
+    #[cfg(target_os = "linux")]
+    fn sync_hosts(self: &Arc<Self>) {
+        let mut s = self.inner.lock().unwrap();
+        let Some(daemon) = s.daemon.clone() else { return };
+        if matches!(s.hosts, ipc::Extra::Working | ipc::Extra::Failed(_)) {
+            return;
+        }
+        let entries = if s.options.hosts.enabled && s.phase == Phase::On && !s.reconnecting
+            && s.status_failed_since.is_none() && let Some(live) = &s.live
+        {
+            let nets = networks(live, s.rid, &s.latencies, &s.chats);
+            s.options.hosts.preview(&nets, Some(s.rid))
+        } else {
+            Default::default()
+        };
+        if entries == s.host_entries {
+            return;
+        }
+        let generation = s.generation;
+        let requested = s.options.hosts.clone();
+        s.hosts = ipc::Extra::Working;
+        let me = Arc::clone(self);
+        std::thread::spawn(move || {
+            let result = daemon.set_hosts(&entries);
+            let mut s = me.inner.lock().unwrap();
+            if s.generation != generation {
+                return;
+            }
+            s.hosts = match result {
+                Ok(()) => {
+                    s.host_entries = entries;
+                    if s.host_entries.is_empty() {
+                        ipc::Extra::Off
+                    } else {
+                        ipc::Extra::Active(s.host_entries.len().to_string())
+                    }
+                }
+                Err(e) if requested == s.options.hosts => ipc::Extra::Failed(e),
+                Err(_) => ipc::Extra::Off,
+            };
+        });
     }
 
     fn poll_status(
@@ -967,6 +1028,7 @@ impl Native {
             server: s.server.clone(),
             phase: s.phase.clone(),
             firewall: s.applied.firewall.clone(),
+            hosts: s.hosts.clone(),
             broadcast_peers: s.options.broadcast_peers.clone(),
             lan_broadcast: Some(s.applied.lan_broadcast.clone()),
             blocked: s.applied.blocked.clone(),
@@ -1004,7 +1066,11 @@ impl Native {
             Request::Snapshot => return Ok(Response::Snapshot(Box::new(self.snapshot()))),
             Request::SetServer(choice) => self.set_server(choice)?,
             Request::Start(options) => self.start(options)?,
-            Request::Configure(options) => self.apply_options(None, Some(options))?,
+            Request::Configure(options) => {
+                self.apply_options(None, Some(options))?;
+                #[cfg(target_os = "linux")]
+                self.sync_hosts();
+            }
             Request::Stop => self.close(),
             Request::RetryPeers => self.session_command(Rad::RetryPeers)?,
             Request::Reconnect => self.session_command(Rad::Reconnect)?,

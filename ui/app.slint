@@ -717,6 +717,14 @@ component Reading inherits HorizontalLayout {
 export component AppWindow inherits Window {
     in property <bool> full-mode;
     in-out property <int> section;
+    in property <bool> hosts-enabled;
+    in property <string> hosts-suffix;
+    in property <string> hosts-status;
+    in-out property <bool> show-hosts;
+    in property <bool> suffix-valid;
+    in property <[string]> hosts-preview;
+    callback preview-hosts(string);
+    callback save-hosts(bool, string);
     in-out property <bool> show-broadcast;
     in-out property <int> broadcast-mode;
     in-out property <int> broadcast-count;
@@ -1517,6 +1525,28 @@ export component AppWindow inherits Window {
                             text: @tr("Select peers…");
                             enabled: !root.network-settings-pending;
                             clicked => { root.edit-broadcast(); }
+                        }
+                    }
+                    if Platform.os == OperatingSystemType.linux: HorizontalLayout {
+                        spacing: 12px;
+                        Row {
+                            horizontal-stretch: 1;
+                            title: @tr("Local peer hostnames");
+                            hint: root.hosts-suffix + (root.hosts-status == "" ? "" : " · " + root.hosts-status);
+                            Button {
+                                text: @tr("Preview…");
+                                enabled: !root.network-settings-pending;
+                                clicked => { root.preview-hosts(root.hosts-suffix); root.show-hosts = true; }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Switch {
+                                name: @tr("Local peer hostnames");
+                                checked: root.hosts-enabled;
+                                enabled: !root.network-settings-pending;
+                                toggled => { root.save-hosts(!root.hosts-enabled, root.hosts-suffix); }
+                            }
                         }
                     }
                     Divider {}
@@ -2928,6 +2958,41 @@ export component AppWindow inherits Window {
                 clicked => {
                     root.close-menus();
                     root.open-public();
+                }
+            }
+        }
+    }
+
+    if root.full-mode && root.show-hosts: Dialog {
+        card-width: 490px;
+        title: @tr("Local peer hostnames");
+        accept-text: @tr("Save");
+        accept-enabled: root.suffix-valid;
+        accepted => { root.save-hosts(root.hosts-enabled, suffix.text); root.show-hosts = false; }
+        cancelled => { root.show-hosts = false; }
+        error: !root.suffix-valid ? @tr("Use a private suffix such as team.internal.") : "";
+        Field {
+            label: @tr("Domain suffix");
+            suffix := LineEdit {
+                text: root.hosts-suffix;
+                height: 32px;
+                accessible-label: @tr("Domain suffix");
+                init => { self.focus(); }
+                edited(value) => { root.preview-hosts(value); }
+            }
+        }
+        Text {
+            text: @tr("When enabled, these names are added to /etc/hosts during the VPN session.");
+            wrap: word-wrap; font-size: 12px; color: Theme.dim;
+        }
+        if root.suffix-valid && root.hosts-preview.length == 0: Detail { text: @tr("Connect to see peers."); }
+        if root.hosts-preview.length > 0: ScrollView {
+            height: min(200px, root.hosts-preview.length * 30px);
+            VerticalLayout {
+                padding-right: 12px;
+                alignment: start;
+                for entry in root.hosts-preview: Text {
+                    height: 30px; text: entry; overflow: elide; font-size: 13px; color: Theme.text; vertical-alignment: center;
                 }
             }
         }

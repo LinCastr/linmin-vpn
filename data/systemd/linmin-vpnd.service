@@ -22,7 +22,8 @@ IPAddressDeny=any
 DevicePolicy=closed
 DeviceAllow=/dev/net/tun rw
 
-# Everything is read-only except the settings of network interfaces.
+# Only the existing hosts file is writable under /etc. No directory access.
+ReadWritePaths=-/etc/hosts
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
