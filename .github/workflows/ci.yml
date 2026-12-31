@@ -49,6 +49,16 @@ jobs:
           for po in lang/*/LC_MESSAGES/*.po; do msgfmt --check -o /dev/null "$po"; done
           packaging/check-versions.sh
 
+  nix:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build the Nix package
+        run: nix build --no-update-lock-file --no-link -L
+      - name: Check the NixOS module and installed services
+        run: nix flake check --no-update-lock-file -L
+
   rpm:
     runs-on: ubuntu-24.04
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
