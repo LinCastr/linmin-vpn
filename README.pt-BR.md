@@ -6,7 +6,7 @@
 
 **Um cliente Linux nativo e leve para o [Radmin VPN](https://www.radmin-vpn.com/).**
 
-[English](README.md) · **Português**
+[English](README.md) · **Português** · [Русский](README.ru.md)
 
 ![Linux](https://img.shields.io/badge/platform-Linux-35373b?style=flat-square&logo=linux&logoColor=white)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-35373b?style=flat-square&logo=rust&logoColor=white)
@@ -18,9 +18,9 @@
 
 <div align="center">
 
-<img src="assets/screenshots/networks.png" width="270" alt="A janela principal: nome e endereço deste computador e três redes com seus membros">
-<img src="assets/screenshots/members.png" width="270" alt="O menu de um membro: conversa, ping, administrador, remover da rede">
-<img src="assets/screenshots/chat.png" width="270" alt="A conversa de uma rede">
+<img src="assets/screenshots/pt-BR/networks.png" width="270" alt="A janela principal: nome e endereço deste computador e três redes com seus membros">
+<img src="assets/screenshots/pt-BR/members.png" width="270" alt="O menu de um membro: conversa, ping, testar porta, administrador, remover da rede">
+<img src="assets/screenshots/pt-BR/chat.png" width="270" alt="A conversa de uma rede">
 
 </div>
 
