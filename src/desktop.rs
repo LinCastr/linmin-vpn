@@ -924,34 +924,65 @@ fn run_check(ui: &AppWindow, fix: bool) {
     });
 }
 
-fn init_window() -> AppWindow {
+fn has_display_env() -> bool {
+    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+fn find_wayland_socket() -> Option<String> {
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    let entries = std::fs::read_dir(runtime).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let s = name.to_string_lossy();
+        if s.starts_with("wayland-") && !s.ends_with(".lock") {
+            return Some(s.into_owned());
+        }
+    }
+    None
+}
+
+fn wait_for_display(timeout: std::time::Duration) -> bool {
     let start = std::time::Instant::now();
     loop {
         // At login the process may start before WAYLAND_DISPLAY/DISPLAY reach
         // its environment. Look for the compositor's socket instead.
-        if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none()
-            && let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR")
-                && let Ok(entries) = std::fs::read_dir(&runtime) {
-                    for entry in entries.flatten() {
-                        let name = entry.file_name();
-                        let s = name.to_string_lossy();
-                        if s.starts_with("wayland-") && !s.ends_with(".lock") {
-                            unsafe {
-                                std::env::set_var("WAYLAND_DISPLAY", s.as_ref());
-                            }
-                            break;
-                        }
-                    }
-                }
-        match AppWindow::new() {
-            Ok(ui) => return ui,
-            Err(_e) if start.elapsed() < std::time::Duration::from_secs(6) => {
-                std::thread::sleep(std::time::Duration::from_millis(200));
+        if has_display_env() {
+            return true;
+        }
+        if let Some(socket) = find_wayland_socket() {
+            unsafe {
+                std::env::set_var("WAYLAND_DISPLAY", socket);
             }
-            Err(e) => {
-                eprintln!("linmin-vpn: could not open a window (no display?): {e}");
-                std::process::exit(1);
-            }
+            return true;
+        }
+        if start.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+fn init_window(wait_for_compositor: bool) -> AppWindow {
+    let timeout = if wait_for_compositor {
+        std::time::Duration::from_secs(6)
+    } else {
+        std::time::Duration::ZERO
+    };
+    if !wait_for_display(timeout) {
+        eprintln!("linmin-vpn: no display found (WAYLAND_DISPLAY and DISPLAY are not set).");
+        eprintln!("For terminal use, run linmin-vpn --help (for example: linmin-vpn up, linmin-vpn status).");
+        std::process::exit(1);
+    }
+    // Call AppWindow::new() once: Winit refuses to recreate its EventLoop after
+    // a failed attempt, which would hide the original error behind a misleading one.
+    match AppWindow::new() {
+        Ok(ui) => ui,
+        Err(e) => {
+            eprintln!("linmin-vpn: could not open a window (no display?): {e}");
+            eprintln!("For terminal use, run linmin-vpn --help.");
+            std::process::exit(1);
         }
     }
 }
@@ -983,7 +1014,7 @@ pub fn run(args: &[String]) {
     if !snapshot {
         update::refresh_icon();
     }
-    let ui = init_window();
+    let ui = init_window(tray_only);
     let network_queue = NetworkQueue::new(&ui);
     // Only works once the platform exists (AppWindow::new creates it).
     let _ = slint::set_xdg_app_id(std::env::var("LINMIN_APP_ID").unwrap_or_else(|_| "linmin-vpn".into()));
