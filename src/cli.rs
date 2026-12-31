@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use linmin_ipc::{Channel, Extra, Fault, FaultCode, Network, Node, Phase, Request, Snapshot, Verdict};
 
-use crate::{backend, health, i18n, report, setup, tr};
+use crate::{backend, health, i18n, portcheck, report, setup, tr};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -21,6 +21,7 @@ const USAGE: &str = "
   disconnect NAME                disconnect a network and keep its membership
   leave NAME                     leave a network
   block PERSON | unblock PERSON  by name or address: nothing of theirs gets here
+  port PERSON PORT [--udp]       test if a peer's TCP or UDP port responds
   check | tune                   check the connection | and fix what can be fixed
   report                         a report without personal data, for bug reports
   reset-radmin --new-identity    new identity | undo-reset goes back
@@ -57,6 +58,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "leave" => leave(&args[1..]),
         "block" => block_person(&args[1..], true),
         "unblock" => block_person(&args[1..], false),
+        "port" => check_port(&args[1..]),
         "--help" | "-h" | "help" => {
             print_help();
             Ok(())
@@ -442,9 +444,40 @@ fn find_network<'a>(snap: &'a Snapshot, name: &str) -> Result<&'a Network> {
 /// Works with the VPN off too, when it gets an address.
 pub fn block_person(args: &[String], on: bool) -> Result {
     let (who, _) = name_and_flag(args, "")?;
-    let ip = match who.parse::<Ipv4Addr>() {
-        Ok(ip) if ip.octets()[0] == 26 => ip,
-        Ok(_) => return Err(tr!(
+    let ip = resolve_peer_ip(&who)?;
+    backend::block(ip, on)
+}
+
+pub fn check_port(args: &[String]) -> Result {
+    let mut udp = false;
+    let mut positional = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--udp" => udp = true,
+            "--tcp" => udp = false,
+            other if other.starts_with('-') => {
+                return Err(format!("unknown flag: {other}; expected --tcp or --udp"));
+            }
+            other => positional.push(other),
+        }
+    }
+    if positional.len() != 2 {
+        return Err("usage: linmin-vpn port PERSON PORT [--udp]".into());
+    }
+    let ip = resolve_peer_ip(positional[0])?;
+    let port = portcheck::parse_port(positional[1])?;
+    let res = portcheck::check(ip, port, udp, portcheck::DEFAULT_TIMEOUT);
+    println!("{} — {}", res.endpoint(), res.message());
+    match res.state {
+        portcheck::PortState::Open => Ok(()),
+        _ => Err(res.message()),
+    }
+}
+
+fn resolve_peer_ip(who: &str) -> Result<Ipv4Addr> {
+    match who.parse::<Ipv4Addr>() {
+        Ok(ip) if ip.octets()[0] == 26 => Ok(ip),
+        Ok(_) => Err(tr!(
             "{who} is not a Radmin address",
             "{who} não é um endereço do Radmin",
             "{who} no es una dirección de Radmin",
@@ -457,7 +490,7 @@ pub fn block_person(args: &[String], on: bool) -> Result {
             let mut people: Vec<&Node> = snap.networks.iter().flatten().flat_map(|n| &n.nodes).filter(|n| n.ip != snap.ip).collect();
             people.sort_by_key(|n| n.id);
             people.dedup_by_key(|n| n.id);
-            let node = pick(&who, people, |n| (n.alias.clone(), n.id.to_string()))?;
+            let node = pick(who, people, |n| (n.alias.clone(), n.id.to_string()))?;
             node.ip.ok_or_else(|| tr!(
                 "{who} has no address yet",
                 "{who} ainda não tem endereço",
@@ -465,10 +498,9 @@ pub fn block_person(args: &[String], on: bool) -> Result {
                 "у {who} ещё нет адреса",
                 "{who} n'a pas encore d'adresse",
                 "{who} hat noch keine Adresse"
-            ))?
+            ))
         }
-    };
-    backend::block(ip, on)
+    }
 }
 
 /// The only one with that name, if need be whatever the case, or with that id.

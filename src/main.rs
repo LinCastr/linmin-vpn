@@ -8,6 +8,7 @@ mod backend;
 mod cli;
 mod health;
 mod i18n;
+mod portcheck;
 mod report;
 mod setup;
 
