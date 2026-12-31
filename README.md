@@ -91,6 +91,9 @@ rules under **Policies & Diagnostics**. They belong to the current VPN profile.
 **Force relay** reconnects an active VPN. Live logs can contain identifying details.
 Use **Copy sanitized report** and review the result before sharing it.
 
+See the [technical roadmap](ROADMAP.md) for custom coordination servers, outgoing
+broadcast selection, private Linux hostnames and experimental route previews.
+
 ### NixOS
 
 On x86_64 Linux, run `nix build` or `nix run . -- --version` from this checkout.
