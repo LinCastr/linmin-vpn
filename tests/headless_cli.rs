@@ -11,11 +11,12 @@ fn manages_networks_without_a_desktop_session() {
     let runtime = std::env::temp_dir().join(format!("linmin-cli-{}", std::process::id()));
     std::fs::create_dir(&runtime).unwrap();
     std::fs::create_dir(runtime.join("linmin-vpn")).unwrap();
-    let cli = |args: &[&str], input: Option<&str>| -> Output {
+    let run = |args: &[&str], input: Option<&str>| -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_linmin-vpn"))
             .args(args)
             .env("XDG_RUNTIME_DIR", &runtime)
             .env("XDG_CONFIG_HOME", &runtime)
+            .env("LC_ALL", "C")
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
@@ -27,13 +28,23 @@ fn manages_networks_without_a_desktop_session() {
         if let Some(input) = input {
             child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
         }
-        let output = child.wait_with_output().unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let cli = |args: &[&str], input: Option<&str>| -> Output {
+        let output = run(args, input);
         assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
         output
     };
-    let status = || -> serde_json::Value { serde_json::from_slice(&cli(&["status"], None).stdout).unwrap() };
+    let status = || -> serde_json::Value { serde_json::from_slice(&cli(&["status", "--json"], None).stdout).unwrap() };
+    let status_text = || String::from_utf8(cli(&["status"], None).stdout).unwrap();
     assert_eq!(cli(&[], None).stdout, cli(&["--help"], None).stdout);
     assert_eq!(status()["phase"], "off");
+    assert_eq!(status_text(), "VPN             Off\n");
+    for command in ["create", "join", "connect", "disconnect"] {
+        let output = run(&[command, "Friends LAN"], None);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.stderr, b"linmin-vpn: The VPN is off. Run `linmin-vpn up` first.\n");
+    }
 
     let listener = UnixListener::bind(runtime.join("linmin-vpn/supervisor.sock")).unwrap();
     let created = NetworkId([1; 16]);
@@ -48,6 +59,7 @@ fn manages_networks_without_a_desktop_session() {
                 Request::Hello => Response::Hello { version: env!("CARGO_PKG_VERSION").into() },
                 Request::Start(_) => {
                     snap.phase = Phase::On;
+                    snap.ip = Some([26, 0, 0, 1].into());
                     Response::Done
                 }
                 Request::Snapshot => Response::Snapshot(Box::new(snap.clone())),
@@ -80,7 +92,7 @@ fn manages_networks_without_a_desktop_session() {
         }
     });
 
-    cli(&["up"], None);
+    assert_eq!(cli(&["up"], None).stdout, b"VPN address: 26.0.0.1\n");
     cli(&["create", "Server LAN"], Some("test-password\n"));
     cli(&["join", "Friends LAN"], Some("test-password\n"));
     cli(&["disconnect", "friends lan"], None);
@@ -88,6 +100,14 @@ fn manages_networks_without_a_desktop_session() {
     assert_eq!(snap["phase"], "on");
     assert_eq!(snap["networks"][0]["disabled"], false);
     assert_eq!(snap["networks"][1]["disabled"], true);
+    let text = status_text();
+    assert!(text.contains("VPN             Connected\n"));
+    assert!(text.contains("  Server LAN  0/0\n"));
+    assert!(text.contains("  Friends LAN  0/0  disabled\n"));
+    let plain = String::from_utf8(cli(&["networks"], None).stdout).unwrap();
+    assert_eq!(plain, "Server LAN  0/0\nFriends LAN  0/0  disabled\n");
+    let with_ids = String::from_utf8(cli(&["networks", "--ids"], None).stdout).unwrap();
+    assert_eq!(with_ids, format!("Server LAN  0/0  [{created}]\nFriends LAN  0/0  disabled  [{joined}]\n"));
     cli(&["connect", &joined.to_string()], None);
     assert_eq!(status()["networks"][1]["disabled"], false);
     cli(&["down"], None);
