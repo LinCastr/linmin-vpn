@@ -33,7 +33,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "linmin-vpn";
-  version = "1.0.3";
+  version = "1.1.0";
   src = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [

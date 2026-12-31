@@ -1,7 +1,7 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        1.0.3
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later AND MIT
@@ -89,6 +89,13 @@ ln -s ../../libexec/linmin-vpn/linmin-vpnd %{buildroot}%{_prefix}/lib/linmin-vpn
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Thu Dec 31 2026 LinCastr <lincastr@users.noreply.github.com> - 1.1.0-1
+- Headless server packages (.deb and .tar.gz) with systemd and SSH group access
+- Readable default output for `status`, `--json` for scripts, `networks --ids`, and VPN address on `up`
+- Clear message when launched without a display instead of retrying Winit
+- Experimental macOS support (confirmed on Apple silicon)
+- Nix flake and NixOS module
+
 * Tue Dec 29 2026 LinCastr <lincastr@users.noreply.github.com> - 1.0.3-1
 - Bring an old installed icon up to date
 
