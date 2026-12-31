@@ -668,3 +668,24 @@ msgstr "Укажите частный суффикс, например team.inte
 
 msgid "When enabled, these names are added to /etc/hosts during the VPN session."
 msgstr "Если включено, эти имена добавляются в /etc/hosts на время VPN-сеанса."
+
+msgid "Routing (experimental)"
+msgstr "Маршрутизация (эксперимент)"
+
+msgid "Preview only. No routes will change."
+msgstr "Только просмотр. Маршруты не изменятся."
+
+msgid "Gateway peer VPN address"
+msgstr "VPN-адрес узла шлюза"
+
+msgid "Private subnets (CIDR) or exit"
+msgstr "Частные подсети (CIDR) или exit"
+
+msgid "Via peer"
+msgstr "Через узел"
+
+msgid "Bypass"
+msgstr "Вне туннеля"
+
+msgid "Check the connected peer, private subnets and endpoint availability."
+msgstr "Проверьте подключённый узел, частные подсети и доступность адресов."

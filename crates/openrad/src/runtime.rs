@@ -127,6 +127,9 @@ pub struct Traffic {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Current control socket and advertised UDP discovery addresses.
+    #[serde(default)]
+    pub control_endpoints: Option<BTreeSet<Ipv4Addr>>,
     pub vip: Option<Ipv4Addr>,
     pub networks: Vec<Network>,
     pub roles: BTreeMap<String, BTreeMap<u64, u32>>,
@@ -1654,6 +1657,10 @@ pub fn run(
     session.stream.sustain();
     diagnostics.event("session_attached", json!({"latency_ms": session.latency, "peers": membership.peers.len(), "networks": membership.networks.len()}));
     let mut snapshot = Snapshot {
+        control_endpoints: session.stream.socket.peer_addr().ok().and_then(|addr| {
+            let std::net::IpAddr::V4(home) = addr.ip().to_canonical() else { return None };
+            Some(session.ues.iter().copied().chain([home]).collect())
+        }),
         vip: Some(vip),
         latency_ms: session.latency,
         restricted_traffic: options.traffic_peers.is_some(),

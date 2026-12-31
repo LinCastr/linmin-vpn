@@ -668,3 +668,24 @@ msgstr "Utilisez un suffixe privé comme equipe.internal."
 
 msgid "When enabled, these names are added to /etc/hosts during the VPN session."
 msgstr "Si activé, ces noms sont ajoutés à /etc/hosts pendant la session VPN."
+
+msgid "Routing (experimental)"
+msgstr "Routage (expérimental)"
+
+msgid "Preview only. No routes will change."
+msgstr "Aperçu seul. Aucune route ne sera modifiée."
+
+msgid "Gateway peer VPN address"
+msgstr "Adresse VPN du pair passerelle"
+
+msgid "Private subnets (CIDR) or exit"
+msgstr "Sous-réseaux privés (CIDR) ou exit"
+
+msgid "Via peer"
+msgstr "Via le pair"
+
+msgid "Bypass"
+msgstr "Hors tunnel"
+
+msgid "Check the connected peer, private subnets and endpoint availability."
+msgstr "Vérifiez le pair connecté, les sous-réseaux privés et la disponibilité des adresses."

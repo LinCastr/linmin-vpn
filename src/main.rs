@@ -10,6 +10,7 @@ mod health;
 mod i18n;
 mod portcheck;
 mod report;
+mod routes;
 mod setup;
 
 #[cfg(feature = "desktop")]

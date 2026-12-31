@@ -717,6 +717,16 @@ component Reading inherits HorizontalLayout {
 export component AppWindow inherits Window {
     in property <bool> full-mode;
     in-out property <int> section;
+    in-out property <bool> show-routes;
+    in-out property <string> via-routes;
+    in-out property <string> bypass-routes;
+    in-out property <bool> route-error;
+    callback plan-routes(string, string);
+    function clear-plan() {
+        root.route-error = false;
+        root.via-routes = "";
+        root.bypass-routes = "";
+    }
     in property <bool> hosts-enabled;
     in property <string> hosts-suffix;
     in property <string> hosts-status;
@@ -1601,6 +1611,15 @@ export component AppWindow inherits Window {
                             horizontal-stretch: 1;
                             alignment: start;
                             spacing: 8px;
+                            if Platform.os == OperatingSystemType.linux: Row {
+                                title: @tr("Routing (experimental)");
+                                hint: @tr("Preview only. No routes will change.");
+                                Button {
+                                    text: @tr("Preview…");
+                                    enabled: root.phase == 2 && root.session.ready;
+                                    clicked => { root.clear-plan(); root.show-routes = true; }
+                                }
+                            }
                             SectionLabel { text: @tr("Stealth blocks"); height: 25px; }
                             Text {
                                 text: @tr("Drop traffic by VPN address. Choose a direction from the peer menu.");
@@ -2959,6 +2978,42 @@ export component AppWindow inherits Window {
                     root.close-menus();
                     root.open-public();
                 }
+            }
+        }
+    }
+
+    if root.full-mode && root.show-routes: Dialog {
+        card-width: 490px;
+        title: @tr("Routing (experimental)");
+        accept-text: @tr("Preview…");
+        accept-enabled: gateway.text != "" && ranges.text != "";
+        accepted => { root.plan-routes(gateway.text, ranges.text); }
+        cancelled => { root.show-routes = false; }
+        error: root.route-error ? @tr("Check the connected peer, private subnets and endpoint availability.") : "";
+        Text { text: @tr("Preview only. No routes will change."); color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+        Field {
+            label: @tr("Gateway peer VPN address");
+            gateway := LineEdit {
+                height: 32px;
+                accessible-label: @tr("Gateway peer VPN address");
+                init => { self.focus(); }
+                edited(value) => { root.clear-plan(); }
+            }
+        }
+        Field {
+            label: @tr("Private subnets (CIDR) or exit");
+            ranges := LineEdit {
+                height: 32px; placeholder-text: "10.0.0.0/8 192.168.1.0/24";
+                accessible-label: @tr("Private subnets (CIDR) or exit");
+                edited(value) => { root.clear-plan(); }
+            }
+        }
+        if root.via-routes != "": ScrollView {
+            height: 110px;
+            VerticalLayout {
+                alignment: start; spacing: 6px; padding-right: 12px;
+                Text { text: @tr("Via peer") + " · " + root.via-routes; font-size: 12px; color: Theme.text; wrap: word-wrap; }
+                Text { text: @tr("Bypass") + " · " + root.bypass-routes; font-size: 12px; color: Theme.dim; wrap: word-wrap; }
             }
         }
     }

@@ -292,6 +292,9 @@ pub struct Snapshot {
     /// Selected bootstrap, not an assigned home server. Absent on older supervisors.
     #[serde(default)]
     pub server: Option<Server>,
+    /// IPv4 control, coordinator, peer and relay endpoints, if all are known.
+    #[serde(default)]
+    pub underlay: Option<std::collections::BTreeSet<Ipv4Addr>>,
     pub phase: Phase,
     /// The VPN was on and is on its way back by itself.
     #[serde(default)]

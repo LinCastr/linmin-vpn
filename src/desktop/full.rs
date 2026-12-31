@@ -83,6 +83,23 @@ fn preview_hosts(ui: &AppWindow, suffix: &str, snap: &Snapshot) {
 
 pub(super) fn bind(ui: &AppWindow, queue: NetworkQueue) {
     let weak = ui.as_weak();
+    ui.on_plan_routes(move |peer, ranges| {
+        let ui = weak.unwrap();
+        let inputs: Vec<_> = ranges.split_whitespace().collect();
+        match crate::routes::preview(&backend::latest().unwrap_or_default(), peer.trim(), &inputs) {
+            Ok(plan) => {
+                let (via, bypass) = plan.summary();
+                ui.set_route_error(false);
+                ui.set_via_routes(via.into());
+                ui.set_bypass_routes(bypass.into());
+            }
+            Err(_) => {
+                ui.set_via_routes("".into());
+                ui.set_route_error(true);
+            }
+        }
+    });
+    let weak = ui.as_weak();
     ui.on_preview_hosts(move |suffix| {
         preview_hosts(&weak.unwrap(), &suffix, &backend::latest().unwrap_or_default());
     });

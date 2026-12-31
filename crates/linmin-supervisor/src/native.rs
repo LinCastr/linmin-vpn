@@ -1025,6 +1025,7 @@ impl Native {
         let live = s.live.as_ref().filter(|_| status_available);
         let traffic = live.map(|l| &l.traffic);
         Snapshot {
+            underlay: live.and_then(underlay),
             server: s.server.clone(),
             phase: s.phase.clone(),
             firewall: s.applied.firewall.clone(),
@@ -1214,6 +1215,22 @@ fn member(id: ipc::NetworkId, member: u64, action: MemberActionWire) -> Result<(
     command(Rad::Member { network: id.to_string(), member, action }).map(|_| ())
 }
 
+fn underlay(live: &RadSnapshot) -> Option<std::collections::BTreeSet<Ipv4Addr>> {
+    let mut endpoints = live.control_endpoints.clone()?;
+    for peer in live.peers.values() {
+        if let Some(server) = &peer.peer.server {
+            endpoints.insert(server.parse().ok()?);
+        }
+        // Native IPv6 is outside the IPv4 plan.
+        if peer.status == PeerState::Connected
+            && let std::net::IpAddr::V4(ip) = peer.endpoint?.ip().to_canonical()
+        {
+            endpoints.insert(ip);
+        }
+    }
+    Some(endpoints)
+}
+
 /// openrad's roles: 0 waits for approval, 1 member, 2 administrator.
 fn networks(live: &RadSnapshot, own: u64, latencies: &HashMap<Ipv4Addr, u32>, chats: &Chats) -> Vec<ipc::Network> {
     live.networks
@@ -1360,6 +1377,25 @@ mod fork_regressions {
         assert_eq!(node.transport, Some(ipc::Transport::DirectUdp));
         assert_eq!(node.endpoint, live.peers[&7].endpoint);
         assert_eq!(node.detail, "ready");
+    }
+
+    #[test]
+    fn underlay_includes_home_coordination_and_peer_or_relay() {
+        let mut live = RadSnapshot {
+            control_endpoints: Some([[192, 0, 2, 1].into()].into()),
+            ..Default::default()
+        };
+        live.peers.insert(2, openrad::runtime::PeerView {
+            peer: openrad::protocol::Peer {
+                rid: 2, name: String::new(), vip: [26, 0, 0, 2].into(), server: Some("192.0.2.2".into()),
+                state: 1, network_ids: Default::default(),
+            },
+            status: PeerState::Connected, detail: String::new(),
+            transport: Some(openrad::peer::TransportPath::Relay), endpoint: None,
+        });
+        assert_eq!(underlay(&live), None);
+        live.peers.get_mut(&2).unwrap().endpoint = Some(([192, 0, 2, 3], 4096).into());
+        assert_eq!(underlay(&live), Some([[192,0,2,1].into(), [192,0,2,2].into(), [192,0,2,3].into()].into()));
     }
 
     #[test]

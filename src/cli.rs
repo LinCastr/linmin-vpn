@@ -14,6 +14,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 const USAGE: &str = "
   up | down                      turn the VPN on or off, and wait for it
   status [--json]                show the VPN state, address and networks
+  routes plan PEER exit|CIDR…    experimental Linux preview only, no changes
   hosts [status|preview]         preview local peer names and inspect helper state
   hosts on [SUFFIX] | off        manage Linux peer names under .internal
   broadcast [status|all]         inspect saved targets or broadcast to all peers
@@ -56,6 +57,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(&args[1..]),
+        "routes" => routes(&args[1..]),
         "hosts" => hosts(&args[1..]),
         "broadcast" => broadcast(&args[1..]),
         "server" => server(&args[1..]),
@@ -104,6 +106,20 @@ pub fn run(args: &[String]) -> Option<i32> {
             1
         }
     })
+}
+
+fn routes(args: &[String]) -> Result {
+    let [action, peer, destinations @ ..] = args else {
+        return Err("routes plan PEER exit | CIDR… (experimental preview only)".into());
+    };
+    if action != "plan" || destinations.is_empty() {
+        return Err("only routes plan PEER exit | CIDR… is supported".into());
+    }
+    let snap = backend::fetch().map_err(|e| e.to_string())?;
+    let ranges: Vec<_> = destinations.iter().map(String::as_str).collect();
+    let plan = crate::routes::preview(&snap, peer, &ranges).map_err(|e| e.to_string())?;
+    println!("{}", serde_json::json!({"experimental": true, "applied": false, "plan": plan}));
+    Ok(())
 }
 
 fn hosts(args: &[String]) -> Result {
