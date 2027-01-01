@@ -20,10 +20,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Tag and versions agree
         run: packaging/check-versions.sh "$GITHUB_REF"
-      - name: Build
+      - name: Build archives, Debian packages, AppImage and Flatpak
         run: |
           docker build -f Dockerfile.release --no-cache --output dist \
             --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .
+          test -s dist/linmin-vpn-x86_64.AppImage
+          test -s dist/linmin-vpn-x86_64.flatpak
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-${{ matrix.attempt }}

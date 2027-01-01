@@ -77,6 +77,20 @@ The first time you turn the VPN on, it asks for your password once to install th
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
 
+### AppImage and Flatpak
+
+On x86_64 Linux, download the AppImage and verify it against the release's
+`SHA256SUMS`. It uses the same system libraries as the desktop archive.
+
+```bash
+chmod +x linmin-vpn-x86_64.AppImage
+./linmin-vpn-x86_64.AppImage
+```
+
+Without FUSE, add `--appimage-extract-and-run`. On NixOS, use `appimage-run`.
+The [experimental Flatpak](packaging/flatpak/README.md) requires the network
+service on the host and grants access to all devices for `/dev/net/tun`.
+
 ### NixOS
 
 On x86_64 Linux, run `nix build` or `nix run . -- --version` from this checkout.
