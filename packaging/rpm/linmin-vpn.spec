@@ -8,7 +8,7 @@ License:        GPL-3.0-or-later AND MIT
 URL:            https://github.com/LinCastr/linmin-vpn
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.gz
-ExclusiveArch:  x86_64
+ExclusiveArch:  x86_64 aarch64
 
 BuildRequires:  cargo
 BuildRequires:  gcc

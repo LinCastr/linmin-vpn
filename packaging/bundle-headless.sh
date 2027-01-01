@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 target="${1:-target/headless/release}"
-name=linmin-vpn-headless-x86_64.tar.gz
+arch=$(uname -m)
+name=linmin-vpn-headless-$arch.tar.gz
 epoch="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
@@ -13,7 +14,8 @@ root="$stage/linmin-vpn-headless"
 install -Dm755 "$target/linmin-vpn" "$root/bin/linmin-vpn"
 install -Dm755 "$target/linmin-supervisor" "$root/lib/linmin-vpn/linmin-supervisor"
 install -Dm755 "$target/linmin-vpnd" "$root/lib/linmin-vpn/linmin-vpnd"
-install -Dm755 packaging/install-headless.sh "$root/install.sh"
+sed "s/@ARCH@/$arch/g" packaging/install-headless.sh > "$root/install.sh"
+chmod 755 "$root/install.sh"
 install -Dm644 LICENSE "$root/licenses/LICENSE"
 install -Dm644 crates/openrad/LICENSE "$root/licenses/LICENSE.openrad"
 

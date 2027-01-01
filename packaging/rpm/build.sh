@@ -15,4 +15,4 @@ tar --create --gzip --directory "$top" --sort=name --owner=0 --group=0 --mtime="
   --file "$top/SOURCES/linmin-vpn-$version-vendor.tar.gz" vendor
 rpmbuild -bb --define "_topdir $top" --define "_buildhost localhost" \
   --define "use_source_date_epoch_as_buildtime 1" packaging/rpm/linmin-vpn.spec
-cp "$top"/RPMS/x86_64/*.rpm dist/
+cp "$top"/RPMS/"$(rpm --eval '%{_arch}')"/*.rpm dist/

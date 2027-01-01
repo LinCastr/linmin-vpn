@@ -12,14 +12,17 @@ set -euo pipefail
 REPO="LinCastr/linmin-vpn"
 PREFIX="${PREFIX:-$HOME/.local}"
 VERSION="${LINMIN_VERSION:-latest}"
-ASSET="linmin-vpn-x86_64.tar.gz"
 
 say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = "Linux" ]   || die "Linux only."
-[ "$(uname -m)" = "x86_64" ]  || die "only x86_64 builds are published."
+arch=$(uname -m)
+case "$arch" in
+    x86_64|aarch64) ASSET="linmin-vpn-$arch.tar.gz" ;;
+    *) die "only x86_64 and aarch64 builds are published." ;;
+esac
 [ "$(id -u)" -ne 0 ]          || die "run as your normal user, not root."
 command -v curl >/dev/null    || die "curl is required."
 command -v sha256sum >/dev/null || die "sha256sum is required."
