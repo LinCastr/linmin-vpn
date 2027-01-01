@@ -69,6 +69,18 @@ curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh
 
 При первом включении VPN приложение один раз запросит пароль для установки сетевой службы. Команда `linmin-vpn install-service` делает то же самое из терминала; в пакетах для дистрибутивов служба уже включена.
 
+### AppImage и Flatpak
+
+На Linux x86_64 скачайте AppImage и сверьте контрольную сумму с `SHA256SUMS` из того же релиза. Для запуска нужны те же системные библиотеки, что и для версии из архива.
+
+```bash
+chmod +x linmin-vpn-x86_64.AppImage
+./linmin-vpn-x86_64.AppImage
+```
+
+Без FUSE добавьте параметр `--appimage-extract-and-run`. На NixOS используйте `appimage-run`.
+Для [экспериментального Flatpak](packaging/flatpak/README.md) установите сетевую службу в основной системе. Для работы с `/dev/net/tun` приложение получает доступ ко всем устройствам.
+
 ### Установка на сервер без графического интерфейса
 
 Серверный архив работает на x86_64 Linux с glibc 2.35+, systemd, системной шиной D-Bus, Polkit, `iproute2` и `/dev/net/tun`. Графический сервер и графический агент аутентификации не требуются.

@@ -49,6 +49,22 @@ jobs:
           for po in lang/*/LC_MESSAGES/*.po; do msgfmt --check -o /dev/null "$po"; done
           packaging/check-versions.sh
 
+  portable:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build and test AppImage and Flatpak
+        run: |
+          docker build -f Dockerfile.release --target portable --output dist \
+            --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: portable-x86_64
+          path: |
+            dist/*.AppImage
+            dist/*.flatpak
+          if-no-files-found: error
+
   # Experimental: these are the only Macs that anything here has run on.
   macos:
     # GitHub is short of Macs and cancels a job that waits 15 minutes for one
