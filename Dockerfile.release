@@ -1,13 +1,13 @@
-# The release build: the desktop and headless archives, the single file older versions update to, and
-# the .deb. Everything that decides the bytes is pinned here or in the source,
-# except the Ubuntu packages, which only follow 22.04's own updates.
+# The release build: the desktop and headless archives, the legacy updater
+# binary, Debian packages, AppImage and Flatpak. Build inputs are pinned here
+# or in the source, except for Ubuntu packages from each base image's updates.
 #
 #   docker build -f Dockerfile.release --output dist \
 #     --build-arg SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) .
 #
 # Podman takes the same arguments. Ubuntu 22.04 sets the glibc floor, 2.35.
 
-FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS builder
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS desktop
 
 ARG SOURCE_DATE_EPOCH
 ARG RUSTUP_VERSION=1.29.4
@@ -46,10 +46,31 @@ COPY . .
 RUN test -n "$SOURCE_DATE_EPOCH" || { echo "pass --build-arg SOURCE_DATE_EPOCH=…" >&2; exit 1; }
 RUN packaging/build.sh
 RUN packaging/check-glibc.sh "$MAX_GLIBC"
-RUN packaging/bundle.sh && packaging/deb/build.sh
+RUN packaging/bundle.sh
+
+# Package the same desktop binaries with Ubuntu 24.04's Flatpak and Python.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS packager
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl desktop-file-utils faketime flatpak libfontconfig1 \
+    libxkbcommon0 ostree python3-yaml squashfs-tools
+WORKDIR /build
+ARG SOURCE_DATE_EPOCH
+COPY Cargo.toml .
+COPY packaging/portable.py packaging/
+COPY packaging/flatpak/*.yml packaging/flatpak/
+COPY --from=desktop /build/dist/linmin-vpn-*.tar.gz dist/
+RUN --mount=type=tmpfs,target=/tmp python3 packaging/portable.py
+
+# CI can stop here without building the headless client and Debian packages.
+FROM scratch AS portable
+COPY --from=packager /build/dist/*.AppImage /build/dist/*.flatpak /
+
+FROM desktop AS builder
+RUN packaging/deb/build.sh
 RUN packaging/build.sh --no-default-features --target-dir target/headless
 RUN packaging/check-glibc.sh "$MAX_GLIBC" target/headless/release && packaging/bundle-headless.sh \
     && packaging/deb/build.sh --headless
 
 FROM scratch
 COPY --from=builder /build/dist/ /
+COPY --from=portable / /

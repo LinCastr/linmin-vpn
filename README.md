@@ -154,6 +154,20 @@ reboot, run `linmin-vpn up` to reconnect. For service logs use
 `sudo journalctl -u linmin-vpnd.service`. The `.deb` calls the user unit
 `linmin-vpn-supervisor.service`.
 
+### AppImage and Flatpak
+
+On x86_64 or ARM64 Linux, download the matching AppImage and verify it against the release's
+`SHA256SUMS`. It uses the same system libraries as the desktop archive.
+
+```bash
+chmod +x "linmin-vpn-$(uname -m).AppImage"
+"./linmin-vpn-$(uname -m).AppImage"
+```
+
+Without FUSE, add `--appimage-extract-and-run`. On NixOS, use `appimage-run`.
+The [experimental Flatpak](packaging/flatpak/README.md) requires the network
+service on the host and grants access to all devices for `/dev/net/tun`.
+
 ### Command-Line Interface
 
 Linmin VPN can also be controlled headlessly or through scripts:
