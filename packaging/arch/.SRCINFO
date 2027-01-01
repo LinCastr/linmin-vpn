@@ -5,6 +5,7 @@ pkgbase = linmin-vpn
 	url = https://github.com/LinCastr/linmin-vpn
 	install = linmin-vpn.install
 	arch = x86_64
+	arch = aarch64
 	license = GPL-3.0-or-later
 	makedepends = cargo
 	makedepends = git

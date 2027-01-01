@@ -48,7 +48,7 @@ O [SECURITY.md](SECURITY.md) (em inglês) diz o que cada parte pode fazer e o qu
 
 Para servidores, veja [Instalação em servidor sem interface gráfica](#instalação-em-servidor-sem-interface-gráfica).
 
-- **Linux x86_64** (Wayland ou X11, glibc 2.35+: Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). Na versão 1.0,
+- **Linux x86_64 e ARM64** (Wayland ou X11, glibc 2.35+: Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). Na versão 1.0,
   a instalação e a inicialização foram conferidas no Ubuntu 22.04 e 24.04, Debian 12, Fedora 43 e Arch.
 - **wl-clipboard** (Wayland) ou **xclip** (X11), para copiar endereços.
 - **Um agente Polkit gráfico**, que a maioria dos ambientes já tem. No Hyprland, Sway e parecidos, inicie um, como o `polkit-kde-authentication-agent-1`.
@@ -100,9 +100,11 @@ ativação via D-Bus e as regras do Polkit. O módulo instala os serviços.
 
 ### Instalação em servidor sem interface gráfica
 
-O pacote para servidores roda em Linux x86_64 com glibc 2.35+, systemd, D-Bus do
+O pacote para servidores roda em Linux x86_64 e ARM64 com glibc 2.35+, systemd, D-Bus do
 sistema, Polkit, `iproute2` e `/dev/net/tun`. Ele dispensa servidor gráfico e
 agente gráfico de autenticação.
+
+No ARM64, substitua `x86_64` por `aarch64` e `amd64` por `arm64` nos nomes de arquivo abaixo.
 
 Em sistemas baseados no Debian, instale o pacote da release com
 `sudo apt install ./linmin-vpn-headless_*_amd64.deb` e conceda acesso à conta da

@@ -48,7 +48,7 @@ It is a clean desktop application in Rust:
 
 For servers, see [Headless server installation](#headless-server-installation).
 
-- **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). The 1.0 build
+- **Linux x86_64 and ARM64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). The 1.0 build
   was checked to install and start on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and Arch.
 - **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses.
 - **A graphical Polkit agent**, which most desktops have. On Hyprland, Sway and similar, start one yourself, such as `polkit-kde-authentication-agent-1`.
@@ -99,9 +99,11 @@ Polkit rules. The module handles service installation.
 
 ### Headless server installation
 
-The headless archive runs on x86_64 Linux with glibc 2.35+, systemd, the system
+The headless archive runs on x86_64 and ARM64 Linux with glibc 2.35+, systemd, the system
 D-Bus, Polkit, `iproute2`, and `/dev/net/tun`. It needs no display server or
 graphical authentication agent.
+
+On ARM64, replace `x86_64` with `aarch64` and `amd64` with `arm64` in the filenames below.
 
 On Debian-based systems, releases that include `linmin-vpn-headless_*_amd64.deb`
 can be installed with `sudo apt install ./linmin-vpn-headless_*_amd64.deb`.

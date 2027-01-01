@@ -12,9 +12,11 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
         attempt: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -26,13 +28,15 @@ jobs:
             --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: build-${{ matrix.attempt }}
+          name: build-${{ matrix.runner }}-${{ matrix.attempt }}
           path: dist/
 
   rpm:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
         attempt: [1, 2]
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
@@ -46,7 +50,7 @@ jobs:
           packaging/rpm/build.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: rpm-${{ matrix.attempt }}
+          name: rpm-${{ matrix.runner }}-${{ matrix.attempt }}
           path: dist/*.rpm
 
   publish:
@@ -60,10 +64,17 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       - name: The two builds are identical
         run: |
-          diff -r build-1 build-2
-          diff -r rpm-1 rpm-2
           mkdir release
-          mv build-1/* rpm-1/* release/
+          for runner in ubuntu-24.04 ubuntu-24.04-arm; do
+            for kind in build rpm; do
+              base="$kind-$runner"
+              diff -r "$base-1" "$base-2"
+              for asset in "$base-1"/*; do
+                test ! -e "release/${asset##*/}"
+                mv "$asset" release/
+              done
+            done
+          done
           cd release
           sha256sum -- * > ../SHA256SUMS
           mv ../SHA256SUMS .
