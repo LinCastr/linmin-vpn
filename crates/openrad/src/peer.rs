@@ -91,7 +91,13 @@ impl PeerStream {
     }
     pub fn sustain(&mut self) {
         match self {
-            Self::Tcp(s) => s.sustain(),
+            Self::Tcp(s) => {
+                s.sustain();
+                // The channel works without the limit too, only slower to end.
+                if let Err(error) = s.limit_silence() {
+                    log::warn!("{error:#}");
+                }
+            }
             Self::Udp(s) => s.sustain(),
         }
     }

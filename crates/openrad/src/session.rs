@@ -307,6 +307,35 @@ impl Framed {
     pub fn sustain(&mut self) {
         self.deadline = None;
     }
+    /// Have the kernel give up on a peer that stops acknowledging. One that
+    /// changes networks sends no FIN or RST, and by default Linux retransmits
+    /// for about 15 minutes, all that time shown as connected. With a keepalive
+    /// every 15 seconds the loss shows after at most 35, as it does over UDP.
+    pub(crate) fn limit_silence(&self) -> Result<()> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use std::os::fd::AsRawFd;
+            const LIMIT: Duration = Duration::from_secs(20);
+            #[cfg(target_os = "linux")]
+            let (option, value) = (libc::TCP_USER_TIMEOUT, LIMIT.as_millis() as libc::c_int);
+            // TCP_RXT_CONNDROPTIME of <netinet/tcp.h>, in seconds.
+            #[cfg(target_os = "macos")]
+            let (option, value) = (0x80, LIMIT.as_secs() as libc::c_int);
+            let result = unsafe {
+                libc::setsockopt(
+                    self.socket.as_raw_fd(),
+                    libc::IPPROTO_TCP,
+                    option,
+                    (&raw const value).cast(),
+                    std::mem::size_of_val(&value) as libc::socklen_t,
+                )
+            };
+            if result != 0 {
+                return Err(std::io::Error::last_os_error()).context("limiting TCP silence");
+            }
+        }
+        Ok(())
+    }
     pub fn ready(&self, timeout_ms: i32) -> Result<bool> {
         self.check_cancelled()?;
         if self.start != self.end {
@@ -1884,5 +1913,70 @@ mod framed_read_tests {
             .read_exact_until(&mut tail, Instant::now() + Duration::from_secs(1))
             .unwrap();
         assert_eq!(tail, [9, 8, 7, 6]);
+    }
+
+    /// A peer that changes networks leaves without a FIN or RST, so nothing but
+    /// missing acknowledgements shows that it is gone. Needs root in a network
+    /// namespace of its own, since it drops everything that arrives:
+    /// `unshare -Urn cargo test -p openrad --lib -- --ignored a_tcp_peer_that_vanishes`
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "drops all traffic of its network namespace"]
+    fn a_tcp_peer_that_vanishes_is_noticed() {
+        let run = |program: &str, args: &[&str]| {
+            let status = std::process::Command::new(program).args(args).status();
+            assert!(status.unwrap().success(), "{program} {args:?}");
+        };
+        // Never touch a namespace that has a real interface.
+        assert_eq!(
+            std::fs::read_dir("/sys/class/net").map_or(1, |_| {
+                std::fs::read_to_string("/proc/net/dev").unwrap().lines().skip(2).count()
+            }),
+            1,
+            "run this in a network namespace of its own"
+        );
+        run("ip", &["link", "set", "lo", "up"]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _far = listener.accept().unwrap();
+        let mut near = Framed::from_socket(near, Duration::from_secs(5), None).unwrap();
+        near.sustain();
+        near.limit_silence().unwrap();
+        near.send(b"keepalive").unwrap();
+        run("nft", &["add table inet t; add chain inet t c { type filter hook input priority 0; policy drop; }"]);
+        let start = Instant::now();
+        near.send(b"keepalive").unwrap();
+        while start.elapsed() < Duration::from_secs(40) {
+            if near.ready(1000).unwrap() {
+                near.receive(64).unwrap_err();
+                let after = start.elapsed();
+                assert!(after >= Duration::from_secs(15), "gave up after {after:?}");
+                return;
+            }
+        }
+        panic!("the silent peer still counts as connected");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn silence_is_limited_on_a_peer_channel() {
+        use std::os::fd::AsRawFd;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let fd = socket.as_raw_fd();
+        let framed = Framed::from_socket(socket, Duration::from_secs(5), None).unwrap();
+        let mut stream = crate::peer::PeerStream::Tcp(framed);
+        stream.sustain();
+        let (mut value, mut size) = (0 as libc::c_uint, 4 as libc::socklen_t);
+        let result = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::IPPROTO_TCP,
+                libc::TCP_USER_TIMEOUT,
+                (&raw mut value).cast(),
+                &mut size,
+            )
+        };
+        assert_eq!((result, value), (0, 20_000));
     }
 }
