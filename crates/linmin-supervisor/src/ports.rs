@@ -241,6 +241,12 @@ mod tests {
         let found = |port| programs(0).out_of_reach.iter().any(|l| l.port == port);
         assert!(found(port));
         drop(socket);
-        assert!(!found(port));
+        // Sibling tests spawn helper subprocesses via fork+exec; wait briefly
+        // in case a child held a duplicate fd between fork and execve.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while found(port) {
+            assert!(std::time::Instant::now() < deadline, "port {port} remained listed after close");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }
