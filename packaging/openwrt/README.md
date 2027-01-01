@@ -70,10 +70,11 @@ Only the OpenWrt procd service authorizes that account by its system
 bus UID. It refuses to open the router firewall to peers. Use fw4 to allow
 only the intended services on `radminvpn0`. Verify connectivity and firewall
 policy before relying on the router. CI checks the binaries and package
-layout on Linux. On a Cudy WR3000S v1 running OpenWrt 25.12.7, the client connected
-and obtained a VPN address with ip-tiny. Peer traffic was not tested.
-The helper runs under procd because the stock D-Bus package on this
-device cannot activate it directly.
+layout on Linux. Live testing with ip-tiny confirmed a TCP round trip
+with a Linux machine and ICMP replies from a Windows machine. Allow time
+for the peer connection to become ready after joining.
+The helper runs under procd because the stock D-Bus package may lack
+a working activation helper.
 
 To stop auto-start and disconnect, run `/etc/init.d/linmin-vpn disable`
 and `/etc/init.d/linmin-vpn stop`, then disable and stop `linmin-vpnd`. To uninstall, remove the files listed by
