@@ -26,8 +26,9 @@ jobs:
         run: |
           docker build -f Dockerfile.release --no-cache --output dist \
             --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .
-          test -s dist/linmin-vpn-x86_64.AppImage
-          test -s dist/linmin-vpn-x86_64.flatpak
+          arch=$(uname -m)
+          test -s "dist/linmin-vpn-$arch.AppImage"
+          test -s "dist/linmin-vpn-$arch.flatpak"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-${{ matrix.runner }}-${{ matrix.attempt }}

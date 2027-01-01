@@ -14,9 +14,15 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-NAME = "linmin-vpn-x86_64"
-RUNTIME = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
-RUNTIME_SHA256 = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+ARCH = os.uname().machine
+RUNTIME_HASHES = {
+    "x86_64": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+    "aarch64": "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444",
+}
+if ARCH not in RUNTIME_HASHES:
+    raise SystemExit(f"Unsupported packaging architecture: {ARCH}")
+NAME = f"linmin-vpn-{ARCH}"
+RUNTIME = f"https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-{ARCH}"
 
 
 def run(*args, **kwargs):
@@ -27,7 +33,7 @@ def appimage(work, tree, epoch):
     runtime = work / "runtime"
     run("curl", "--proto", "=https", "--proto-redir", "=https", "--retry", "3",
         "-fsSL", RUNTIME, "-o", runtime)
-    if hashlib.sha256(runtime.read_bytes()).hexdigest() != RUNTIME_SHA256:
+    if hashlib.sha256(runtime.read_bytes()).hexdigest() != RUNTIME_HASHES[ARCH]:
         raise SystemExit("AppImage runtime checksum mismatch")
 
     app = work / "AppDir"
@@ -64,8 +70,8 @@ def flatpak(work, tree, epoch):
     shutil.copytree(tree, files, ignore=shutil.ignore_patterns("linmin-vpnd"))
     (app / "metadata").write_text(
         f"[Application]\nname={app_id}\n"
-        f"runtime={manifest['runtime']}/x86_64/{branch}\n"
-        f"sdk={manifest['sdk']}/x86_64/{branch}\n"
+        f"runtime={manifest['runtime']}/{ARCH}/{branch}\n"
+        f"sdk={manifest['sdk']}/{ARCH}/{branch}\n"
     )
     desktop = files / "share/applications" / f"{app_id}.desktop"
     desktop.with_name("linmin-vpn.desktop").rename(desktop)
@@ -86,7 +92,7 @@ def flatpak(work, tree, epoch):
         "flatpak", "build-bundle", "--runtime-repo=https://flathub.org/repo/flathub.flatpakrepo",
         repo, bundle, app_id, "stable", env=dict(os.environ, TZ="UTC", FAKETIME_DONT_FAKE_MONOTONIC="1"))
     commit = subprocess.check_output(
-        ["ostree", "rev-parse", f"--repo={repo}", f"app/{app_id}/x86_64/stable"], text=True
+        ["ostree", "rev-parse", f"--repo={repo}", f"app/{app_id}/{ARCH}/stable"], text=True
     ).strip()
     return bundle, commit
 

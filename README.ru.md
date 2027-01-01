@@ -71,11 +71,11 @@ curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh
 
 ### AppImage и Flatpak
 
-На Linux x86_64 скачайте AppImage и сверьте контрольную сумму с `SHA256SUMS` из того же релиза. Для запуска нужны те же системные библиотеки, что и для версии из архива.
+На Linux x86_64 или ARM64 скачайте AppImage для своей архитектуры и сверьте контрольную сумму с `SHA256SUMS` из того же релиза. Для запуска нужны те же системные библиотеки, что и для версии из архива.
 
 ```bash
-chmod +x linmin-vpn-x86_64.AppImage
-./linmin-vpn-x86_64.AppImage
+chmod +x "linmin-vpn-$(uname -m).AppImage"
+"./linmin-vpn-$(uname -m).AppImage"
 ```
 
 Без FUSE добавьте параметр `--appimage-extract-and-run`. На NixOS используйте `appimage-run`.

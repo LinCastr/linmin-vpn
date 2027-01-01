@@ -54,19 +54,29 @@ jobs:
           packaging/check-versions.sh
 
   portable:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build and test AppImage and Flatpak
         run: |
           docker build -f Dockerfile.release --target portable --output dist \
             --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .
+          test -s "dist/linmin-vpn-${{ matrix.arch }}.AppImage"
+          test -s "dist/linmin-vpn-${{ matrix.arch }}.flatpak"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: portable-x86_64
+          name: portable-${{ matrix.arch }}
           path: |
-            dist/*.AppImage
-            dist/*.flatpak
+            dist/linmin-vpn-${{ matrix.arch }}.AppImage
+            dist/linmin-vpn-${{ matrix.arch }}.flatpak
           if-no-files-found: error
 
   # Experimental: these are the only Macs that anything here has run on.

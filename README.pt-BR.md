@@ -79,12 +79,12 @@ de distribuição já o incluem.
 
 ### AppImage e Flatpak
 
-No Linux x86_64, baixe a AppImage e confira o arquivo com o `SHA256SUMS` da
+No Linux x86_64 ou ARM64, baixe a AppImage e confira o arquivo com o `SHA256SUMS` da
 release. Ela usa as mesmas bibliotecas do sistema que o pacote .tar.gz.
 
 ```bash
-chmod +x linmin-vpn-x86_64.AppImage
-./linmin-vpn-x86_64.AppImage
+chmod +x "linmin-vpn-$(uname -m).AppImage"
+"./linmin-vpn-$(uname -m).AppImage"
 ```
 
 Sem FUSE, acrescente `--appimage-extract-and-run`. No NixOS, use `appimage-run`.

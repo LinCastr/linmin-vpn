@@ -58,7 +58,7 @@ ARG SOURCE_DATE_EPOCH
 COPY Cargo.toml .
 COPY packaging/portable.py packaging/
 COPY packaging/flatpak/*.yml packaging/flatpak/
-COPY --from=desktop /build/dist/linmin-vpn-x86_64.tar.gz dist/
+COPY --from=desktop /build/dist/linmin-vpn-*.tar.gz dist/
 RUN --mount=type=tmpfs,target=/tmp python3 packaging/portable.py
 
 # CI can stop here without building the headless client and Debian packages.
