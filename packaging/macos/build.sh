@@ -16,6 +16,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 for program in linmin-vpn linmin-supervisor linmin-vpnd; do
   lipo -create "target/${targets[0]}/release/$program" "target/${targets[1]}/release/$program" \
     -output "$app/Contents/MacOS/$program"
+  lipo "$app/Contents/MacOS/$program" -verify_arch arm64 x86_64
 done
 sed "s/@VERSION@/$version/" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 cp LICENSE "$app/Contents/Resources/LICENSE"

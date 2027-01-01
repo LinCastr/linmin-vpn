@@ -16,8 +16,23 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  workflows:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Validate workflows and embedded shell scripts
+        run: nix shell --inputs-from . nixpkgs#actionlint nixpkgs#shellcheck -c actionlint
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install dependencies
@@ -49,71 +64,31 @@ jobs:
           for po in lang/*/LC_MESSAGES/*.po; do msgfmt --check -o /dev/null "$po"; done
           packaging/check-versions.sh
 
-  # Experimental: these are the only Macs that anything here has run on.
   macos:
-    # GitHub is short of Macs and cancels a job that waits 15 minutes for one
-    # (actions/runner-images#15291), so ask for two kinds.
+    uses: ./.github/workflows/macos.yml
+    with:
+      intel: true
+
+  nix:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-26]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Install the pinned Rust
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Tests
-        # A stuck test must not keep the steps below from running.
-        timeout-minutes: 25
-        env:
-          # Socket paths have to stay short.
-          TMPDIR: /tmp
-        run: cargo test --locked --workspace --bins --lib --tests
-      # As root, on a real interface.
-      - name: Network service
-        # Learn as much as possible from each run.
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        env:
-          CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: sudo
-          CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
-        run: |
-          cargo build --locked -p linmin-vpnd
-          failed=0
-          # --bins: the example is for Linux.
-          cargo test --locked -p linmin-vpnd --bins -- --ignored --nocapture frames_cross || failed=1
-          sudo target/debug/linmin-vpnd install
-          cargo test --locked -p linmin-vpnd --bins -- --ignored --nocapture a_session_ends || {
-            sudo cat /var/log/linmin-vpnd.log || true
-            failed=1
-          }
-          sudo target/debug/linmin-vpnd uninstall
-          test ! -e /Library/PrivilegedHelperTools/io.github.lincastr.linmin-vpnd
-          exit $failed
-      - name: App
-        if: ${{ !cancelled() }}
-        run: |
-          packaging/macos/build.sh
-          "dist/Linmin VPN.app/Contents/MacOS/linmin-vpn" --version
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() }}
-        with:
-          name: ${{ matrix.os }}
-          path: dist/linmin-vpn-macos.zip
-
-  nix:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - name: Build the Nix package
-        run: nix build --no-update-lock-file --no-link -L
-      - name: Check the NixOS module and installed services
+      - name: Evaluate all supported platforms
+        run: nix flake check --no-update-lock-file --all-systems --no-build
+      - name: Check installed binaries and Linux service integration
         run: nix flake check --no-update-lock-file -L
 
   rpm:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
       - name: Install dependencies
@@ -128,3 +103,29 @@ jobs:
         run: |
           dnf install -y dist/*.rpm
           linmin-vpn --version
+
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build and test AppImage and Flatpak
+        run: |
+          docker build -f Dockerfile.release --target portable --output dist \
+            --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .
+          test -s "dist/linmin-vpn-${{ matrix.arch }}.AppImage"
+          test -s "dist/linmin-vpn-${{ matrix.arch }}.flatpak"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: portable-${{ matrix.arch }}
+          path: |
+            dist/linmin-vpn-${{ matrix.arch }}.AppImage
+            dist/linmin-vpn-${{ matrix.arch }}.flatpak
+          if-no-files-found: error

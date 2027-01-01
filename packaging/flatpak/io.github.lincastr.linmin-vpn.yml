@@ -2,14 +2,14 @@
 # network service has to be installed on the host.
 id: io.github.lincastr.linmin-vpn
 runtime: org.freedesktop.Platform
-runtime-version: '25.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: linmin-vpn
 finish-args:
   - --share=network
-  # Slint draws in software; X11 is also what Radmin's own window needs.
+  # Slint draws in software on both Wayland and X11.
   - --socket=wayland
   - --socket=fallback-x11
   - --share=ipc

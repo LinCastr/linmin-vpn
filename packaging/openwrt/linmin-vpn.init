@@ -1,0 +1,31 @@
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+
+start() {
+    # procd returns before the helper owns its name on the system bus.
+    local attempt=0 output
+    while [ "$attempt" -lt 6 ]; do
+        if output=$(su -s /bin/sh -c 'exec /usr/bin/linmin-vpn up' linmin 2>&1); then
+            printf '%s\n' "$output"
+            return 0
+        fi
+        case "$output" in
+            *org.freedesktop.DBus.Error.ServiceUnknown*) ;;
+            *) break ;;
+        esac
+        attempt=$((attempt + 1))
+        sleep 1
+    done
+    printf '%s\n' "$output" >&2
+    return 1
+}
+
+stop() {
+    su -s /bin/sh -c 'exec /usr/bin/linmin-vpn down' linmin
+}
+
+boot() {
+    # Never stall boot waiting for an upstream connection.
+    start </dev/null 2>&1 | logger -t linmin-vpn &
+}

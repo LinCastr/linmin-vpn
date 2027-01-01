@@ -47,6 +47,8 @@ struct Session {
 }
 
 struct Daemon {
+    /// Set only by the OpenWrt procd service.
+    router_uid: Option<u32>,
     state: Arc<Mutex<State>>,
     /// For calls to other services. Not the connection that serves ours, whose
     /// executor runs the methods below and would wait for itself.
@@ -97,11 +99,16 @@ impl Daemon {
         #[zbus(connection)] bus: &zbus::Connection,
     ) -> fdo::Result<()> {
         let sender = sender(&header)?;
-        self.authorize(bus, &sender, polkit::NETWORK).await?;
+        if self.router_uid.is_none() {
+            self.authorize(bus, &sender, polkit::NETWORK).await?;
+        }
         let proxy = DBusProxy::new(bus).await?;
         let name = zbus::names::BusName::try_from(sender.as_str())
             .map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
         let uid = proxy.get_connection_unix_user(name.clone()).await?;
+        if self.router_uid.is_some_and(|expected| uid != expected) {
+            return Err(fdo::Error::AccessDenied("requires the linmin account".into()));
+        }
         {
             let mut s = self.state.lock().unwrap();
             if s.session.as_ref().is_some_and(|x| x.owner != sender) || link::busy() {
@@ -169,6 +176,9 @@ impl Daemon {
         }
         crate::hosts::validate(&entries).map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
         if !entries.is_empty() {
+            if self.router_uid.is_some() {
+                return Err(fdo::Error::AccessDenied("local peer hostnames require Polkit".into()));
+            }
             crate::hosts::check_supported().map_err(|e| fdo::Error::Failed(e.to_string()))?;
         }
         if !allowed {
@@ -191,6 +201,9 @@ impl Daemon {
     ) -> fdo::Result<String> {
         self.own(&header, |_| Ok(()))?;
         if open {
+            if self.router_uid.is_some() {
+                return Err(fdo::Error::AccessDenied("manage incoming connections with fw4".into()));
+            }
             self.authorize(bus, &sender(&header)?, polkit::FIREWALL).await?;
         }
         self.own(&header, |session| {
@@ -341,6 +354,36 @@ extern "C" fn on_signal(_: libc::c_int) {
 static TERMINATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn serve() -> Result<()> {
+    serve_for(None)
+}
+
+// OpenWrt uses local accounts. Fail closed if the dedicated account is
+// missing or shares a UID with another account (including root).
+fn router_uid(passwd: &str) -> Result<u32> {
+    let accounts = passwd.lines().filter_map(|line| {
+        let mut fields = line.split(':');
+        Some((fields.next()?, fields.nth(1)?.parse::<u32>().ok()?))
+    });
+    let (_, uid) = accounts.clone().find(|(name, _)| *name == "linmin").context("missing linmin account")?;
+    anyhow::ensure!(uid != 0 && accounts.filter(|(name, id)| *name == "linmin" || *id == uid).count() == 1,
+        "linmin must have a unique non-root UID");
+    Ok(uid)
+}
+
+#[test]
+fn dedicated_account_only() {
+    assert_eq!(router_uid("root:x:0:0\nlinmin:x:123:123").unwrap(), 123);
+    for invalid in ["", "linmin:x:0:0", "linmin:x:12:12\nother:x:12:12", "linmin:x:bad:12"] {
+        assert!(router_uid(invalid).is_err());
+    }
+}
+
+pub fn serve_openwrt() -> Result<()> {
+    let uid = router_uid(&std::fs::read_to_string("/etc/passwd")?)?;
+    serve_for(Some(uid))
+}
+
+fn serve_for(router_uid: Option<u32>) -> Result<()> {
     if unsafe { libc::geteuid() } != 0 {
         anyhow::bail!("must run as root; the system bus starts it when needed");
     }
@@ -382,7 +425,7 @@ pub fn serve() -> Result<()> {
             TERMINATED.store(true, std::sync::atomic::Ordering::Relaxed);
         });
     }
-    let daemon = Daemon { state: Arc::clone(&state), tools: tools.clone() };
+    let daemon = Daemon { router_uid, state: Arc::clone(&state), tools: tools.clone() };
     let _bus = zbus::blocking::connection::Builder::system()?
         .serve_at(PATH, daemon)?
         .name(NAME)?
@@ -392,7 +435,7 @@ pub fn serve() -> Result<()> {
     loop {
         std::thread::sleep(Duration::from_millis(500));
         let mut s = state.lock().unwrap();
-        let idle = s.session.is_none()
+        let idle = router_uid.is_none() && s.session.is_none()
             && s.asking == 0
             && s.last_call.is_none_or(|t| t.elapsed() > IDLE_EXIT);
         if idle || TERMINATED.load(std::sync::atomic::Ordering::Relaxed) {

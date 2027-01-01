@@ -851,7 +851,7 @@ impl Enet {
             ];
             let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
             message.msg_iov = parts.as_mut_ptr();
-            message.msg_iovlen = parts.len();
+            message.msg_iovlen = parts.len() as _;
             // SAFETY: both slices and the iovec array live through sendmsg,
             // which reads them and emits one connected UDP datagram.
             let sent = unsafe { libc::sendmsg(socket.as_raw_fd(), &message, 0) };

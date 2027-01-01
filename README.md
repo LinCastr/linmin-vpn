@@ -47,8 +47,9 @@ It is a clean desktop application in Rust:
 ## Prerequisites
 
 For servers, see [Headless server installation](#headless-server-installation).
+For OpenWrt routers, see the [experimental OpenWrt build](packaging/openwrt/README.md).
 
-- **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). The 1.0 build
+- **Linux x86_64 and ARM64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). The 1.0 build
   was checked to install and start on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and Arch.
 - **wl-clipboard** (Wayland) or **xclip** (X11), to copy addresses.
 - **A graphical Polkit agent**, which most desktops have. On Hyprland, Sway and similar, start one yourself, such as `polkit-kde-authentication-agent-1`.
@@ -94,9 +95,15 @@ Use **Copy sanitized report** and review the result before sharing it.
 See the [technical roadmap](ROADMAP.md) for custom coordination servers, outgoing
 broadcast selection, private Linux hostnames and experimental route previews.
 
-### NixOS
+### Nix and NixOS
 
-On x86_64 Linux, run `nix build` or `nix run . -- --version` from this checkout.
+Run `nix build`, `nix run . -- --version` or `nix flake check` on x86_64 or
+ARM64 Linux. Apple silicon support is experimental. The Darwin package
+installs the three native binaries together in `result/bin`. For the macOS
+app bundle use `packaging/macos/build.sh`. The pinned nixpkgs no longer
+targets Intel Macs.
+
+The following module is for NixOS only.
 For VPN connections, add Linmin VPN to your NixOS flake inputs.
 
 ```nix
@@ -116,9 +123,11 @@ Polkit rules. The module handles service installation.
 
 ### Headless server installation
 
-The headless archive runs on x86_64 Linux with glibc 2.35+, systemd, the system
+The headless archive runs on x86_64 and ARM64 Linux with glibc 2.35+, systemd, the system
 D-Bus, Polkit, `iproute2`, and `/dev/net/tun`. It needs no display server or
 graphical authentication agent.
+
+On ARM64, replace `x86_64` with `aarch64` and `amd64` with `arm64` in the filenames below.
 
 On Debian-based systems, releases that include `linmin-vpn-headless_*_amd64.deb`
 can be installed with `sudo apt install ./linmin-vpn-headless_*_amd64.deb`.
@@ -161,6 +170,20 @@ reboot, run `linmin-vpn up` to reconnect. For service logs use
 `journalctl --user -u linmin-vpn-headless-supervisor.service` and
 `sudo journalctl -u linmin-vpnd.service`. The `.deb` calls the user unit
 `linmin-vpn-supervisor.service`.
+
+### AppImage and Flatpak
+
+On x86_64 or ARM64 Linux, download the matching AppImage and verify it against the release's
+`SHA256SUMS`. It uses the same system libraries as the desktop archive.
+
+```bash
+chmod +x "linmin-vpn-$(uname -m).AppImage"
+"./linmin-vpn-$(uname -m).AppImage"
+```
+
+Without FUSE, add `--appimage-extract-and-run`. On NixOS, use `appimage-run`.
+The [experimental Flatpak](packaging/flatpak/README.md) requires the network
+service on the host and grants access to all devices for `/dev/net/tun`.
 
 ### Command-Line Interface
 

@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
+arch=$(dpkg --print-architecture)
 package=linmin-vpn
 target=target/release
 description="Native window and tray icon for Radmin VPN"
@@ -74,7 +75,7 @@ mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<EOF
 Package: $package
 Version: $version
-Architecture: amd64
+Architecture: $arch
 Maintainer: LinCastr <lincastr@users.noreply.github.com>
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: $depends
@@ -114,4 +115,4 @@ chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
 (cd "$root" && find usr var -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 
 mkdir -p dist
-dpkg-deb --root-owner-group -Zxz --build "$root" "dist/${package}_${version}_amd64.deb"
+dpkg-deb --root-owner-group -Zxz --build "$root" "dist/${package}_${version}_${arch}.deb"

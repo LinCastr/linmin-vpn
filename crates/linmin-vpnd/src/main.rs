@@ -43,6 +43,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => serve(),
+        #[cfg(target_os = "linux")]
+        ["openwrt"] => bus::serve_openwrt(),
         ["cleanup"] => {
             cleanup();
             Ok(())
