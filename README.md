@@ -77,20 +77,6 @@ The first time you turn the VPN on, it asks for your password once to install th
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
 
-### AppImage and Flatpak
-
-On x86_64 or ARM64 Linux, download the matching AppImage and verify it against the release's
-`SHA256SUMS`. It uses the same system libraries as the desktop archive.
-
-```bash
-chmod +x "linmin-vpn-$(uname -m).AppImage"
-"./linmin-vpn-$(uname -m).AppImage"
-```
-
-Without FUSE, add `--appimage-extract-and-run`. On NixOS, use `appimage-run`.
-The [experimental Flatpak](packaging/flatpak/README.md) requires the network
-service on the host and grants access to all devices for `/dev/net/tun`.
-
 ### NixOS
 
 On x86_64 Linux, run `nix build` or `nix run . -- --version` from this checkout.
@@ -160,6 +146,20 @@ reboot, run `linmin-vpn up` to reconnect. For service logs use
 `journalctl --user -u linmin-vpn-headless-supervisor.service` and
 `sudo journalctl -u linmin-vpnd.service`. The `.deb` calls the user unit
 `linmin-vpn-supervisor.service`.
+
+### AppImage and Flatpak
+
+On x86_64 or ARM64 Linux, download the matching AppImage and verify it against the release's
+`SHA256SUMS`. It uses the same system libraries as the desktop archive.
+
+```bash
+chmod +x "linmin-vpn-$(uname -m).AppImage"
+"./linmin-vpn-$(uname -m).AppImage"
+```
+
+Without FUSE, add `--appimage-extract-and-run`. On NixOS, use `appimage-run`.
+The [experimental Flatpak](packaging/flatpak/README.md) requires the network
+service on the host and grants access to all devices for `/dev/net/tun`.
 
 ### Command-Line Interface
 
