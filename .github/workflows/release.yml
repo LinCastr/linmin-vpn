@@ -16,6 +16,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Test the release commit in parallel with both reproducible builds.
+  test:
+    uses: ./.github/workflows/linux-tests.yml
+
   build:
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -68,7 +72,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, rpm]
+    needs: [test, build, rpm]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

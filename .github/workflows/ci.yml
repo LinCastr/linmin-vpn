@@ -28,41 +28,7 @@ jobs:
         run: nix shell --inputs-from . nixpkgs#actionlint nixpkgs#shellcheck -c actionlint
 
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            appstream dbus-daemon desktop-file-utils gettext \
-            iproute2 iptables libfontconfig1-dev libxkbcommon-dev libxml2-utils nftables pkg-config shellcheck
-      - name: Install the pinned Rust
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # The tests of the network service run it inside namespaces of their own.
-      - name: Allow user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Tests
-        env:
-          RUSTFLAGS: -D warnings
-        run: cargo test --locked --workspace
-      - name: Headless CLI tests
-        env:
-          RUSTFLAGS: -D warnings
-        run: cargo test --locked --package linmin-vpn --no-default-features
-      - name: Data files
-        run: |
-          shellcheck install.sh packaging/*.sh packaging/*/*.sh
-          desktop-file-validate data/linmin-vpn.desktop
-          appstreamcli validate --no-net data/io.github.lincastr.linmin-vpn.metainfo.xml
-          xmllint --noout --nonet data/dbus/*.conf data/polkit/*.policy data/macos/*.plist packaging/macos/*.plist
-          for po in lang/*/LC_MESSAGES/*.po; do msgfmt --check -o /dev/null "$po"; done
-          packaging/check-versions.sh
+    uses: ./.github/workflows/linux-tests.yml
 
   macos:
     uses: ./.github/workflows/macos.yml

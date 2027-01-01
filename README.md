@@ -256,6 +256,12 @@ There is a [beta](https://github.com/LinCastr/linmin-vpn/releases/tag/macos-beta
 Apple did not sign it, so macOS refuses a downloaded copy until you run
 `xattr -dr com.apple.quarantine "Linmin VPN.app"`.
 
+CI builds the universal app on Intel for pull requests and pushes to main.
+**Native Apple silicon tests** runs the same checks and the Darwin Nix
+build on one ARM Mac daily at 03:37 UTC, on `v*` tags and via **Run workflow**.
+Tag checks run independently of Linux release publication. If GitHub cannot
+assign a Mac, the workflow can retry twice. Test and build failures stay visible.
+
 Not there yet: a menu bar icon (closing the window leaves the VPN on), sending LAN
 searches to the VPN, the list of programs in the connection check, and updates from
 within the app. The macOS firewall decides by program, so allow each game when it asks.
