@@ -51,7 +51,9 @@ jobs:
           tar -xzf "linmin-vpn-openwrt-$ARCH.tar.gz"
           sh -n etc/init.d/linmin-vpn
           test -x etc/init.d/linmin-vpn
-          grep -Fx 'Exec=/usr/lib/linmin-vpn/linmin-vpnd openwrt' usr/share/dbus-1/system-services/*.service
+          sh -n etc/init.d/linmin-vpnd
+          test -x etc/init.d/linmin-vpnd
+          grep -F 'procd_set_param command /usr/lib/linmin-vpn/linmin-vpnd openwrt' etc/init.d/linmin-vpnd
           grep -F '<policy user="linmin">' etc/dbus-1/system.d/*.conf
           for bin in usr/bin/linmin-vpn usr/lib/linmin-vpn/linmin-{supervisor,vpnd}; do
             test -x "$bin"

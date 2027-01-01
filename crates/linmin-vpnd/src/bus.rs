@@ -46,7 +46,7 @@ struct Session {
 }
 
 struct Daemon {
-    /// Set only by the OpenWrt D-Bus activation file.
+    /// Set only by the OpenWrt procd service.
     router_uid: Option<u32>,
     state: Arc<Mutex<State>>,
     /// For calls to other services. Not the connection that serves ours, whose
@@ -400,7 +400,7 @@ fn serve_for(router_uid: Option<u32>) -> Result<()> {
     loop {
         std::thread::sleep(Duration::from_millis(500));
         let mut s = state.lock().unwrap();
-        let idle = s.session.is_none()
+        let idle = router_uid.is_none() && s.session.is_none()
             && s.asking == 0
             && s.last_call.is_none_or(|t| t.elapsed() > IDLE_EXIT);
         if idle || TERMINATED.load(std::sync::atomic::Ordering::Relaxed) {

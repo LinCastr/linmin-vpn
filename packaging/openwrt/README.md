@@ -3,7 +3,7 @@
 This headless build makes the router itself a VPN endpoint. It does not
 bridge or forward LAN traffic, add fw4 accept rules, or provide a LuCI UI.
 It targets x86_64 and 64-bit ARM (aarch64) Linux with a writable overlay,
-D-Bus system service activation and the TUN/TAP driver. The binaries are
+a D-Bus system bus and the TUN/TAP driver. The binaries are
 statically linked with musl. No GUI, systemd or Polkit is needed.
 
 ## Build or download
@@ -23,10 +23,9 @@ space for the unpacked binaries and persistent account data.
 
 ## Install
 
-Install `dbus`, `ip-full`, `kmod-tun`, `nftables-json`, `shadow-useradd`
+Install `dbus`, `kmod-tun`, `nftables-json`, `shadow-useradd`
 and a provider of `su` with the router's package manager. Verify that
-`/dev/net/tun` exists and the system D-Bus supports activation from
-`/usr/share/dbus-1/system-services`. As root, create a dedicated locked
+`/dev/net/tun` exists and the system D-Bus is available. As root, create a dedicated locked
 account once. Never reuse an existing login or shared UID.
 
 ```sh
@@ -57,6 +56,8 @@ checks TAP ownership.
 
 ```sh
 su -s /bin/sh -c 'test -r /dev/net/tun && test -w /dev/net/tun' linmin
+/etc/init.d/linmin-vpnd enable
+/etc/init.d/linmin-vpnd start
 /etc/init.d/linmin-vpn start
 su -s /bin/sh -c 'linmin-vpn join "My VPN"' linmin
 su -s /bin/sh -c 'linmin-vpn status' linmin
@@ -65,12 +66,15 @@ su -s /bin/sh -c 'linmin-vpn status' linmin
 
 The service uses the same account and persistent identity after reboot.
 Protect backups of `/etc/linmin`. Run all CLI commands as `linmin`.
-Only the OpenWrt activation command authorizes that account by its system
+Only the OpenWrt procd service authorizes that account by its system
 bus UID. It refuses to open the router firewall to peers. Use fw4 to allow
 only the intended services on `radminvpn0`. Verify connectivity and firewall
 policy before relying on the router. CI checks the binaries and package
-layout on Linux. Physical router and live VPN tests are still needed.
+layout on Linux. On a Cudy WR3000S v1 running OpenWrt 25.12.7, the client connected
+and obtained a VPN address with ip-tiny. Peer traffic was not tested.
+The helper runs under procd because the stock D-Bus package on this
+device cannot activate it directly.
 
 To stop auto-start and disconnect, run `/etc/init.d/linmin-vpn disable`
-and `/etc/init.d/linmin-vpn stop`. To uninstall, remove the files listed by
+and `/etc/init.d/linmin-vpn stop`, then disable and stop `linmin-vpnd`. To uninstall, remove the files listed by
 `tar -tzf` for this archive, keeping any shared directories, and reboot.

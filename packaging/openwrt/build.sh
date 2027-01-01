@@ -17,12 +17,11 @@ for bin in linmin-supervisor linmin-vpnd; do
     install -Dm755 "$src/$bin" "$root/usr/lib/linmin-vpn/$bin"
 done
 install -Dm755 packaging/openwrt/linmin-vpn.init "$root/etc/init.d/linmin-vpn"
+install -Dm755 packaging/openwrt/linmin-vpnd.init "$root/etc/init.d/linmin-vpnd"
 name=io.github.lincastr.LinminVpn1
-mkdir -p "$root/etc/dbus-1/system.d" "$root/usr/share/dbus-1/system-services"
+mkdir -p "$root/etc/dbus-1/system.d"
 sed -e '/Everyone may ask/d' -e 's/context="default"/user="linmin"/' \
     "data/dbus/$name.conf" >"$root/etc/dbus-1/system.d/$name.conf"
-sed -e '/SystemdService=/d' -e '/^Exec=/s/$/ openwrt/' \
-    "data/dbus/$name.service" >"$root/usr/share/dbus-1/system-services/$name.service"
 install -Dm644 LICENSE "$root/usr/share/licenses/linmin-vpn/LICENSE"
 install -Dm644 crates/openrad/LICENSE "$root/usr/share/licenses/linmin-vpn/openrad"
 mkdir -p dist
