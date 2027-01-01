@@ -203,6 +203,41 @@ component Tap inherits Press {
     accessible-action-default => { root.clicked(); }
 }
 
+// The version, quiet until there is an update.
+component VersionButton inherits Rectangle {
+    in property <string> current;
+    in property <string> available;
+    in property <bool> update;
+    callback clicked <=> ta.clicked;
+
+    height: 20px;
+    border-radius: 10px;
+    background: root.update ? Theme.ok.with-alpha(ta.has-hover ? 0.2 : 0.1) : (ta.has-hover ? Theme.raised : transparent);
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 5px;
+        alignment: center;
+        Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.update ? Theme.ok : Theme.faint;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.update ? (root.available != "" ? root.available : @tr("Update")) : root.current;
+            font-size: 11px;
+            font-weight: root.update ? 600 : 400;
+            color: root.update ? Theme.ok : Theme.dim;
+            vertical-alignment: center;
+        }
+    }
+    ta := Tap {
+        name: root.update ? @tr("Update") + " " + root.available : root.current;
+    }
+}
+
 component PowerButton inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
@@ -1228,9 +1263,10 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                Button {
-                    text: root.update-available ? @tr("Update") + " " + root.available-version : root.current-version;
-                    primary: root.update-available;
+                VersionButton {
+                    current: root.current-version;
+                    available: root.available-version;
+                    update: root.update-available;
                     clicked => {
                         if root.update-available { root.show-update-dialog = true; }
                         else { root.check-for-updates(); }
@@ -1738,39 +1774,13 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if !root.show-page: Rectangle {
-                height: 20px;
-                border-radius: 10px;
-                background: root.update-available ? Theme.ok.with-alpha(upd-ta.has-hover ? 0.2 : 0.1) : (upd-ta.has-hover ? Theme.raised : transparent);
-                HorizontalLayout {
-                    padding-left: 7px;
-                    padding-right: 7px;
-                    spacing: 5px;
-                    alignment: center;
-                    Rectangle {
-                        width: 6px;
-                        height: 6px;
-                        border-radius: 3px;
-                        background: root.update-available ? Theme.ok : Theme.faint;
-                        y: (parent.height - self.height) / 2;
-                    }
-                    Text {
-                        text: root.update-available ? (root.available-version != "" ? root.available-version : @tr("Update")) : root.current-version;
-                        font-size: 11px;
-                        font-weight: root.update-available ? 600 : 400;
-                        color: root.update-available ? Theme.ok : Theme.dim;
-                        vertical-alignment: center;
-                    }
-                }
-                upd-ta := Tap {
-                    name: root.update-available ? @tr("Update") + " " + root.available-version : root.current-version;
-                    clicked => {
-                        if root.update-available {
-                            root.show-update-dialog = true;
-                        } else {
-                            root.check-for-updates();
-                        }
-                    }
+            if !root.show-page: VersionButton {
+                current: root.current-version;
+                available: root.available-version;
+                update: root.update-available;
+                clicked => {
+                    if root.update-available { root.show-update-dialog = true; }
+                    else { root.check-for-updates(); }
                 }
             }
             if root.show-page: Text {
