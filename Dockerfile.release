@@ -11,7 +11,8 @@ FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa
 
 ARG SOURCE_DATE_EPOCH
 ARG RUSTUP_VERSION=1.29.4
-ARG RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUSTUP_SHA256_AARCH64=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
+ARG RUSTUP_SHA256_X86_64=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 ARG MAX_GLIBC=2.35
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -25,9 +26,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-RUN curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init \
-      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
-    && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+RUN arch="$(uname -m)" && case "$arch" in \
+      aarch64) checksum="$RUSTUP_SHA256_AARCH64" ;; \
+      x86_64) checksum="$RUSTUP_SHA256_X86_64" ;; \
+      *) exit 1 ;; \
+    esac && curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${arch}-unknown-linux-gnu/rustup-init" \
+    && echo "${checksum}  /tmp/rustup-init" | sha256sum -c - \
     && chmod +x /tmp/rustup-init \
     && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
 ENV PATH="/root/.cargo/bin:${PATH}"

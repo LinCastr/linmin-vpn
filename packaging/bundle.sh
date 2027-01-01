@@ -6,7 +6,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-name=linmin-vpn-x86_64.tar.gz
+arch=$(uname -m)
+name=linmin-vpn-$arch.tar.gz
 epoch="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 
 stage="$(mktemp -d)"
@@ -27,6 +28,8 @@ tar --create --directory "$stage" --sort=name --format=gnu \
 
 # What versions up to 0.1.5 look for when they update themselves. The new
 # version then fetches the archive above.
-install -m 755 target/release/linmin-vpn dist/linmin-vpn-x86_64-linux
-(cd dist && sha256sum linmin-vpn-x86_64-linux > linmin-vpn-x86_64-linux.sha256)
+if [[ $arch == x86_64 ]]; then
+  install -m 755 target/release/linmin-vpn dist/linmin-vpn-x86_64-linux
+  (cd dist && sha256sum linmin-vpn-x86_64-linux > linmin-vpn-x86_64-linux.sha256)
+fi
 echo "dist/$name"

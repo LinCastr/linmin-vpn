@@ -5,7 +5,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 die() { printf 'linmin-vpn: %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run this installer with sudo"
-[[ $(uname -sm) == 'Linux x86_64' ]] || die "this archive requires Linux x86_64"
+[[ $(uname -sm) == 'Linux @ARCH@' ]] || die "this archive requires Linux @ARCH@"
 [[ -d /run/systemd/system ]] || die "this installer requires a running systemd system manager"
 command -v ip >/dev/null || die "install iproute2 first"
 [[ -c /dev/net/tun ]] || die "the VPN requires /dev/net/tun"

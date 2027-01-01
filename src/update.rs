@@ -21,7 +21,13 @@ use crate::desktop::ICON_PNG;
 pub const CURRENT_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub const GITHUB_REPO: &str = "LinCastr/linmin-vpn";
 /// Unpacks to `linmin-vpn/bin/linmin-vpn` and `linmin-vpn/lib/linmin-vpn/…`.
+#[cfg(target_arch = "aarch64")]
+const ASSET_NAME: &str = "linmin-vpn-aarch64.tar.gz";
+#[cfg(target_arch = "aarch64")]
+const CHECKSUM_NAME: &str = "linmin-vpn-aarch64.tar.gz.sha256";
+#[cfg(not(target_arch = "aarch64"))]
 const ASSET_NAME: &str = "linmin-vpn-x86_64.tar.gz";
+#[cfg(not(target_arch = "aarch64"))]
 const CHECKSUM_NAME: &str = "linmin-vpn-x86_64.tar.gz.sha256";
 /// Every file of a release, among them the packages.
 const SUMS_NAME: &str = "SHA256SUMS";
@@ -140,6 +146,8 @@ impl Package {
     /// Its checksum and name in the list of a release.
     fn find(self, sums: &str) -> Option<(String, String)> {
         let end = match self {
+            Self::Deb if cfg!(target_arch = "aarch64") => "_arm64.deb",
+            Self::Rpm if cfg!(target_arch = "aarch64") => ".aarch64.rpm",
             Self::Deb => "_amd64.deb",
             Self::Rpm => ".x86_64.rpm",
         };
@@ -147,7 +155,10 @@ impl Package {
             let (sum, name) = line.split_once(char::is_whitespace)?;
             let name = name.trim_start_matches([' ', '*']);
             // It becomes a path: a plain file name only.
-            let plain = name.starts_with("linmin-vpn") && !name.contains('/');
+            let plain = match self {
+                Self::Deb => name.starts_with("linmin-vpn_"),
+                Self::Rpm => name.starts_with("linmin-vpn-") && !name.starts_with("linmin-vpn-headless-"),
+            } && !name.contains('/');
             (plain && name.ends_with(end)).then(|| (sum.to_lowercase(), name.to_string()))
         })
     }
@@ -155,7 +166,8 @@ impl Package {
 
 /// Whether this copy knows how to update itself.
 fn supported() -> bool {
-    replaceable() || Package::of_this().is_some()
+    cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
+        && (replaceable() || Package::of_this().is_some())
 }
 
 /// Whether this copy may replace its own files. One that a package installed may not.
@@ -411,10 +423,21 @@ mod tests {
 
     #[test]
     fn finds_the_package_among_the_checksums() {
-        let sums = "AA  linmin-vpn-0.4.0-1.fc43.x86_64.rpm\nbb  linmin-vpn-x86_64.tar.gz\ncc *linmin-vpn_0.4.0_amd64.deb\n";
-        assert_eq!(Package::Rpm.find(sums), Some(("aa".into(), "linmin-vpn-0.4.0-1.fc43.x86_64.rpm".into())));
-        assert_eq!(Package::Deb.find(sums), Some(("cc".into(), "linmin-vpn_0.4.0_amd64.deb".into())));
-        assert_eq!(Package::Deb.find("cc  linmin-vpn/../x_amd64.deb\ndd  other_amd64.deb"), None);
+        let sums = "00  linmin-vpn-headless_0.4.0_arm64.deb\n\
+                    11  linmin-vpn-headless_0.4.0_amd64.deb\n\
+                    AA  linmin-vpn-0.4.0-1.fc43.x86_64.rpm\n\
+                    bb  linmin-vpn-x86_64.tar.gz\n\
+                    cc *linmin-vpn_0.4.0_amd64.deb\n\
+                    dd  linmin-vpn-0.4.0-1.fc43.aarch64.rpm\n\
+                    ee *linmin-vpn_0.4.0_arm64.deb\n";
+        let (rpm, deb) = if cfg!(target_arch = "aarch64") {
+            (("dd", "linmin-vpn-0.4.0-1.fc43.aarch64.rpm"), ("ee", "linmin-vpn_0.4.0_arm64.deb"))
+        } else {
+            (("aa", "linmin-vpn-0.4.0-1.fc43.x86_64.rpm"), ("cc", "linmin-vpn_0.4.0_amd64.deb"))
+        };
+        assert_eq!(Package::Rpm.find(sums), Some((rpm.0.into(), rpm.1.into())));
+        assert_eq!(Package::Deb.find(sums), Some((deb.0.into(), deb.1.into())));
+        assert_eq!(Package::Deb.find("cc  linmin-vpn_../x_amd64.deb\ndd  linmin-vpn_../x_arm64.deb"), None);
     }
 
     #[test]
