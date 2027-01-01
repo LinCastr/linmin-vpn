@@ -47,6 +47,7 @@ It is a clean desktop application in Rust:
 ## Prerequisites
 
 For servers, see [Headless server installation](#headless-server-installation).
+For OpenWrt routers, see the [experimental OpenWrt build](packaging/openwrt/README.md).
 
 - **Linux x86_64** (Wayland or X11, glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+, Arch). The 1.0 build
   was checked to install and start on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and Arch.

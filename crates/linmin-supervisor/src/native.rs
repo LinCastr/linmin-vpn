@@ -268,7 +268,8 @@ fn move_profile(from: &Path, to: &Path) -> io::Result<()> {
     // Both paths are NUL-terminated. A competing destination is left in place.
     #[cfg(target_os = "linux")]
     let result = unsafe {
-        libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
+        // musl does not export a renameat2 wrapper.
+        libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
     };
     #[cfg(target_os = "macos")]
     let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
