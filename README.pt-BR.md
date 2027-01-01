@@ -79,7 +79,7 @@ de distribuição já o incluem.
 
 ### NixOS
 
-No Linux x86_64, rode `nix build` ou `nix run . -- --version` na raiz deste
+No Linux x86_64 ou ARM64, rode `nix build` ou `nix run . -- --version` na raiz deste
 repositório. Para se conectar à VPN, adicione o Linmin VPN às entradas do
 flake do NixOS.
 

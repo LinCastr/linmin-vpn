@@ -66,13 +66,17 @@ jobs:
       intel: true
 
   nix:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - name: Build the Nix package
-        run: nix build --no-update-lock-file --no-link -L
-      - name: Check the NixOS module and installed services
+      - name: Evaluate all supported platforms
+        run: nix flake check --no-update-lock-file --all-systems --no-build
+      - name: Check installed binaries and Linux service integration
         run: nix flake check --no-update-lock-file -L
 
   rpm:
