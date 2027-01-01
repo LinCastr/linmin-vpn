@@ -250,10 +250,7 @@ fn stun(socket: &UdpSocket, server: SocketAddr) -> Option<SocketAddrV4> {
     let mut request = [0u8; 20];
     request[1] = 1;
     request[4..8].copy_from_slice(&STUN_COOKIE);
-    // SAFETY: fills the 12 bytes it is given.
-    if unsafe { libc::getentropy(request[8..].as_mut_ptr().cast(), 12) } != 0 {
-        return None;
-    }
+    io::Read::read_exact(&mut std::fs::File::open("/dev/urandom").ok()?, &mut request[8..]).ok()?;
     for _ in 0..3 {
         socket.send_to(&request, server).ok()?;
         let deadline = Instant::now() + Duration::from_millis(700);

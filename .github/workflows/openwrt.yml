@@ -1,0 +1,66 @@
+name: OpenWrt
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/openwrt.yml'
+      - 'packaging/openwrt/**'
+      - 'crates/**'
+      - 'src/**'
+      - 'data/dbus/**'
+      - 'Cargo.*'
+      - 'build.rs'
+      - 'rust-toolchain.toml'
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openwrt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      ARCH: ${{ matrix.arch }}
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install && rustup target add "$ARCH-unknown-linux-musl"
+      - name: Test router account validation
+        run: cargo test --locked -p linmin-vpnd --bin linmin-vpnd --target "$ARCH-unknown-linux-musl" dedicated_account_only
+      - run: packaging/openwrt/build.sh "$ARCH"
+      - name: Check archive and run CLI on native hardware
+        run: |
+          cd dist
+          sha256sum -c ./*.sha256
+          tar -xzf "linmin-vpn-openwrt-$ARCH.tar.gz"
+          sh -n etc/init.d/linmin-vpn
+          test -x etc/init.d/linmin-vpn
+          grep -Fx 'Exec=/usr/lib/linmin-vpn/linmin-vpnd openwrt' usr/share/dbus-1/system-services/*.service
+          grep -F '<policy user="linmin">' etc/dbus-1/system.d/*.conf
+          for bin in usr/bin/linmin-vpn usr/lib/linmin-vpn/linmin-{supervisor,vpnd}; do
+            test -x "$bin"
+            if readelf -l "$bin" | grep INTERP; then exit 1; fi
+          done
+          usr/bin/linmin-vpn --version
+          usr/bin/linmin-vpn status --json | jq -e 'has("networks")'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linmin-vpn-openwrt-${{ matrix.arch }}
+          path: dist/*.tar.gz*
+          if-no-files-found: error

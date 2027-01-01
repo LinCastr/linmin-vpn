@@ -18,8 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 pub const NAME: &str = crate::tap::DEFAULT_LINUX_INTERFACE_NAME;
-const TUNSETIFF: libc::c_ulong = 0x400454ca;
-const TUNSETOWNER: libc::c_ulong = 0x400454cc;
+const TUNSETIFF: libc::Ioctl = libc::TUNSETIFF;
+const TUNSETOWNER: libc::Ioctl = libc::TUNSETOWNER;
 
 pub struct Tap {
     file: File,
@@ -193,7 +193,7 @@ pub fn authorize_lan_in_terminal(
 }
 
 fn verify_descriptor(file: &File, expected_name: &str) -> Result<()> {
-    const TUNGETIFF: libc::c_ulong = 0x800454d2;
+    const TUNGETIFF: libc::Ioctl = libc::TUNGETIFF;
     let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
     // SAFETY: TUNGETIFF fills the provided ifreq; the descriptor is owned by `file`.
     let attached = unsafe { libc::ioctl(file.as_raw_fd(), TUNGETIFF, &mut request) } >= 0;
@@ -443,12 +443,12 @@ fn send_fd(socket: RawFd, fd: RawFd) -> Result<()> {
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
     msg.msg_control = control.as_mut_ptr().cast();
-    msg.msg_controllen = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as usize;
+    msg.msg_controllen = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as _;
     unsafe {
         let c = libc::CMSG_FIRSTHDR(&msg);
         (*c).cmsg_level = libc::SOL_SOCKET;
         (*c).cmsg_type = libc::SCM_RIGHTS;
-        (*c).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as usize;
+        (*c).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as _;
         std::ptr::write_unaligned(libc::CMSG_DATA(c).cast::<RawFd>(), fd);
         ensure!(
             libc::sendmsg(socket, &msg, libc::MSG_NOSIGNAL) == 1,
@@ -468,7 +468,7 @@ fn receive_fd(socket: RawFd) -> Result<File> {
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
     msg.msg_control = control.as_mut_ptr().cast();
-    msg.msg_controllen = std::mem::size_of_val(&control);
+    msg.msg_controllen = std::mem::size_of_val(&control) as _;
     unsafe {
         let received = libc::recvmsg(socket, &mut msg, libc::MSG_CMSG_CLOEXEC);
         // recvmsg installs every delivered SCM_RIGHTS descriptor immediately,
@@ -478,7 +478,7 @@ fn receive_fd(socket: RawFd) -> Result<File> {
         let mut c = libc::CMSG_FIRSTHDR(&msg);
         while received >= 0 && !c.is_null() {
             if (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
-                let bytes = (*c).cmsg_len.saturating_sub(libc::CMSG_LEN(0) as usize);
+                let bytes = ((*c).cmsg_len as usize).saturating_sub(libc::CMSG_LEN(0) as usize);
                 for index in 0..bytes / std::mem::size_of::<RawFd>() {
                     let fd =
                         std::ptr::read_unaligned(libc::CMSG_DATA(c).cast::<RawFd>().add(index));
@@ -561,13 +561,13 @@ mod tests {
             msg.msg_iov = &mut iov;
             msg.msg_iovlen = 1;
             msg.msg_control = control.as_mut_ptr().cast();
-            msg.msg_controllen = size;
+            msg.msg_controllen = size as _;
             unsafe {
                 let c = libc::CMSG_FIRSTHDR(&msg);
                 (*c).cmsg_level = libc::SOL_SOCKET;
                 (*c).cmsg_type = libc::SCM_RIGHTS;
                 (*c).cmsg_len =
-                    libc::CMSG_LEN((count * std::mem::size_of::<RawFd>()) as u32) as usize;
+                    libc::CMSG_LEN((count * std::mem::size_of::<RawFd>()) as u32) as _;
                 for index in 0..count {
                     std::ptr::write_unaligned(
                         libc::CMSG_DATA(c).cast::<RawFd>().add(index),
