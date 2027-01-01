@@ -1,5 +1,6 @@
 {
   lib,
+  stdenv,
   rustPlatform,
   pkg-config,
   fontconfig,
@@ -52,8 +53,10 @@ rustPlatform.buildRustPackage {
   };
   cargoLock.lockFile = ../../Cargo.lock;
 
-  nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ fontconfig ];
+  nativeBuildInputs = lib.optionals stdenv.hostPlatform.isLinux [ pkg-config ];
+  buildInputs = lib.optionals stdenv.hostPlatform.isLinux [ fontconfig ];
+  # The workspace test target includes a Linux-only D-Bus example.
+  doCheck = stdenv.hostPlatform.isLinux;
   cargoBuildFlags = [ "--workspace" ];
   cargoTestFlags = [ "--workspace" ];
   # Keep the large Slint build and test binaries parallelizable.
@@ -70,7 +73,7 @@ rustPlatform.buildRustPackage {
     "--skip=peer::connection_tests::both_connection_roles_prepare_relay_and_exchange_authenticated_traffic_after_grace"
   ];
 
-  postPatch = ''
+  postPatch = lib.optionalString stdenv.hostPlatform.isLinux ''
     # Only the NixOS module registers the system service.
     substituteInPlace src/setup.rs \
       --replace-fail /usr/lib/linmin-vpn/linmin-vpnd /etc/systemd/system/linmin-vpnd.service
@@ -84,7 +87,7 @@ rustPlatform.buildRustPackage {
       --replace-fail /bin/sleep sleep
   '';
 
-  postInstall = ''
+  postInstall = lib.optionalString stdenv.hostPlatform.isLinux ''
     bash packaging/install-tree.sh "$PWD/tree" "$out/bin"
     rm -r "$out/bin"
     cp -r tree/usr/. "$out/"
@@ -96,7 +99,7 @@ rustPlatform.buildRustPackage {
   '';
 
   # Slint loads these libraries dynamically on Wayland and X11.
-  postFixup = ''
+  postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
     patchelf --add-rpath ${guiLibraries} "$out/bin/linmin-vpn"
   '';
 
@@ -104,7 +107,7 @@ rustPlatform.buildRustPackage {
     description = "Native window and tray icon for Radmin VPN";
     homepage = "https://github.com/LinCastr/linmin-vpn";
     license = lib.licenses.gpl3Plus;
-    platforms = [ "x86_64-linux" ];
+    platforms = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
     mainProgram = "linmin-vpn";
   };
 }

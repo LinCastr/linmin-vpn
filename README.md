@@ -77,9 +77,15 @@ The first time you turn the VPN on, it asks for your password once to install th
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
 
-### NixOS
+### Nix and NixOS
 
-On x86_64 Linux, run `nix build` or `nix run . -- --version` from this checkout.
+Run `nix build`, `nix run . -- --version` or `nix flake check` on x86_64 or
+ARM64 Linux. Apple silicon support is experimental. The Darwin package
+installs the three native binaries together in `result/bin`. For the macOS
+app bundle use `packaging/macos/build.sh`. The pinned nixpkgs no longer
+targets Intel Macs.
+
+The following module is for NixOS only.
 For VPN connections, add Linmin VPN to your NixOS flake inputs.
 
 ```nix
