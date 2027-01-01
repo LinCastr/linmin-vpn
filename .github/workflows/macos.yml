@@ -1,0 +1,64 @@
+name: Native Apple silicon tests
+
+on:
+  workflow_call:
+    inputs:
+      intel:
+        type: boolean
+        default: false
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    # CI calls this workflow for the universal build. Run native Apple silicon
+    # tests separately so an unavailable ARM runner cannot cancel CI.
+    runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-26' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install the pinned Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Tests
+        # A stuck test must not keep the steps below from running.
+        timeout-minutes: 25
+        env:
+          # Socket paths have to stay short.
+          TMPDIR: /tmp
+        run: cargo test --locked --workspace --bins --lib --tests
+      # As root, on a real interface.
+      - name: Network service
+        # Learn as much as possible from each run.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: sudo
+          CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
+        run: |
+          cargo build --locked -p linmin-vpnd
+          failed=0
+          # --bins: the example is for Linux.
+          cargo test --locked -p linmin-vpnd --bins -- --ignored --nocapture frames_cross || failed=1
+          sudo target/debug/linmin-vpnd install
+          cargo test --locked -p linmin-vpnd --bins -- --ignored --nocapture a_session_ends || {
+            sudo cat /var/log/linmin-vpnd.log || true
+            failed=1
+          }
+          sudo target/debug/linmin-vpnd uninstall
+          test ! -e /Library/PrivilegedHelperTools/io.github.lincastr.linmin-vpnd
+          exit $failed
+      - name: App
+        if: ${{ !cancelled() }}
+        run: |
+          packaging/macos/build.sh
+          "dist/Linmin VPN.app/Contents/MacOS/linmin-vpn" --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: linmin-vpn-macos-${{ runner.arch }}
+          path: dist/linmin-vpn-macos.zip
+          if-no-files-found: error
