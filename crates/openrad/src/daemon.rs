@@ -525,7 +525,7 @@ impl ServicePreferences {
             })
         })
     }
-    fn set_broadcast_selection(&mut self, selection: BroadcastSelection) {
+    pub fn set_broadcast_selection(&mut self, selection: BroadcastSelection) {
         self.broadcast_peer = match &selection {
             BroadcastSelection::Include(peers) if peers.len() == 1 => peers.first().copied(),
             _ => None,

@@ -103,6 +103,13 @@ mod tests {
     #[test]
     fn messages_round_trip() {
         round_trip(Request::Snapshot);
+        round_trip(Request::RetryPeers);
+        round_trip(Request::Reconnect);
+        let ip = [192, 0, 2, 1].into();
+        round_trip(Request::Block { ip, direction: crate::BlockDirection::Outgoing });
+        round_trip(Request::Unblock { ip });
+        round_trip(Request::BlockList);
+        round_trip(Response::BlockList([(ip, crate::BlockDirection::Both)].into()));
         round_trip(Request::ApproveJoin { id: NetworkId([7; 16]), node: u64::MAX });
         round_trip(Request::JoinNetwork { name: "a\nb".into(), password: "\u{1f512}".into(), public: true });
         round_trip(Request::Chat { with: ChatWith::Network(NetworkId([7; 16])) });
@@ -126,6 +133,12 @@ mod tests {
         });
         let snapshot: Snapshot = serde_json::from_value(old).unwrap();
         assert_eq!(snapshot.lan_broadcast, None);
+        assert_eq!(snapshot, Snapshot::default());
+        let node: crate::Node = serde_json::from_value(serde_json::json!({
+            "id": 1, "alias": "", "online": true, "applicant": false
+        })).unwrap();
+        assert!(node.online && node.state.is_none() && node.endpoint.is_none());
+        assert_eq!(serde_json::from_str::<crate::Options>("{}").unwrap(), crate::Options::default());
     }
 
     #[test]

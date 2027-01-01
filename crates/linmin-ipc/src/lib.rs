@@ -11,12 +11,14 @@
 mod client;
 mod health;
 mod helper;
+mod hosts;
 mod types;
 mod wire;
 
 pub use client::{call, call_timeout, ensure_running, find_component, is_running};
 pub use health::*;
 pub use helper::*;
+pub use hosts::*;
 pub use types::*;
 pub use wire::{MAX_LINE, peer_uid, read_message, same_user, write_message};
 

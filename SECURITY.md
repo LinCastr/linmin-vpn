@@ -15,7 +15,7 @@ report here.
 | Part | Trusted with | Kept from |
 |---|---|---|
 | `linmin-supervisor` (speaks the protocol, reads what peers send) | everything your user can do | root |
-| `linmin-vpnd` | `CAP_NET_ADMIN`, `CAP_NET_RAW`, `/dev/net/tun` | your files, the internet, other devices |
+| `linmin-vpnd` | `CAP_NET_ADMIN`, `CAP_NET_RAW`, `/dev/net/tun`, the existing `/etc/hosts` file on Linux | your files, the internet, other devices |
 | Members of your networks | pings and ports 1024–65535 on `radminvpn0` | ports below 1024 (SSH, file sharing, printing), if your system has a firewall; the ports you block |
 
 **The people in your networks are the main exposure.** With the firewall switch on,
@@ -43,6 +43,18 @@ permissions to selected accounts through the `linmin-vpn` group. This applies
 in SSH sessions and systemd user services. The supervisor still runs as the
 account that starts the VPN.
 
+**Local peer hostnames** are off by default. Linux requires separate administrator
+authorization for the session. The network and firewall grants above do not
+authorize this operation. Names in the managed block affect all local users.
+Only use a dedicated suffix below `.internal` and trusted networks. Peer aliases
+can change, so verify SSH host keys independently. The helper accepts at most
+1,024 validated names and VPN addresses from the session owner. It takes no
+file path. The systemd unit grants write access only to the existing hosts file
+under `/etc`. The helper locks that file, preserves its inode and permissions,
+and restores the old tail on write errors. This in-place update is not crash
+atomic. Avoid simultaneous edits. If the block is malformed or ambiguous,
+the helper refuses to rewrite it. Inspect it manually after an interrupted write.
+
 **On macOS** (experimental) the service answers root and whoever is logged in at the
 Mac's own screen, over a socket. It gives the app the frames of its own interface,
 `feth2600`, and never the device it reads them with. It has no sandbox around it, and
@@ -52,7 +64,7 @@ the packet filter blocks what you block; everything else is up to the macOS fire
 
 | To | When | What |
 |---|---|---|
-| Famatech's servers | while the VPN is on | what Radmin VPN sends on Windows too |
+| Selected coordination service (Famatech by default) | while the VPN is on | what Radmin VPN sends on Windows too |
 | Members of your networks | while the VPN is on | VPN traffic; your public address, if connected directly |
 | `github.com` | on start and updates | version check, downloads |
 | `stun.cloudflare.com`, `stun.l.google.com` | only when you run the connection check | an empty STUN request |
@@ -62,7 +74,7 @@ There is no telemetry. A copy installed by a package manager does not check for 
 A report for bug reports stays on your computer until you send it. It leaves out names
 and addresses, but read it first.
 
-Network passwords go to Famatech's servers as Radmin sends them. They are not stored or logged by us.
+Network passwords go to the selected service as Radmin sends them. Only use a trusted server and independently verify its public modulus. They are not stored or logged by us.
 
 ## Checking a download
 

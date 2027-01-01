@@ -254,6 +254,35 @@ fn extra(e: &Extra) -> String {
     }
 }
 
+fn settings_summary(o: &linmin_ipc::Options) -> String {
+    let broadcast = match &o.broadcast_peers {
+        linmin_ipc::BroadcastPeers::All => "all".to_owned(),
+        linmin_ipc::BroadcastPeers::Include(ids) => format!("include ({})", ids.len()),
+        linmin_ipc::BroadcastPeers::Exclude(ids) => format!("exclude ({})", ids.len()),
+    };
+    let hosts = if o.hosts.enabled {
+        let suffix = if o.hosts.suffix == linmin_ipc::Hosts::default().suffix {
+            "default suffix"
+        } else {
+            "custom suffix"
+        };
+        format!("on ({suffix})")
+    } else {
+        "off".to_owned()
+    };
+    format!(
+        "firewall={}, port_mapping={}, force_relay={}, lan_broadcast={}, broadcast_peers={}, hosts={}, blocked_ports={}, blocked_peers={}",
+        o.firewall,
+        o.port_mapping,
+        o.force_relay,
+        o.lan_broadcast,
+        broadcast,
+        hosts,
+        o.blocked_ports.len(),
+        o.blocked_peers.len(),
+    )
+}
+
 /// Everything the report says. Uses `found` when a check was just made.
 pub fn text(found: Option<Health>) -> String {
     let snapshot = backend::fetch();
@@ -271,7 +300,7 @@ pub fn text(found: Option<Health>) -> String {
     let _ = writeln!(head, "Desktop: {} ({})", env("XDG_CURRENT_DESKTOP"), env("XDG_SESSION_TYPE"));
     let _ = writeln!(head, "Programs: {}", installed(&["bwrap", "nft", "iptables", "firewall-cmd", "ufw", "wl-copy", "xclip"]));
     let _ = writeln!(head, "Network service: {:?}", setup::service_state());
-    let _ = writeln!(head, "Settings: {:?}", config.network);
+    let _ = writeln!(head, "Settings: {}", settings_summary(&config.network));
     match &snapshot {
         Ok(s) => {
             let phase = match &s.phase {
@@ -434,5 +463,36 @@ mod tests {
     fn a_message_that_repeats_is_there_once() {
         let log = "1\tINFO\tSwitched On\n2\tINFO\tSwitched On\n3\tINFO\tOther\n4\tINFO\tSwitched On";
         assert_eq!(without_repeats(log), ["1\tINFO\tSwitched On (2 times)", "3\tINFO\tOther", "4\tINFO\tSwitched On"]);
+    }
+
+    #[test]
+    fn settings_summary_omits_private_hosts_suffix_and_ids() {
+        let options = linmin_ipc::Options {
+            firewall: true,
+            port_mapping: false,
+            force_relay: true,
+            lan_broadcast: true,
+            hosts: linmin_ipc::Hosts {
+                enabled: false,
+                suffix: "secret-team.internal".into(),
+            },
+            broadcast_peers: linmin_ipc::BroadcastPeers::Include([123456, 789012].into()),
+            blocked_ports: vec![22, 8080],
+            blocked_peers: vec![Ipv4Addr::new(26, 0, 0, 99)],
+        };
+        let off = settings_summary(&options);
+        assert!(!off.contains("secret-team.internal"));
+        assert!(!off.contains("123456"));
+        assert!(!off.contains("26.0.0.99"));
+        assert!(off.contains("hosts=off"));
+        assert!(off.contains("broadcast_peers=include (2)"));
+        assert!(off.contains("blocked_ports=2"));
+        assert!(off.contains("blocked_peers=1"));
+
+        let mut on_options = options;
+        on_options.hosts.enabled = true;
+        let on = settings_summary(&on_options);
+        assert!(!on.contains("secret-team.internal"));
+        assert!(on.contains("hosts=on (custom suffix)"));
     }
 }

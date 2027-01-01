@@ -78,6 +78,23 @@ The first time you turn the VPN on, it asks for your password once to install th
 network service. `linmin-vpn install-service` does the same from a terminal; the
 distribution packages already include it.
 
+### Desktop views
+
+The compact **Simple** view is the default. Choose **System → Settings → View → Full**
+for a resizable sidebar with peer routes and endpoints, network controls, session
+counters and diagnostics. The app remembers the view in `ui_mode` in `config.json`.
+
+Open a peer’s menu for chat, ping, port checks or member actions. **Block** uses the
+existing firewall list. **Stealth block** drops incoming, outgoing or both directions
+of VPN traffic for that address while the peer channel stays connected. Remove these
+rules under **Policies & Diagnostics**. They belong to the current VPN profile.
+
+**Force relay** reconnects an active VPN. Live logs can contain identifying details.
+Use **Copy sanitized report** and review the result before sharing it.
+
+See the [technical roadmap](ROADMAP.md) for custom coordination servers, outgoing
+broadcast selection, private Linux hostnames and experimental route previews.
+
 ### Nix and NixOS
 
 Run `nix build`, `nix run . -- --version` or `nix flake check` on x86_64 or
@@ -176,7 +193,7 @@ Linmin VPN can also be controlled headlessly or through scripts:
 linmin-vpn up             # Connect and print this device's VPN address
 linmin-vpn down           # Disconnect / turn off the VPN
 linmin-vpn status         # Show connection state, VPN address, networks and members
-linmin-vpn status --json  # Output the same JSON fields used by earlier versions
+linmin-vpn status --json  # Include traffic, session and peer connection details
 linmin-vpn networks       # List the networks and who is in them
 linmin-vpn networks --ids  # Include network IDs for connect and disconnect
 linmin-vpn create NAME    # Create a network; asks for the password
@@ -203,8 +220,8 @@ empty on the native backend.
 `create` and `join` also read the password from standard input, for scripts. It is never
 an argument, since every user of the machine can see those.
 
-The `network.port_mapping` setting is reserved for compatibility with existing
-configuration files.
+The `network.port_mapping` setting controls automatic UDP port mapping. The
+`network.force_relay` setting defaults to `false`.
 
 ---
 

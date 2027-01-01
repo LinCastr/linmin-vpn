@@ -132,6 +132,14 @@ pub fn check(req: &Request) -> Result<Health, Fault> {
     }
 }
 
+#[cfg(feature = "desktop")]
+pub fn stealth_blocks() -> Result<std::collections::BTreeMap<Ipv4Addr, ipc::BlockDirection>, Fault> {
+    match ipc::call(&Request::BlockList)? {
+        Response::BlockList(rules) => Ok(rules),
+        other => Err(Fault::new(FaultCode::Internal, format!("unexpected answer: {other:?}"))),
+    }
+}
+
 pub fn logs() -> Result<Vec<Log>, Fault> {
     match ipc::call(&Request::Logs)? {
         Response::Logs(logs) => Ok(logs),

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use zbus::zvariant::Value;
 
+pub const HOSTS: &str = "io.github.lincastr.linmin-vpn.hosts";
 pub const NETWORK: &str = "io.github.lincastr.linmin-vpn.network";
 pub const FIREWALL: &str = "io.github.lincastr.linmin-vpn.firewall";
 

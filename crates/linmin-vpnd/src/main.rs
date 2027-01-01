@@ -2,13 +2,15 @@
 //!
 //! It can create, configure and remove one network interface, `radminvpn0`, and
 //! open the local firewall for Radmin peers on it. It takes no paths, commands or
-//! names from its callers, runs no shell, and asks polkit about every session. It
+//! interface names from its callers, runs no shell, and asks polkit about every session. It
 //! starts on demand over D-Bus and exits when idle.
 
 #[cfg(target_os = "linux")]
 mod bus;
 #[cfg(target_os = "linux")]
 mod firewall;
+#[cfg(target_os = "linux")]
+mod hosts;
 #[cfg(target_os = "linux")]
 mod install;
 #[cfg(target_os = "linux")]

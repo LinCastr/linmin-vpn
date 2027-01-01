@@ -135,6 +135,7 @@ mod tests {
         let texts = quoted(include_str!("../ui/app.slint"), "@tr(\"");
         assert!(texts.len() > 100);
         for (lang, po) in [
+            ("en", include_str!("../lang/en/LC_MESSAGES/linmin-vpn.po")),
             ("pt_BR", include_str!("../lang/pt_BR/LC_MESSAGES/linmin-vpn.po")),
             ("es", include_str!("../lang/es/LC_MESSAGES/linmin-vpn.po")),
             ("ru", include_str!("../lang/ru/LC_MESSAGES/linmin-vpn.po")),

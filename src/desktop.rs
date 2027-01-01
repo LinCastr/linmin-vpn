@@ -20,6 +20,8 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
 
+mod full;
+
 /// Takes the single-instance lock, held for the life of the process. `None`
 /// when another instance already holds it.
 fn instance_lock() -> Option<std::fs::File> {
@@ -291,7 +293,26 @@ fn peer_info(node: &linmin_ipc::Node, blocked: &[Ipv4Addr]) -> PeerInfo {
     } else {
         String::new()
     };
+    use linmin_ipc::{PeerState, Transport};
     PeerInfo {
+        state: match node.state {
+            None => PeerStatus::Unknown,
+            Some(PeerState::Offline) => PeerStatus::Offline,
+            Some(PeerState::OnlineQueued) => PeerStatus::Queued,
+            Some(PeerState::Connecting) => PeerStatus::Connecting,
+            Some(PeerState::Connected) => PeerStatus::Connected,
+            Some(PeerState::Refused) => PeerStatus::Refused,
+            Some(PeerState::Failed) => PeerStatus::Failed,
+            Some(PeerState::Unavailable) => PeerStatus::Unavailable,
+        },
+        detail: node.detail.as_str().into(),
+        route: match node.transport {
+            None => Route::Unknown,
+            Some(Transport::DirectUdp) => Route::DirectUdp,
+            Some(Transport::DirectTcp) => Route::DirectTcp,
+            Some(Transport::Relay) => Route::Relay,
+        },
+        endpoint: node.endpoint.map(|a| a.to_string()).unwrap_or_default().into(),
         alias: alias.into(),
         ip: ip.into(),
         online: node.online,
@@ -367,7 +388,7 @@ fn network_rows(snap: &Snapshot, blocked: &[Ipv4Addr]) -> Vec<NetInfo> {
             applicant: false,
             admin: false,
             blocked: blocked.contains(ip),
-            unread: 0,
+            ..Default::default()
         })
         .collect();
     vec![NetInfo {
@@ -486,6 +507,14 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::ZERO, move || weak.unwrap().invoke_ping_peer(ip.into(), "ANA".into()));
     }
+    // Resize the backing surface too. A synthetic resize event alone leaves
+    // black margins in software-rendered captures of smaller windows.
+    if let Some((w, h)) = std::env::var("LINMIN_SNAPSHOT_SIZE").ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
     let weak = ui.as_weak();
     // The first state takes a moment to arrive;
     // LINMIN_SNAPSHOT_DELAY (ms) lets a test wait for it.
@@ -495,15 +524,6 @@ fn snapshot_mode(ui: &AppWindow) -> bool {
         .unwrap_or(1500);
     slint::Timer::single_shot(Duration::from_millis(delay), move || {
         if let Some(ui) = weak.upgrade() {
-            // LINMIN_SNAPSHOT_SIZE=WxH checks the layout at another window size.
-            if let Some((w, h)) = std::env::var("LINMIN_SNAPSHOT_SIZE").ok().and_then(|v| {
-                let (w, h) = v.split_once('x')?;
-                Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
-            }) {
-                ui.window().dispatch_event(slint::platform::WindowEvent::Resized {
-                    size: slint::LogicalSize::new(w, h),
-                });
-            }
             // LINMIN_SNAPSHOT_CLICK="x,y[,right] ..." clicks before the shot, to
             // check menus and dialogs without touching the user's screen.
             for click in std::env::var("LINMIN_SNAPSHOT_CLICK").unwrap_or_default().split_whitespace() {
@@ -586,6 +606,11 @@ fn refresh_setup(ui: &AppWindow) {
     });
     if !ui.get_network_settings_pending() {
         ui.set_open_firewall(cfg.network.firewall);
+        ui.set_port_mapping(cfg.network.port_mapping);
+        ui.set_force_relay(cfg.network.force_relay);
+        ui.set_hosts_enabled(cfg.network.hosts.enabled);
+        ui.set_hosts_suffix(cfg.network.hosts.suffix.into());
+        ui.set_saved_broadcast_mode(full::broadcast_mode(&cfg.network.broadcast_peers));
         ui.set_lan_broadcast(cfg.network.lan_broadcast);
         *BLOCKED.lock().unwrap() = cfg.network.blocked_peers;
         ui.set_blocked_ports(port_list(&cfg.network.blocked_ports).into());
@@ -1018,10 +1043,13 @@ pub fn run(args: &[String]) {
     let network_queue = NetworkQueue::new(&ui);
     // Only works once the platform exists (AppWindow::new creates it).
     let _ = slint::set_xdg_app_id(std::env::var("LINMIN_APP_ID").unwrap_or_else(|_| "linmin-vpn".into()));
-    i18n::apply(&setup::load().language);
+    let initial = setup::load();
+    i18n::apply(&initial.language);
+    ui.set_full_mode(initial.ui_mode == "full");
+    full::bind(&ui, network_queue.clone());
     apply_theme(&ui);
     refresh_setup(&ui);
-    if setup::load().autostart {
+    if initial.autostart {
         let _ = setup::set_autostart(true);
     }
     ui.set_current_version(update::CURRENT_VERSION.into());
@@ -1048,9 +1076,12 @@ pub fn run(args: &[String]) {
         ui.set_show_update_dialog(true);
     }
     // LINMIN_SNAPSHOT_LIVE=1 shows the supervisor's state in a snapshot too.
-    if !snapshot || std::env::var("LINMIN_SNAPSHOT_LIVE").is_ok() {
+    let sample = if !snapshot || std::env::var("LINMIN_SNAPSHOT_LIVE").is_ok() {
         backend::start_polling();
-    }
+        None
+    } else {
+        Some(full::sample(&ui))
+    };
 
     // At login the bar that hosts the tray (StatusNotifierWatcher) may start
     // after us; without assume_sni_available the spawn fails and the app would
@@ -1645,6 +1676,8 @@ pub fn run(args: &[String]) {
             }));
         }
     };
+    ui.on_set_force_relay(set_network(AppWindow::set_force_relay, |o, on| o.force_relay = on));
+    ui.on_set_port_mapping(set_network(AppWindow::set_port_mapping, |o, on| o.port_mapping = on));
     ui.on_set_open_firewall(set_network(AppWindow::set_open_firewall, |o, on| o.firewall = on));
     ui.on_set_lan_broadcast(set_network(AppWindow::set_lan_broadcast, |o, on| o.lan_broadcast = on));
     {
@@ -1800,6 +1833,7 @@ pub fn run(args: &[String]) {
         let mut last: Option<(Phase, String, bool)> = None;
         let mut last_palette = palette_mtime();
         let mut last_alias = String::new();
+        let diagnostics = full::Diagnostics::default();
         let mut last_rows: Vec<NetInfo> = Vec::new();
         let mut last_unread = 0;
         let mut last_refusal: Option<Fault> = None;
@@ -1808,7 +1842,7 @@ pub fn run(args: &[String]) {
         let mut tick = 0u32;
         timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
             let Some(ui) = weak.upgrade() else { return };
-            let snap = backend::latest();
+            let snap = sample.clone().or_else(backend::latest);
             if QUITTING.load(Ordering::Relaxed)
                 && snap.as_ref().is_none_or(|s| matches!(s.phase, Phase::Off | Phase::Failed(_)))
             {
@@ -1825,6 +1859,10 @@ pub fn run(args: &[String]) {
             }
             // Nothing known yet: the supervisor is still starting.
             let Some(snap) = snap else { return };
+            full::update(&ui, &snap);
+            if sample.is_none() {
+                diagnostics.poll(&ui);
+            }
             ui.set_firewall_status(backend::describe_extra(&snap.firewall).into());
             let searches = match &snap.lan_broadcast {
                 Some(Extra::Active(_)) => tr!("Active", "Ativo", "Activo", "Активно", "Actif", "Aktiv"),

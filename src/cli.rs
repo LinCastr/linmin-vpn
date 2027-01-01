@@ -14,6 +14,13 @@ type Result<T = ()> = std::result::Result<T, String>;
 const USAGE: &str = "
   up | down                      turn the VPN on or off, and wait for it
   status [--json]                show the VPN state, address and networks
+  routes plan PEER exit|CIDR…    experimental Linux preview only, no changes
+  hosts [status|preview]         preview local peer names and inspect helper state
+  hosts on [SUFFIX] | off        manage Linux peer names under .internal
+  broadcast [status|all]         inspect saved targets or broadcast to all peers
+  broadcast include|exclude RID… select outgoing broadcast peers
+  server status | official       inspect or restore the official server
+  server set IPV4 PORT MODULUS   use a custom server on next start (VPN off)
   networks [--ids]               list networks and members, optionally with network IDs
   create NAME [--no-password]    create a network
   join NAME [--public]           join a network
@@ -50,6 +57,10 @@ pub fn run(args: &[String]) -> Option<i32> {
         "up" => cli_up(),
         "down" => cli_down(),
         "status" => cli_status(&args[1..]),
+        "routes" => routes(&args[1..]),
+        "hosts" => hosts(&args[1..]),
+        "broadcast" => broadcast(&args[1..]),
+        "server" => server(&args[1..]),
         "networks" => networks(&args[1..]),
         "create" => create(&args[1..]),
         "join" => join(&args[1..]),
@@ -95,6 +106,97 @@ pub fn run(args: &[String]) -> Option<i32> {
             1
         }
     })
+}
+
+fn routes(args: &[String]) -> Result {
+    let [action, peer, destinations @ ..] = args else {
+        return Err("routes plan PEER exit | CIDR… (experimental preview only)".into());
+    };
+    if action != "plan" || destinations.is_empty() {
+        return Err("only routes plan PEER exit | CIDR… is supported".into());
+    }
+    let snap = backend::fetch().map_err(|e| e.to_string())?;
+    let ranges: Vec<_> = destinations.iter().map(String::as_str).collect();
+    let plan = crate::routes::preview(&snap, peer, &ranges).map_err(|e| e.to_string())?;
+    println!("{}", serde_json::json!({"experimental": true, "applied": false, "plan": plan}));
+    Ok(())
+}
+
+fn hosts(args: &[String]) -> Result {
+    let mut hosts = setup::load().network.hosts;
+    let change = match args {
+        [] => None,
+        [cmd] if cmd == "status" || cmd == "preview" => None,
+        [cmd] if cmd == "off" => Some(false),
+        [cmd] if cmd == "on" => Some(true),
+        [cmd, suffix] if cmd == "on" => {
+            hosts.suffix = suffix.to_ascii_lowercase();
+            Some(true)
+        }
+        _ => return Err("hosts status | preview | on [SUFFIX] | off".into()),
+    };
+    if let Some(enabled) = change {
+        hosts.enabled = enabled;
+        hosts.validate().map_err(|e| e.to_string())?;
+        backend::set_network_options(|options| {
+            options.hosts = hosts.clone();
+            Ok(())
+        })?;
+    }
+    let snap = if linmin_ipc::is_running() { backend::fetch().map_err(|e| e.to_string())? } else { Snapshot::default() };
+    println!("{} {} · {:?}", if hosts.enabled { "enabled" } else { "disabled" }, hosts.suffix, snap.hosts);
+    for (name, ip) in hosts.preview(snap.networks.as_deref().unwrap_or_default(), snap.rid) {
+        println!("{ip}  {name}");
+    }
+    if let Extra::Failed(fault) = snap.hosts {
+        return Err(fault.to_string());
+    }
+    Ok(())
+}
+
+fn broadcast(args: &[String]) -> Result {
+    use linmin_ipc::BroadcastPeers;
+    let choice = match args {
+        [] => None,
+        [cmd] if cmd == "status" => None,
+        [cmd] if cmd == "all" => Some(BroadcastPeers::All),
+        [cmd, rest @ ..] if cmd == "include" || cmd == "exclude" => {
+            let ids = rest.iter().map(|s| s.parse::<u64>()).collect::<std::result::Result<_, _>>()
+                .map_err(|_| "expected numeric RIDs")?;
+            Some(if cmd == "include" { BroadcastPeers::Include(ids) } else { BroadcastPeers::Exclude(ids) })
+        }
+        _ => return Err("broadcast status | all | include RID… | exclude RID…".into()),
+    };
+    if let Some(choice) = choice {
+        choice.validate(if linmin_ipc::is_running() { backend::fetch().ok().and_then(|s| s.rid) } else { None })
+            .map_err(|e| e.to_string())?;
+        backend::set_network_options(|options| {
+            options.broadcast_peers = choice;
+            Ok(())
+        })?;
+    }
+    println!("{}", serde_json::to_string(&setup::load().network.broadcast_peers).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn server(args: &[String]) -> Result {
+    let change = match args {
+        [cmd] if cmd == "status" => None,
+        [cmd] if cmd == "official" => Some(Request::SetServer(None)),
+        [cmd, host, port, file] if cmd == "set" => Some(Request::SetServer(Some(linmin_ipc::CustomServer {
+            host: host.parse().map_err(|_| "expected an IPv4 address")?,
+            port: port.parse().map_err(|_| "expected a port from 1 to 65535")?,
+            modulus: std::path::absolute(file).map_err(|e| e.to_string())?,
+        }))),
+        _ => return Err("server status | set IPV4 PORT MODULUS | official".into()),
+    };
+    backend::ready().map_err(|e| e.to_string())?;
+    if let Some(req) = change {
+        backend::send(&req).map_err(|e| e.to_string())?;
+    }
+    let server = backend::fetch().map_err(|e| e.to_string())?.server.ok_or("server settings unavailable")?;
+    println!("{} {}", if server.custom { "custom" } else { "official" }, server.endpoint);
+    Ok(())
 }
 
 /// Prints the health check; fails when something is broken, for scripts.
@@ -307,7 +409,15 @@ fn status_json(snap: &Snapshot) -> serde_json::Value {
     };
     serde_json::json!({
         "phase": phase, "detail": detail, "reconnecting": snap.reconnecting, "ip": snap.ip,
+        "hosts": snap.hosts,
         "firewall": snap.firewall, "blocked_ports": snap.blocked, "peers": snap.seen, "networks": snap.networks,
+        "rid": snap.rid, "sent_bytes": snap.sent_bytes, "received_bytes": snap.received_bytes,
+        "sent_frames": snap.sent_frames, "received_frames": snap.received_frames, "dropped": snap.dropped,
+        "broadcast_peers": snap.broadcast_peers,
+        "elapsed_secs": snap.elapsed_secs, "latency_ms": snap.latency_ms, "restricted_traffic": snap.restricted_traffic,
+        "retry_queued": snap.retry_queued, "retry_active": snap.retry_active, "force_relay": snap.force_relay,
+        "server": snap.server,
+        "interface_ready": snap.interface_ready, "interface_error": snap.interface_error,
     })
 }
 
@@ -679,7 +789,12 @@ mod tests {
         assert!(off["networks"].is_null());
 
         let offline = linmin_ipc::Node { id: 11, alias: "Offline member".into(), ..Default::default() };
-        let shared = linmin_ipc::Node { id: 12, online: true, ..Default::default() };
+        snap.sent_bytes = u64::MAX;
+        let shared = linmin_ipc::Node {
+            id: 12, online: true, state: Some(linmin_ipc::PeerState::Connected),
+            transport: Some(linmin_ipc::Transport::DirectTcp), channel: Some(Channel::Direct),
+            endpoint: Some(([192, 0, 2, 1], 443).into()), ..Default::default()
+        };
         snap.networks = Some(vec![
             linmin_ipc::Network { id: NetworkId([1; 16]), nodes: vec![offline, shared.clone()], ..Default::default() },
             linmin_ipc::Network { id: NetworkId([2; 16]), nodes: vec![shared], ..Default::default() },
@@ -690,6 +805,11 @@ mod tests {
         assert_eq!(status["networks"][0]["nodes"][0]["online"], false);
         assert_eq!(status["networks"][0]["nodes"][1]["id"], 12);
         assert_eq!(status["networks"][1]["nodes"][0]["id"], 12);
+        assert_eq!(status["sent_bytes"], u64::MAX);
+        let node = &status["networks"][0]["nodes"][1];
+        assert_eq!(node["state"], "connected");
+        assert_eq!(node["transport"], "direct_tcp");
+        assert_eq!(node["endpoint"], "192.0.2.1:443");
     }
 
 

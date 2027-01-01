@@ -49,4 +49,19 @@
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
   </action>
+
+  <action id="io.github.lincastr.linmin-vpn.hosts">
+    <description>Manage local VPN peer names under .internal</description>
+    <message>Authentication is required to add VPN peer names to /etc/hosts for this session</message>
+    <message xml:lang="pt_BR">Autentique-se para adicionar nomes de colegas da VPN a /etc/hosts nesta sessão</message>
+    <message xml:lang="es">Autentícate para añadir nombres de equipos VPN a /etc/hosts durante esta sesión</message>
+    <message xml:lang="ru">Для добавления имён узлов VPN в /etc/hosts на время сеанса нужна авторизация</message>
+    <message xml:lang="fr">Authentifiez-vous pour ajouter les noms des pairs VPN à /etc/hosts pour cette session</message>
+    <message xml:lang="de">Zur Aufnahme der VPN-Peernamen in /etc/hosts für diese Sitzung ist eine Anmeldung nötig</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

@@ -23,6 +23,14 @@ pub enum Request {
     Start(Options),
     /// Applies other options, now if the VPN is on.
     Configure(Options),
+    /// None restores the official profile. Only accepted while stopped.
+    SetServer(Option<CustomServer>),
+    RetryPeers,
+    Reconnect,
+    /// Drop frames inside the engine, independently of firewall rules.
+    Block { ip: Ipv4Addr, direction: BlockDirection },
+    Unblock { ip: Ipv4Addr },
+    BlockList,
     /// Turns the VPN off. Returns at once.
     Stop,
     /// Forgets the last failure, so the snapshot reads "off" again.
@@ -72,6 +80,19 @@ pub enum Request {
     Shutdown,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomServer {
+    pub host: Ipv4Addr,
+    pub port: u16,
+    pub modulus: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Server {
+    pub custom: bool,
+    pub endpoint: std::net::SocketAddrV4,
+}
+
 /// The other side of a chat: everybody in a network, or one person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,6 +119,34 @@ pub struct PublicNetwork {
     pub members: u32,
 }
 
+/// Outgoing VPN broadcasts, independently of LAN search forwarding.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", content = "peers", rename_all = "snake_case")]
+pub enum BroadcastPeers {
+    #[default]
+    All,
+    Include(std::collections::BTreeSet<u64>),
+    Exclude(std::collections::BTreeSet<u64>),
+}
+
+impl BroadcastPeers {
+    pub fn selected(&self) -> Option<&std::collections::BTreeSet<u64>> {
+        match self {
+            Self::All => None,
+            Self::Include(ids) | Self::Exclude(ids) => Some(ids),
+        }
+    }
+
+    pub fn validate(&self, own: Option<u64>) -> Result<(), Fault> {
+        if let Some(ids) = self.selected()
+            && (ids.is_empty() || ids.len() > 1024 || ids.contains(&0) || own.is_some_and(|id| ids.contains(&id)))
+        {
+            return Err(Fault::new(FaultCode::BadRequest, "select 1–1024 other devices by nonzero RID"));
+        }
+        Ok(())
+    }
+}
+
 /// What a session does besides connecting. All of it is undone at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -106,6 +155,12 @@ pub struct Options {
     pub firewall: bool,
     /// Try to forward the local UDP candidate socket via NAT-PMP or UPnP IGD.
     pub port_mapping: bool,
+    #[serde(default)]
+    pub force_relay: bool,
+    #[serde(default)]
+    pub hosts: crate::Hosts,
+    #[serde(default)]
+    pub broadcast_peers: BroadcastPeers,
     /// Copy LAN broadcasts to the VPN, for games that search the LAN that way.
     pub lan_broadcast: bool,
     /// Ports of this machine that stay closed to peers, whatever the firewall says.
@@ -116,7 +171,11 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { firewall: true, port_mapping: true, lan_broadcast: false, blocked_ports: Vec::new(), blocked_peers: Vec::new() }
+        Self {
+            firewall: true, port_mapping: true, force_relay: false, lan_broadcast: false,
+            hosts: crate::Hosts::default(),
+            broadcast_peers: BroadcastPeers::All, blocked_ports: Vec::new(), blocked_peers: Vec::new(),
+        }
     }
 }
 
@@ -149,6 +208,7 @@ pub enum Response {
     /// How long the answer took, in milliseconds; `None` when none came in time.
     Ping(Option<f32>),
     Logs(Vec<Log>),
+    BlockList(std::collections::BTreeMap<Ipv4Addr, BlockDirection>),
     PublicNetworks(Vec<PublicNetwork>),
     Chat(Vec<Message>),
     /// The request was accepted and has nothing to return.
@@ -229,6 +289,12 @@ pub enum Step {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Selected bootstrap, not an assigned home server. Absent on older supervisors.
+    #[serde(default)]
+    pub server: Option<Server>,
+    /// IPv4 control, coordinator, peer and relay endpoints, if all are known.
+    #[serde(default)]
+    pub underlay: Option<std::collections::BTreeSet<Ipv4Addr>>,
     pub phase: Phase,
     /// The VPN was on and is on its way back by itself.
     #[serde(default)]
@@ -241,6 +307,10 @@ pub struct Snapshot {
     /// Peers the kernel has seen, for when `networks` is not available yet.
     pub seen: Vec<Ipv4Addr>,
     pub firewall: Extra,
+    #[serde(default)]
+    pub broadcast_peers: BroadcastPeers,
+    #[serde(default)]
+    pub hosts: Extra,
     /// Applied LAN search forwarding. Older supervisors omit the state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_broadcast: Option<Extra>,
@@ -254,6 +324,34 @@ pub struct Snapshot {
     /// There is something for [`Request::UndoReset`] to bring back.
     #[serde(default)]
     pub can_undo_reset: bool,
+    #[serde(default)]
+    pub rid: Option<u64>,
+    #[serde(default)]
+    pub sent_bytes: u64,
+    #[serde(default)]
+    pub received_bytes: u64,
+    #[serde(default)]
+    pub sent_frames: u64,
+    #[serde(default)]
+    pub received_frames: u64,
+    #[serde(default)]
+    pub dropped: u64,
+    #[serde(default)]
+    pub elapsed_secs: u64,
+    #[serde(default)]
+    pub latency_ms: u32,
+    #[serde(default)]
+    pub restricted_traffic: bool,
+    #[serde(default)]
+    pub retry_queued: usize,
+    #[serde(default)]
+    pub retry_active: usize,
+    #[serde(default)]
+    pub force_relay: bool,
+    #[serde(default)]
+    pub interface_ready: bool,
+    #[serde(default)]
+    pub interface_error: Option<String>,
     /// Log file of the current or last session.
     pub log: String,
 }
@@ -289,6 +387,15 @@ pub struct Node {
     pub alias: String,
     pub ip: Option<Ipv4Addr>,
     pub online: bool,
+    /// Older services only report online and channel.
+    #[serde(default)]
+    pub state: Option<PeerState>,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub endpoint: Option<std::net::SocketAddr>,
+    #[serde(default)]
+    pub transport: Option<Transport>,
     /// The delay, measured by pinging it, or by Radmin if it does not answer pings.
     pub rtt_ms: Option<u32>,
     /// How this machine reaches it, when it is connected and Radmin said.
@@ -302,6 +409,34 @@ pub struct Node {
     /// Messages of the chat with only this person that nobody looked at yet.
     #[serde(default)]
     pub unread: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerState {
+    Offline,
+    OnlineQueued,
+    Connecting,
+    Connected,
+    Refused,
+    Failed,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Transport {
+    DirectUdp,
+    DirectTcp,
+    Relay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockDirection {
+    Incoming,
+    Outgoing,
+    Both,
 }
 
 /// A Radmin network GUID, as 32 lower-case hex digits on the wire.
@@ -345,6 +480,18 @@ impl TryFrom<String> for NetworkId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broadcasts_default_to_all_but_never_widen_empty_selections() {
+        assert_eq!(serde_json::from_str::<Options>("{}").unwrap().broadcast_peers, BroadcastPeers::All);
+        for set in [Default::default(), [0].into(), [7].into(), (1..=1025).collect()] {
+            assert!(BroadcastPeers::Include(set).validate(Some(7)).is_err());
+        }
+        let peers = BroadcastPeers::Exclude([2, 3].into());
+        assert!(peers.validate(Some(7)).is_ok());
+        let value = serde_json::to_value(&peers).unwrap();
+        assert_eq!(serde_json::from_value::<BroadcastPeers>(value).unwrap(), peers);
+    }
 
     #[test]
     fn network_id_round_trips_and_rejects_junk() {

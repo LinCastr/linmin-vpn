@@ -1,5 +1,11 @@
 msgid ""
 msgstr ""
+"Project-Id-Version: Linmin VPN 1.1.0\n"
+"PO-Revision-Date: 2026-12-31 00:00+0000\n"
+"Last-Translator: Linmin VPN contributors\n"
+"Language-Team: Linmin VPN contributors\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: ru\n"
 
@@ -431,3 +437,255 @@ msgstr "Проверка…"
 
 msgid "Copy IP:port"
 msgstr "Копировать IP:порт"
+
+msgid "Actions"
+msgstr "Действия"
+
+msgid "Automatic port mapping"
+msgstr "Автопроброс портов"
+
+msgid "Both"
+msgstr "Оба"
+
+msgid "Connect"
+msgstr "Подключиться"
+
+msgid "Connected"
+msgstr "Подключён"
+
+msgid "Copy ID"
+msgstr "Скопировать ID"
+
+msgid "Copy sanitized report"
+msgstr "Скопировать обезличенный отчёт"
+
+msgid "Direct TCP"
+msgstr "Прямой TCP"
+
+msgid "Direct UDP"
+msgstr "Прямой UDP"
+
+msgid "Disconnect"
+msgstr "Отключиться"
+
+msgid "Drop traffic by VPN address. Choose a direction from the peer menu."
+msgstr "Отбрасывать трафик по VPN-адресу. Выберите направление в меню узла."
+
+msgid "Dropped"
+msgstr "Отброшено"
+
+msgid "Endpoint"
+msgstr "Адрес"
+
+msgid "Failed"
+msgstr "Ошибка"
+
+msgid "Force relay"
+msgstr "Только через ретранслятор"
+
+msgid "Full"
+msgstr "Полный"
+
+msgid "Incoming"
+msgstr "Входящий"
+
+msgid "Install wl-clipboard or xclip to copy"
+msgstr "Для копирования установите wl-clipboard или xclip"
+
+msgid "Interface"
+msgstr "Интерфейс"
+
+msgid "Latency"
+msgstr "Задержка"
+
+msgid "Loading…"
+msgstr "Загрузка…"
+
+msgid "No"
+msgstr "Нет"
+
+msgid "No log entries"
+msgstr "Нет записей"
+
+msgid "No peers yet"
+msgstr "Пока нет узлов"
+
+msgid "Online · queued"
+msgstr "В сети · в очереди"
+
+msgid "Outgoing"
+msgstr "Исходящий"
+
+msgid "Peer"
+msgstr "Узел"
+
+msgid "Peers"
+msgstr "Узлы"
+
+msgid "Policies & Diagnostics"
+msgstr "Правила и диагностика"
+
+msgid "Queued / active"
+msgstr "В очереди / активные"
+
+msgid "Ready"
+msgstr "Готов"
+
+msgid "Received"
+msgstr "Получено"
+
+msgid "Reconnect"
+msgstr "Переподключиться"
+
+msgid "Reconnects the VPN when changed."
+msgstr "При изменении VPN переподключится."
+
+msgid "Refused"
+msgstr "Отклонено"
+
+msgid "Relay"
+msgstr "Ретранслятор"
+
+msgid "Restricted traffic"
+msgstr "Ограничение трафика"
+
+msgid "Retries"
+msgstr "Повторные попытки"
+
+msgid "Retry peers"
+msgstr "Повторить для узлов"
+
+msgid "Sanitized report copied"
+msgstr "Обезличенный отчёт скопирован"
+
+msgid "Sent"
+msgstr "Отправлено"
+
+msgid "Session"
+msgstr "Сеанс"
+
+msgid "Session & Traffic"
+msgstr "Сеанс и трафик"
+
+msgid "Simple"
+msgstr "Простой"
+
+msgid "State"
+msgstr "Состояние"
+
+msgid "Stealth block"
+msgstr "Скрытая блокировка"
+
+msgid "Stealth blocks"
+msgstr "Скрытые блокировки"
+
+msgid "Stealth block…"
+msgstr "Скрытая блокировка…"
+
+msgid "Transport"
+msgstr "Транспорт"
+
+msgid "Unavailable"
+msgstr "Недоступно"
+
+msgid "Uptime"
+msgstr "Время работы"
+
+msgid "VPN address"
+msgstr "VPN-адрес"
+
+msgid "View"
+msgstr "Вид"
+
+msgid "Yes"
+msgstr "Да"
+
+msgid "frames"
+msgstr "кадров"
+
+msgid "packets"
+msgstr "пакетов"
+
+msgid "Coordination server"
+msgstr "Сервер координации"
+
+msgid "Official"
+msgstr "Официальный"
+
+msgid "Custom"
+msgstr "Свой"
+
+msgid "Change…"
+msgstr "Изменить…"
+
+msgid "IPv4 address"
+msgstr "Адрес IPv4"
+
+msgid "RSA modulus file"
+msgstr "Файл модуля RSA"
+
+msgid "Enter a valid IPv4 address and port."
+msgstr "Введите верный адрес IPv4 и порт."
+
+msgid "Check the absolute path and RSA modulus file."
+msgstr "Проверьте абсолютный путь и файл модуля RSA."
+
+msgid "Could not switch servers. Stop the VPN and check the profile."
+msgstr "Не удалось сменить сервер. Отключите VPN и проверьте профиль."
+
+msgid "Applies on next start. Each server keeps its own identity."
+msgstr "Со следующего запуска. Для каждого сервера свой профиль."
+
+msgid "Outgoing broadcasts"
+msgstr "Исходящие рассылки"
+
+msgid "All"
+msgstr "Все"
+
+msgid "Include selected"
+msgstr "Только выбранные"
+
+msgid "Exclude selected"
+msgstr "Кроме выбранных"
+
+msgid "Select peers…"
+msgstr "Выбрать узлы…"
+
+msgid "Connect to see peers."
+msgstr "Подключитесь для просмотра узлов."
+
+msgid "Local peer hostnames"
+msgstr "Локальные имена узлов"
+
+msgid "Preview…"
+msgstr "Просмотр…"
+
+msgid "Domain suffix"
+msgstr "Суффикс домена"
+
+msgid "Use a private suffix such as team.internal."
+msgstr "Укажите частный суффикс, например team.internal."
+
+msgid "When enabled, these names are added to /etc/hosts during the VPN session."
+msgstr "Если включено, эти имена добавляются в /etc/hosts на время VPN-сеанса."
+
+msgid "Routing (experimental)"
+msgstr "Маршрутизация (эксперимент)"
+
+msgid "Preview only. No routes will change."
+msgstr "Только просмотр. Маршруты не изменятся."
+
+msgid "Gateway peer VPN address"
+msgstr "VPN-адрес узла шлюза"
+
+msgid "Private subnets (CIDR) or exit"
+msgstr "Частные подсети (CIDR) или exit"
+
+msgid "Via peer"
+msgstr "Через узел"
+
+msgid "Bypass"
+msgstr "Вне туннеля"
+
+msgid "Check the connected peer, private subnets and endpoint availability."
+msgstr "Проверьте подключённый узел, частные подсети и доступность адресов."

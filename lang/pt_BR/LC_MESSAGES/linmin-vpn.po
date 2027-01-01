@@ -1,5 +1,11 @@
 msgid ""
 msgstr ""
+"Project-Id-Version: Linmin VPN 1.1.0\n"
+"PO-Revision-Date: 2026-12-31 00:00+0000\n"
+"Last-Translator: Linmin VPN contributors\n"
+"Language-Team: Linmin VPN contributors\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: pt_BR\n"
 
@@ -431,3 +437,255 @@ msgstr "via servidor"
 
 msgid "Tell me when a friend comes online"
 msgstr "Avisar quando um amigo ficar online"
+
+msgid "Actions"
+msgstr "Ações"
+
+msgid "Automatic port mapping"
+msgstr "Mapeamento automático de portas"
+
+msgid "Both"
+msgstr "Ambos"
+
+msgid "Connect"
+msgstr "Conectar"
+
+msgid "Connected"
+msgstr "Conectado"
+
+msgid "Copy ID"
+msgstr "Copiar ID"
+
+msgid "Copy sanitized report"
+msgstr "Copiar relatório anonimizado"
+
+msgid "Direct TCP"
+msgstr "TCP direto"
+
+msgid "Direct UDP"
+msgstr "UDP direto"
+
+msgid "Disconnect"
+msgstr "Desconectar"
+
+msgid "Drop traffic by VPN address. Choose a direction from the peer menu."
+msgstr "Descarta tráfego por endereço VPN. Escolha a direção no menu do par."
+
+msgid "Dropped"
+msgstr "Descartados"
+
+msgid "Endpoint"
+msgstr "Destino"
+
+msgid "Failed"
+msgstr "Falha"
+
+msgid "Force relay"
+msgstr "Forçar retransmissão"
+
+msgid "Full"
+msgstr "Completo"
+
+msgid "Incoming"
+msgstr "Entrada"
+
+msgid "Install wl-clipboard or xclip to copy"
+msgstr "Instale wl-clipboard ou xclip para copiar"
+
+msgid "Interface"
+msgstr "Interface"
+
+msgid "Latency"
+msgstr "Latência"
+
+msgid "Loading…"
+msgstr "Carregando…"
+
+msgid "No"
+msgstr "Não"
+
+msgid "No log entries"
+msgstr "Nenhum registro"
+
+msgid "No peers yet"
+msgstr "Nenhum par ainda"
+
+msgid "Online · queued"
+msgstr "Online · na fila"
+
+msgid "Outgoing"
+msgstr "Saída"
+
+msgid "Peer"
+msgstr "Par"
+
+msgid "Peers"
+msgstr "Pares"
+
+msgid "Policies & Diagnostics"
+msgstr "Políticas e diagnóstico"
+
+msgid "Queued / active"
+msgstr "Na fila / ativas"
+
+msgid "Ready"
+msgstr "Pronta"
+
+msgid "Received"
+msgstr "Recebido"
+
+msgid "Reconnect"
+msgstr "Reconectar"
+
+msgid "Reconnects the VPN when changed."
+msgstr "Reconecta a VPN ao mudar."
+
+msgid "Refused"
+msgstr "Recusado"
+
+msgid "Relay"
+msgstr "Retransmissão"
+
+msgid "Restricted traffic"
+msgstr "Tráfego restrito"
+
+msgid "Retries"
+msgstr "Tentativas"
+
+msgid "Retry peers"
+msgstr "Tentar pares novamente"
+
+msgid "Sanitized report copied"
+msgstr "Relatório anonimizado copiado"
+
+msgid "Sent"
+msgstr "Enviado"
+
+msgid "Session"
+msgstr "Sessão"
+
+msgid "Session & Traffic"
+msgstr "Sessão e tráfego"
+
+msgid "Simple"
+msgstr "Simples"
+
+msgid "State"
+msgstr "Estado"
+
+msgid "Stealth block"
+msgstr "Bloqueio silencioso"
+
+msgid "Stealth blocks"
+msgstr "Bloqueios silenciosos"
+
+msgid "Stealth block…"
+msgstr "Bloqueio silencioso…"
+
+msgid "Transport"
+msgstr "Transporte"
+
+msgid "Unavailable"
+msgstr "Indisponível"
+
+msgid "Uptime"
+msgstr "Tempo conectado"
+
+msgid "VPN address"
+msgstr "Endereço VPN"
+
+msgid "View"
+msgstr "Modo"
+
+msgid "Yes"
+msgstr "Sim"
+
+msgid "frames"
+msgstr "quadros"
+
+msgid "packets"
+msgstr "pacotes"
+
+msgid "Coordination server"
+msgstr "Servidor de coordenação"
+
+msgid "Official"
+msgstr "Oficial"
+
+msgid "Custom"
+msgstr "Personalizado"
+
+msgid "Change…"
+msgstr "Alterar…"
+
+msgid "IPv4 address"
+msgstr "Endereço IPv4"
+
+msgid "RSA modulus file"
+msgstr "Arquivo do módulo RSA"
+
+msgid "Enter a valid IPv4 address and port."
+msgstr "Digite um endereço IPv4 e uma porta válidos."
+
+msgid "Check the absolute path and RSA modulus file."
+msgstr "Verifique o caminho absoluto e o arquivo do módulo RSA."
+
+msgid "Could not switch servers. Stop the VPN and check the profile."
+msgstr "Não foi possível trocar de servidor. Desligue a VPN e confira o perfil."
+
+msgid "Applies on next start. Each server keeps its own identity."
+msgstr "Vale na próxima conexão. Cada servidor mantém sua própria identidade."
+
+msgid "Outgoing broadcasts"
+msgstr "Transmissões de saída"
+
+msgid "All"
+msgstr "Todos"
+
+msgid "Include selected"
+msgstr "Incluir selecionados"
+
+msgid "Exclude selected"
+msgstr "Excluir selecionados"
+
+msgid "Select peers…"
+msgstr "Selecionar pares…"
+
+msgid "Connect to see peers."
+msgstr "Conecte-se para ver os pares."
+
+msgid "Local peer hostnames"
+msgstr "Nomes locais dos pares"
+
+msgid "Preview…"
+msgstr "Visualizar…"
+
+msgid "Domain suffix"
+msgstr "Sufixo de domínio"
+
+msgid "Use a private suffix such as team.internal."
+msgstr "Use um sufixo privado como equipe.internal."
+
+msgid "When enabled, these names are added to /etc/hosts during the VPN session."
+msgstr "Quando ativado, adiciona estes nomes a /etc/hosts durante a sessão VPN."
+
+msgid "Routing (experimental)"
+msgstr "Roteamento (experimental)"
+
+msgid "Preview only. No routes will change."
+msgstr "Apenas visualização. Nenhuma rota será alterada."
+
+msgid "Gateway peer VPN address"
+msgstr "Endereço VPN do colega que será o gateway"
+
+msgid "Private subnets (CIDR) or exit"
+msgstr "Sub-redes privadas (CIDR) ou exit"
+
+msgid "Via peer"
+msgstr "Pelo colega"
+
+msgid "Bypass"
+msgstr "Fora do túnel"
+
+msgid "Check the connected peer, private subnets and endpoint availability."
+msgstr "Confira o colega conectado, as sub-redes privadas e a disponibilidade dos endereços."

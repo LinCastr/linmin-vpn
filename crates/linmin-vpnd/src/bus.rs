@@ -34,6 +34,7 @@ struct State {
 
 struct Session {
     owner: String,
+    hosts_authorized: bool,
     link_index: i32,
     firewall: Option<firewall::Opened>,
     /// Radmin's, for `searches`.
@@ -117,6 +118,7 @@ impl Daemon {
             let link_index = link::open(uid, &mac).map_err(failed)?;
             s.session = Some(Session {
                 owner: sender.clone(),
+                hosts_authorized: false,
                 link_index,
                 firewall: None,
                 address: Address::default(),
@@ -157,6 +159,35 @@ impl Daemon {
         self.own(&header, |session| {
             session.address.set(None);
             link::flush()
+        })
+    }
+
+    /// The session owner needs independent administrator consent. Never
+    /// prompt again for roster changes or cleanup during this session.
+    async fn set_hosts(
+        &self,
+        entries: Vec<(String, String)>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        let (index, allowed) = self.own(&header, |s| Ok((s.link_index, s.hosts_authorized)))?;
+        if entries.is_empty() && !allowed {
+            return Ok(());
+        }
+        crate::hosts::validate(&entries).map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
+        if !entries.is_empty() {
+            if self.router_uid.is_some() {
+                return Err(fdo::Error::AccessDenied("local peer hostnames require Polkit".into()));
+            }
+            crate::hosts::check_supported().map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        }
+        if !allowed {
+            self.authorize(bus, &sender(&header)?, polkit::HOSTS).await?;
+        }
+        self.own(&header, |s| {
+            anyhow::ensure!(s.link_index == index, "VPN session changed");
+            s.hosts_authorized = true;
+            crate::hosts::apply(&entries)
         })
     }
 
@@ -304,6 +335,9 @@ impl Daemon {
 /// Puts everything back.
 fn end(s: &mut State, tools: &zbus::blocking::Connection) {
     if let Some(session) = s.session.take() {
+        if session.hosts_authorized {
+            firewall::log_cleanup(crate::hosts::apply(&[]));
+        }
         firewall::log_cleanup(match session.firewall {
             Some(mut opened) => firewall::end(tools, &mut opened),
             None => firewall::close(tools),
@@ -361,6 +395,7 @@ fn serve_for(router_uid: Option<u32>) -> Result<()> {
     let tools = zbus::blocking::Connection::system().context("system bus")?;
     // A crash may have left rules and an interface behind.
     if !link::busy() {
+        firewall::log_cleanup(crate::hosts::recover());
         firewall::log_cleanup(firewall::close(&tools));
         firewall::unblock();
         if let Some(index) = link::owned_index() {
@@ -417,6 +452,7 @@ pub fn cleanup() {
     if std::env::var("SERVICE_RESULT").is_ok_and(|result| result == "success") {
         return;
     }
+    firewall::log_cleanup(crate::hosts::recover());
     firewall::log_cleanup(match zbus::blocking::Connection::system() {
         Ok(bus) => firewall::close(&bus),
         Err(_) => firewall::close_local(),

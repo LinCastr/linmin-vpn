@@ -351,6 +351,12 @@ fn inside() {
     let dir = std::env::temp_dir().join(format!("linmin-vpnd-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // A private bind mount ensures no daemon in this test can edit the host file.
+    let hosts = dir.join("hosts");
+    let original = "127.0.0.1 localhost\n";
+    std::fs::write(&hosts, original).unwrap();
+    assert!(Command::new("mount").arg("--bind").arg(&hosts).arg("/etc/hosts").status().unwrap().success());
+    let records = (vec![("26.0.0.2", "lab.linmin.internal")],);
     let address = format!("unix:path={}/bus", dir.display());
     let config = dir.join("bus.conf");
     std::fs::write(
@@ -446,6 +452,19 @@ fn inside() {
     }
     assert!(call(&other, "OpenSession", &(MAC,)).unwrap_err().contains("in use"));
 
+    assert!(call(&other, "SetHosts", &records).unwrap_err().contains("AccessDenied"));
+    REFUSED.lock().unwrap().push("io.github.lincastr.linmin-vpn.hosts".into());
+    assert!(call(&app, "SetHosts", &records).unwrap_err().contains("AccessDenied"));
+    REFUSED.lock().unwrap().clear();
+    assert!(call(&app, "SetHosts", &(vec![("192.0.2.1", "lab.linmin.internal")],)).is_err());
+    assert!(call(&app, "SetHosts", &(vec![("26.0.0.2", "a.example.org")],)).is_err());
+    assert_eq!(std::fs::read_to_string(&hosts).unwrap(), original);
+    call(&app, "SetHosts", &records).unwrap();
+    assert!(std::fs::read_to_string(&hosts).unwrap().contains("lab.linmin.internal"));
+    call(&app, "SetHosts", &(Vec::<(String, String)>::new(),)).unwrap();
+    assert_eq!(std::fs::read_to_string(&hosts).unwrap(), original);
+    call(&app, "SetHosts", &records).unwrap();
+
     // Firewall: refused, opened, opened again without piling up, closed.
     REFUSED.lock().unwrap().push("io.github.lincastr.linmin-vpn.firewall".into());
     assert!(call(&app, "SetFirewall", &(true,)).unwrap_err().contains("AccessDenied"));
@@ -488,6 +507,14 @@ fn inside() {
     assert!(tune("mtu", 9000u32.into()).is_err());
     assert!(tune("mtu", "1380".into()).is_err());
     assert!(tune("gateway", true.into()).is_err());
+    // A valid-looking alternative name is still outside the session contract.
+    let uplink = sh("ip -j link show dev wan0");
+    for name in ["wan0", "lo", "game-vpn", "../tun", "vpn;id"] {
+        assert!(tune("interface_name", name.into()).unwrap_err().contains("InvalidArgs"));
+        assert!(call(&app, "SetInterfaceName", &(name,)).is_err());
+    }
+    assert_eq!(sh("ip -j link show dev wan0"), uplink);
+    assert!(sh("ip link show dev radminvpn0").contains(MAC));
     searches(&app);
     // Another VPN with a more specific route, and one with a rule of its own.
     sh("ip route add 26.0.0.0/9 dev wan0 && ip route add default dev wan0 table 52 && ip rule add priority 5270 lookup 52");
@@ -507,6 +534,7 @@ fn inside() {
     call(&app, "SetFirewall", &(true,)).unwrap();
     call(&app, "CloseSession", &()).unwrap();
     assert!(!has_link());
+    assert_eq!(std::fs::read_to_string(&hosts).unwrap(), original);
     assert!(!sh("ip rule").contains("2600"));
     assert_eq!(rules(), untouched);
 
@@ -569,10 +597,12 @@ fn inside() {
     call(&crashing, "SetFirewall", &(true,)).unwrap();
     call(&crashing, "BlockPorts", &(vec![8080u16],)).unwrap();
     assert!(rules().0.contains("linmin_vpn"));
+    call(&crashing, "SetHosts", &records).unwrap();
     crashing.close().unwrap();
     wait("the cleanup after a crash", || !has_link());
     assert_eq!(rules(), untouched);
 
+    assert_eq!(std::fs::read_to_string(&hosts).unwrap(), original);
     // The daemon crashes, and the next one cleans up.
     call(&app, "OpenSession", &(MAC,)).unwrap();
     call(&app, "AddAddress", &("26.1.2.3",)).unwrap();
@@ -580,12 +610,14 @@ fn inside() {
     sh("ip route add 26.9.9.0/24 dev wan0 table 2600 && ip rule add priority 2600 to 26.1.0.0/16 lookup 52");
     call(&app, "SetFirewall", &(true,)).unwrap();
     call(&app, "BlockPorts", &(vec![8080u16],)).unwrap();
+    call(&app, "SetHosts", &records).unwrap();
     drop(daemon);
     assert!(has_link());
     assert_ne!(rules(), untouched);
     let daemon = start();
     wait("the new daemon", || owned(&app));
     assert!(!has_link());
+    assert_eq!(std::fs::read_to_string(&hosts).unwrap(), original);
     assert!(sh("ip route show table 2600").contains("26.9.9.0/24 dev wan0"));
     let remaining_rule = sh("ip rule show priority 2600");
     assert!(remaining_rule.contains("lookup 52") && !remaining_rule.contains("lookup 2600"));
