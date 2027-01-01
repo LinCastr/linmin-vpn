@@ -1,0 +1,61 @@
+name: Retry unassigned Apple silicon jobs
+
+on:
+  workflow_run:
+    workflows: ['Native Apple silicon tests']
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    # Capacity failures have a failed run but a cancelled job with no steps.
+    # Never check out or execute code from the triggering branch here.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3 &&
+      github.event.workflow_run.path == '.github/workflows/macos.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["schedule","workflow_dispatch","push"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Confirm runner acquisition failure and retry the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_REF: ${{ github.event.workflow_run.head_branch }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/$RUN_ID"
+          check_id=$(gh api "$run/attempts/$ATTEMPT/jobs" --jq '
+            select(.total_count == 1) | .jobs[0] |
+            select(.labels == ["macos-26"] and .conclusion == "cancelled" and
+                   (.runner_name | length) == 0 and (.steps | length) == 0) | .check_run_url | split("/") | last')
+          if [[ ! "$check_id" =~ ^[0-9]+$ ]]; then
+            echo "No unassigned Apple silicon job."
+            exit 0
+          fi
+          reason=$(gh api "$repo/check-runs/$check_id/annotations" --jq '
+            .[] | select(.annotation_level == "failure" and
+              (.message | startswith("The job was not acquired by Runner of type hosted"))) | .message')
+          if [[ -z "$reason" ]]; then
+            echo "No runner acquisition failure recorded."
+            exit 0
+          fi
+          # A manual rerun or a newer run on this ref takes precedence.
+          latest=$(gh api "$run" --jq '[.run_attempt, .conclusion] | @tsv')
+          [[ "$latest" == "$ATTEMPT"$'\t'failure ]] || exit 0
+          newer=$(gh api --method GET "$repo/actions/workflows/macos.yml/runs" \
+            -f branch="$SOURCE_REF" -f per_page=1 --jq '.workflow_runs[0].id // 0')
+          if (( newer > RUN_ID )); then
+            echo "A newer run supersedes this attempt."
+            exit 0
+          fi
+          echo "Requesting attempt $((ATTEMPT + 1)) of 3 for run $RUN_ID."
+          gh api --method POST "$run/rerun"

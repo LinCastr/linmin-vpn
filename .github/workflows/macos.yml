@@ -7,8 +7,10 @@ on:
         type: boolean
         default: false
   workflow_dispatch:
+  schedule:
+    - cron: '37 3 * * *'
   push:
-    branches: [main]
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -18,6 +20,10 @@ jobs:
     # CI calls this workflow for the universal build. Run native Apple silicon
     # tests separately so an unavailable ARM runner cannot cancel CI.
     runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-26' }}
+    # The caller already manages concurrency for Intel builds.
+    concurrency:
+      group: macos-${{ inputs.intel && github.run_id || github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the pinned Rust
@@ -62,3 +68,11 @@ jobs:
           name: linmin-vpn-macos-${{ runner.arch }}
           path: dist/linmin-vpn-macos.zip
           if-no-files-found: error
+      # Share the ARM machine even when the Rust tests or app build failed.
+      - name: Install Nix on Apple silicon
+        id: install-nix
+        if: ${{ !cancelled() && !inputs.intel }}
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build and check native Nix binaries
+        if: ${{ !cancelled() && steps.install-nix.outcome == 'success' }}
+        run: nix flake check --no-update-lock-file -L
