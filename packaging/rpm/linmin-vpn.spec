@@ -1,7 +1,7 @@
 # Built from a source archive with the crates inside, so it needs no network:
 #   packaging/rpm/build.sh
 Name:           linmin-vpn
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Native window and tray icon for Radmin VPN
 License:        GPL-3.0-or-later AND MIT
@@ -89,6 +89,14 @@ ln -s ../../libexec/linmin-vpn/linmin-vpnd %{buildroot}%{_prefix}/lib/linmin-vpn
 %{_metainfodir}/io.github.lincastr.linmin-vpn.metainfo.xml
 
 %changelog
+* Fri Jan 01 2027 LinCastr <lincastr@users.noreply.github.com> - 1.2.0-1
+- Optional Full view with peer, network, session and policy controls
+- Choose the coordination server and who receives broadcasts
+- Optional local names for peers in /etc/hosts
+- Check a TCP or UDP port of a peer, and map the local UDP port on the router
+- Flatpak, AppImage, ARM64 and OpenWrt builds
+- Notice a direct TCP peer that vanished within 35 seconds
+
 * Thu Dec 31 2026 LinCastr <lincastr@users.noreply.github.com> - 1.1.0-1
 - Headless server packages (.deb and .tar.gz) with systemd and SSH group access
 - Readable default output for `status`, `--json` for scripts, `networks --ids`, and VPN address on `up`

@@ -1,6 +1,6 @@
 pkgbase = linmin-vpn
 	pkgdesc = Native window and tray icon for Radmin VPN
-	pkgver = 1.1.0
+	pkgver = 1.2.0
 	pkgrel = 1
 	url = https://github.com/LinCastr/linmin-vpn
 	install = linmin-vpn.install
@@ -26,7 +26,7 @@ pkgbase = linmin-vpn
 	optdepends = wl-clipboard: copy addresses on Wayland
 	optdepends = xclip: copy addresses on X11
 	options = !lto
-	source = git+https://github.com/LinCastr/linmin-vpn.git#tag=v1.1.0
+	source = git+https://github.com/LinCastr/linmin-vpn.git#tag=v1.2.0
 	sha256sums = SKIP
 
 pkgname = linmin-vpn
