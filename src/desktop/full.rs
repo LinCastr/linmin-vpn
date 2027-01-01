@@ -1,7 +1,7 @@
 //! Desktop bindings for Full mode. The ordinary status timer owns both views.
 use super::{AppWindow, BlockRule, FOUND, NetworkQueue, SessionInfo, copy_text, request, show_toast, toast_error};
-use crate::{backend, report, setup};
-use linmin_ipc::{BlockDirection, Request, Snapshot};
+use crate::{backend, report, setup, tr};
+use linmin_ipc::{BlockDirection, PeerState, Request, Snapshot};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
@@ -184,7 +184,41 @@ pub(super) fn bind(ui: &AppWindow, queue: NetworkQueue) {
     let weak = ui.as_weak();
     ui.on_reconnect(move || request(&weak.unwrap(), Request::Reconnect));
     let weak = ui.as_weak();
-    ui.on_retry_peers(move || request(&weak.unwrap(), Request::RetryPeers));
+    ui.on_retry_peers(move || {
+        let ui = weak.unwrap();
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let queued = backend::latest().map(|snap| retryable_peers(&snap)).unwrap_or(0);
+            let result = backend::send(&Request::RetryPeers);
+            let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                Ok(()) if queued == 0 => show_toast(
+                    &ui,
+                    tr!(
+                        "No failed or refused peers to retry. Use Reconnect to refresh active connections.",
+                        "Nenhum par com falha ou recusado para tentar novamente. Use Reconectar para renovar conexões ativas.",
+                        "No hay pares fallidos o rechazados para reintentar. Usa Reconectar para renovar conexiones activas.",
+                        "Нет узлов с ошибкой или отказом для повтора. Используйте «Переподключить», чтобы обновить активные соединения.",
+                        "Aucun pair en échec ou refusé à relancer. Utilisez Reconnecter pour rafraîchir les connexions actives.",
+                        "Keine fehlgeschlagenen oder abgelehnten Peers zum erneuten Versuch. Nutze Neu verbinden, um aktive Verbindungen zu aktualisieren."
+                    ),
+                    false,
+                ),
+                Ok(()) => show_toast(
+                    &ui,
+                    tr!(
+                        "Queued retries for up to {queued} failed or refused peer(s). Use Reconnect to refresh active connections.",
+                        "Tentativa agendada para até {queued} par(es) com falha ou recusado(s). Use Reconectar para renovar conexões ativas.",
+                        "Reintentos en cola para hasta {queued} par(es) fallido(s) o rechazado(s). Usa Reconectar para renovar conexiones activas.",
+                        "Запланированы повторы для не более чем {queued} узл(ов) с ошибкой или отказом. Используйте «Переподключить» для обновления активных соединений.",
+                        "Relances mises en file pour jusqu’à {queued} pair(s) en échec ou refusé(s). Utilisez Reconnecter pour rafraîchir les connexions actives.",
+                        "Wiederholungen für bis zu {queued} fehlgeschlagene(n) oder abgelehnte(n) Peer(s) eingereiht. Nutze Neu verbinden für aktive Verbindungen."
+                    ),
+                    false,
+                ),
+                Err(f) => toast_error(&ui, backend::describe(&f)),
+            });
+        });
+    });
     let weak = ui.as_weak();
     ui.on_stealth(move |address, direction| {
         let Ok(ip) = address.parse() else { return };
@@ -216,6 +250,21 @@ pub(super) fn bind(ui: &AppWindow, queue: NetworkQueue) {
             });
         });
     });
+}
+
+/// Unique non-applicant peers that OpenRad's manual retry command can queue.
+fn retryable_peers(snap: &Snapshot) -> usize {
+    let mut ids = std::collections::BTreeSet::new();
+    for node in snap.networks.iter().flatten().flat_map(|n| &n.nodes) {
+        if node.id != 0
+            && Some(node.id) != snap.rid
+            && !node.applicant
+            && matches!(node.state, Some(PeerState::Failed | PeerState::Refused))
+        {
+            ids.insert(node.id);
+        }
+    }
+    ids.len()
 }
 
 /// A slow supervisor must never accumulate a queue of log reads.
@@ -374,4 +423,44 @@ pub(super) fn sample(ui: &AppWindow) -> Snapshot {
         edit_broadcast(ui, &snap, &linmin_ipc::BroadcastPeers::Include([10001, 10003].into()));
     }
     snap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use linmin_ipc::{Network, NetworkId, Node};
+
+    #[test]
+    fn retryable_peers_deduplicates_and_only_counts_failed_or_refused() {
+        let node = |id, state, applicant| Node {
+            id,
+            state: Some(state),
+            applicant,
+            ..Default::default()
+        };
+        let snap = Snapshot {
+            rid: Some(1),
+            networks: Some(vec![
+                Network {
+                    id: NetworkId([1; 16]),
+                    nodes: vec![
+                        node(1, PeerState::Failed, false),
+                        node(2, PeerState::Failed, false),
+                        node(3, PeerState::Refused, false),
+                        node(4, PeerState::Connected, false),
+                        node(5, PeerState::Failed, true),
+                        node(0, PeerState::Failed, false),
+                    ],
+                    ..Default::default()
+                },
+                Network {
+                    id: NetworkId([2; 16]),
+                    nodes: vec![node(2, PeerState::Failed, false)],
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(retryable_peers(&snap), 2);
+    }
 }

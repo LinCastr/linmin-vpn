@@ -126,24 +126,66 @@ fn update(path: &Path, replacement: &str) -> Result<()> {
     Ok(())
 }
 
+fn check_target(path: &Path) -> Result<()> {
+    let link_meta = std::fs::symlink_metadata(path)
+        .with_context(|| format!("could not inspect {}", path.display()))?;
+    ensure!(
+        !link_meta.file_type().is_symlink(),
+        "local peer hostnames are not supported because {} is a symbolic link (for example, on NixOS); configure static entries in your system configuration instead",
+        path.display()
+    );
+    ensure!(
+        link_meta.is_file()
+            && link_meta.nlink() == 1
+            && link_meta.uid() == unsafe { libc::geteuid() }
+            && link_meta.mode() & 0o022 == 0,
+        "local peer hostnames require a regular, owner-owned, non-symlink {} file",
+        path.display()
+    );
+    Ok(())
+}
+
+/// Check that `/etc/hosts` can be updated before prompting for authorization.
+pub fn check_supported() -> Result<()> {
+    check_target(Path::new("/etc/hosts"))
+}
+
 /// Validate before asking for administrator consent.
 pub fn validate(entries: &[(String, String)]) -> Result<()> {
     block(entries).map(|_| ())
 }
 
-/// Startup and ExecStopPost may run on machines that never opted in.
-pub fn recover() -> Result<()> {
+fn recover_at(path: &Path) -> Result<()> {
+    // Symlinked or non-regular hosts files (such as on NixOS) can never hold
+    // our managed block; skip quietly instead of warning on every start/stop.
+    let link_meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if !link_meta.file_type().is_file() {
+        return Ok(());
+    }
     let mut text = String::new();
-    OpenOptions::new()
+    let file = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open("/etc/hosts")?
-        .take((LIMIT + 1) as u64)
-        .read_to_string(&mut text)?;
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    file.take((LIMIT + 1) as u64).read_to_string(&mut text)?;
     if text.contains(BEGIN) {
-        apply(&[])?;
+        update(path, "")?;
     }
     Ok(())
+}
+
+/// Startup and ExecStopPost may run on machines that never opted in.
+pub fn recover() -> Result<()> {
+    recover_at(Path::new("/etc/hosts"))
 }
 
 pub fn apply(entries: &[(String, String)]) -> Result<()> {
@@ -204,6 +246,13 @@ mod tests {
         let link = dir.join("link");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(update(&link, &data).is_err());
+        let err = check_target(&link).unwrap_err().to_string();
+        assert!(err.contains("symbolic link") && err.contains("NixOS"), "{err}");
+        assert!(check_target(&path).is_ok());
+        // Recovery ignores symlinked hosts files quietly even if the target has markers.
+        std::fs::write(&path, format!("{original}{data}")).unwrap();
+        recover_at(&link).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{original}{data}"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

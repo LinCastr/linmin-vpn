@@ -168,6 +168,9 @@ impl Daemon {
             return Ok(());
         }
         crate::hosts::validate(&entries).map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
+        if !entries.is_empty() {
+            crate::hosts::check_supported().map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        }
         if !allowed {
             self.authorize(bus, &sender(&header)?, polkit::HOSTS).await?;
         }

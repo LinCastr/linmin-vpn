@@ -649,13 +649,13 @@ msgid "Exclude selected"
 msgstr "Excluir selecionados"
 
 msgid "Select peers…"
-msgstr "Selecionar colegas…"
+msgstr "Selecionar pares…"
 
 msgid "Connect to see peers."
-msgstr "Conecte-se para ver os colegas."
+msgstr "Conecte-se para ver os pares."
 
 msgid "Local peer hostnames"
-msgstr "Nomes locais dos colegas"
+msgstr "Nomes locais dos pares"
 
 msgid "Preview…"
 msgstr "Visualizar…"
