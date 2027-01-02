@@ -58,13 +58,35 @@ Para servidores, veja [Instalação em servidor sem interface gráfica](#instala
 
 ## Instalação e uso
 
+### Distribuições compatíveis
+
+| Linux em x86_64 ou ARM64 | Instalação |
+| --- | --- |
+| Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Pop!_OS 22.04+ | Dependências automáticas via APT |
+| Fedora 36+ (edições tradicionais) | Dependências automáticas via DNF |
+| Arch Linux, Manjaro, EndeavourOS | Dependências automáticas via Pacman |
+| NixOS | [Módulo NixOS](#nixos) |
+| OpenWrt | [Versão experimental sem interface gráfica](packaging/openwrt/README.md) |
+
+Use uma versão com suporte e repositórios ativos. O cliente gráfico requer
+glibc 2.35+, systemd, D-Bus do sistema e `/dev/net/tun`. Em outras distribuições
+com glibc e sistemas OSTree, configure as dependências e o serviço separadamente.
+
+### Instalação rápida
+
+Execute como usuário comum com Bash e curl. Confira o [install.sh](install.sh)
+antes de executar. Ele pode pedir permissão de administrador para instalar
+os pacotes que faltam e configurar o serviço de rede.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh | bash
 ```
 
-Instala em `~/.local` sem root, depois de conferir o SHA-256 do download. Ele avisa
-quais dependências faltam e nunca instala pacotes por você. Se quiser, leia antes:
-[`install.sh`](install.sh).
+O instalador verifica o SHA-256, escolhe `wl-clipboard` no Wayland ou `xclip`
+no X11 e instala o cliente em `~/.local`. Usa `sudo` ou `pkexec` para os pacotes
+e Polkit para o serviço. Atualizar o serviço pode interromper uma VPN ativa.
+Para instalar apenas os arquivos do usuário, troque `| bash` por
+`| LINMIN_USER_ONLY=1 bash`.
 
 As [releases](https://github.com/LinCastr/linmin-vpn/releases/latest) também têm um
 `.deb` para Debian, Ubuntu e Mint e um `.rpm` gerado no Fedora 43. No Arch, use o
@@ -73,9 +95,8 @@ instalador acima ou o [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD).
 **Vindo da 0.x:** seu endereço e suas redes são mantidos. Depois de atualizar, desligue
 e ligue a VPN, para o serviço em segundo plano da versão antiga ser substituído.
 
-Na primeira vez que você liga a VPN, ele pede sua senha uma vez para instalar o
-serviço de rede. `linmin-vpn install-service` faz o mesmo pelo terminal; os pacotes
-de distribuição já o incluem.
+Se a instalação do serviço foi adiada, execute `linmin-vpn install-service`
+quando o sistema estiver pronto. Os pacotes da distribuição já incluem o serviço.
 
 ### AppImage e Flatpak
 

@@ -59,13 +59,35 @@ For OpenWrt routers, see the [experimental OpenWrt build](packaging/openwrt/READ
 
 ## Installation & Usage
 
+### Supported distributions
+
+| Desktop Linux (x86_64 or ARM64) | Installation |
+| --- | --- |
+| Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Pop!_OS 22.04+ | Automatic dependencies with APT |
+| Fedora 36+ (traditional editions) | Automatic dependencies with DNF |
+| Arch Linux, Manjaro, EndeavourOS | Automatic dependencies with Pacman |
+| NixOS | [NixOS module](#nix-and-nixos) |
+| OpenWrt | [Separate experimental headless build](packaging/openwrt/README.md) |
+
+Use a supported OS release with active package repositories. The desktop
+archive needs glibc 2.35+, systemd, the system D-Bus and `/dev/net/tun`.
+On other glibc distributions and OSTree systems, manage dependencies and
+the network service separately.
+
+### Quick install
+
+Run as your regular user with Bash and curl. Review [install.sh](install.sh)
+first. It can request administrator access to install missing packages and
+set up the network service.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LinCastr/linmin-vpn/main/install.sh | bash
 ```
 
-Installs to `~/.local` without root, after checking the SHA-256 of the download. It
-reports missing dependencies and never installs packages for you. Read it first if
-you like: [`install.sh`](install.sh).
+The installer checks SHA-256, selects `wl-clipboard` for Wayland or `xclip`
+for X11 and installs the client in `~/.local`. Package installation uses
+`sudo` or `pkexec`. Service setup uses Polkit and can interrupt an active VPN.
+To install only user files, replace `| bash` with `| LINMIN_USER_ONLY=1 bash`.
 
 The [releases](https://github.com/LinCastr/linmin-vpn/releases/latest) also have a
 `.deb` for Debian, Ubuntu and Mint, and an `.rpm` built on Fedora 43. On Arch, use the
@@ -74,9 +96,8 @@ installer above or [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD).
 **Coming from 0.x:** your address and networks are kept. After updating, turn the VPN
 off and on again, so that the background service of the old version is replaced.
 
-The first time you turn the VPN on, it asks for your password once to install the
-network service. `linmin-vpn install-service` does the same from a terminal; the
-distribution packages already include it.
+If service setup was deferred, run `linmin-vpn install-service` once the
+prerequisites are available. Distribution packages already include the service.
 
 ### Desktop views
 
