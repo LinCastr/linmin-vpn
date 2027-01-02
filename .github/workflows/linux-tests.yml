@@ -40,9 +40,11 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: cargo test --locked --package linmin-vpn --no-default-features
+      - name: Desktop installer
+        run: bash tests/install.sh
       - name: Data files
         run: |
-          shellcheck install.sh packaging/*.sh packaging/*/*.sh
+          shellcheck install.sh tests/install.sh packaging/*.sh packaging/*/*.sh
           desktop-file-validate data/linmin-vpn.desktop
           appstreamcli validate --no-net data/io.github.lincastr.linmin-vpn.metainfo.xml
           xmllint --noout --nonet data/dbus/*.conf data/polkit/*.policy data/macos/*.plist packaging/macos/*.plist
